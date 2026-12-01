@@ -78,6 +78,13 @@ const DRIVE: ToolPolicy = {
   find_files: { access: "read" },
   describe_file: { access: "read" },
   read_doc: { access: "read" },
+  // The local replica (DRIVE_REPLICA_ROOT): reads of files on disk; drive_pack writes only into the downloads folder, like download_file.
+  drive_tree: { access: "read" },
+  drive_grep: { access: "read" },
+  drive_read_many: { access: "read" },
+  drive_pack: { access: "read" },
+  drive_stat: { access: "read" },
+  drive_replica_status: { access: "read" },
   copy_file: { access: "write" },
   move_file: { access: "write" },
   rename_file: { access: "write" },

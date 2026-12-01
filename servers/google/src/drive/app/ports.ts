@@ -6,6 +6,7 @@
 import type { InputFiles } from "@foreverworks/mcp-kit";
 
 import type { RawFile } from "../domain/entries.js";
+import type { Replica } from "../replica/reader.js";
 import type { RawComment, RawPermission, RawReply, RawRevision } from "../domain/schema.js";
 
 export type ListOptions = {
@@ -156,6 +157,15 @@ export type Downloads = {
   readonly save: (dir: string, name: string, bytes: Uint8Array) => Promise<string>;
 };
 
+/** A local, read-only replica of My Drive (DRIVE_REPLICA_ROOT) that the replica tools answer from. */
+export type ReplicaDeps = {
+  readonly store: Replica;
+  /** The largest archive drive_pack writes, by the sum of its files' bytes. */
+  readonly packMaxBytes: number;
+  /** How long drive_grep lets a search run before it stops it; 10 s unless a test says otherwise. */
+  readonly grepDeadlineMs?: number;
+};
+
 export type Deps = {
   readonly drive: DrivePort;
   readonly grant: () => Grant;
@@ -168,4 +178,6 @@ export type Deps = {
   readonly mirror?: string;
   /** Absent where nothing may be written (Docs, Sheets and Slides reuse these deps): download_file then says so. */
   readonly downloads?: Downloads;
+  /** Absent when DRIVE_REPLICA_ROOT is unset: the replica tools then answer with a config error that names it. */
+  readonly replica?: ReplicaDeps;
 };

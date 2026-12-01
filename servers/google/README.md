@@ -126,6 +126,15 @@ moves a product's part.
 | `DRIVE_STATE_DIR` | Drive's token cache; default `<GOOGLE_STATE_DIR>/drive/state`. |
 | `DRIVE_DOWNLOADS_DIR` | Where `download_file` and `download_revision` save; default `<GOOGLE_STATE_DIR>/drive/downloads`. |
 | `DRIVE_MIRROR_ROOT` | A local copy of My Drive the server may read: `upload_file` also takes files from it, and sends each to the folder it mirrors. |
+| `DRIVE_REPLICA_ROOT` | A local replica of My Drive kept by `drive-replica sync` ([The Drive replica](#the-drive-replica)). The server's replica tools read it and never write it; a read-only mount is enough. Unset, they answer that there is no replica. |
+| `DRIVE_REPLICA_STALE_SECONDS` | How old the replica's last sync may be before answers are flagged stale and `drive-replica check` fails; default `600`. |
+| `DRIVE_REPLICA_PACK_MAX_BYTES` | The most `drive_pack` puts in one archive; default `1073741824` (1 GiB). |
+| `DRIVE_REPLICA_STATE_DIR` | The sync's own state (the changes cursor and every item's metadata); default `<DRIVE_REPLICA_ROOT>/.sync`. It may be on another filesystem than the replica. The writer lock is `<DRIVE_REPLICA_ROOT>/.writer.lock` whatever this is. |
+| `DRIVE_REPLICA_INTERVAL_SECONDS` | Seconds between two reads of Drive's changes feed by the sync; default `60`. |
+| `DRIVE_REPLICA_EXCLUDE` | My Drive paths, separated by commas or newlines, whose files the sync keeps as metadata only (`Archive/2019,Scratch`). Content already copied from a path added here stays readable through `as_of` until the snapshots that hold it age out (`DRIVE_REPLICA_SNAPSHOT_DAYS`). Unset: none. |
+| `DRIVE_REPLICA_MAX_FILE_BYTES` | Files larger than this are kept as metadata only; default `1073741824` (1 GiB). |
+| `DRIVE_REPLICA_SNAPSHOT_DAYS` | Days of manifest snapshots kept (`as_of`), and so how long content deleted or changed on Drive stays readable; default `30`. |
+| `DRIVE_REPLICA_CONCURRENCY` | Downloads and exports the sync runs at once; default `4`. |
 | `DRIVE_RCLONE_CONF` | An rclone config whose remote's grant Drive borrows until it has its own. The remote must carry its own `client_id` and `client_secret`, since rclone's built-in client cannot be refreshed from here. Unset: no rclone. |
 | `DRIVE_RCLONE_REMOTE` | That remote's name; default `gdrive`. |
 | `GOOGLE_EDITORS_ROOT` | Docs, Sheets and Slides grants, `<root>/<label>/credentials.json`; default `<GOOGLE_STATE_DIR>/editors`. |
@@ -175,8 +184,8 @@ loaded product leans on (Meet reads a calendar event through the Calendar
 grant). A name that is not a toolset stops the server at start, with a
 message listing the ones there are. `scripts/measure-tokens.ts` weighs the
 tool list with the GPT-4 tokenizer (it needs `npm i --no-save gpt-tokenizer`):
-115 tools and about 85,600 tokens with every toolset, 43 tools and 35,900 with
-`gmail,calendar`, and 46 tools and 32,800 with `drive,docs,sheets`.
+121 tools and about 91,300 tokens with every toolset, 43 tools and 35,900 with
+`gmail,calendar`, and 52 tools and 38,400 with `drive,docs,sheets`.
 
 To load mail and calendars only, with Claude Code:
 
@@ -421,6 +430,19 @@ The result says so (`unverified`) and reports the piece's own `sha256` and `md5`
 under `range`, next to the whole file's `sha256` and `md5` from Drive: compare the
 assembled file with those. A piece Drive does not answer exactly as asked is
 refused and nothing is saved.
+
+### Drive replica
+
+Read from a local copy of My Drive (`DRIVE_REPLICA_ROOT`, [how it works and how to run its sync](#the-drive-replica)); without one each tool answers with a `config` error that names the variable. Every answer carries `replica`, how old the copy is.
+
+| Tool | Access | What it does |
+|---|---|---|
+| `drive_tree` | read | A whole folder tree in one call: paths, ids, sizes, states, with a depth, globs and a limit. |
+| `drive_grep` | read | A regular expression over the extracted text of a subtree, with context lines; a runaway pattern is stopped at a deadline. |
+| `drive_read_many` | read | The text of many files in one call up to a byte budget, from the replica or, with `live`, from Drive. |
+| `drive_pack` | read | A folder or list of files as one zip or tar in the downloads folder, with a `MANIFEST.json` of checksums. |
+| `drive_stat` | read | Size, checksums and state of one or many files, from the replica or, with `live`, from Drive. |
+| `drive_replica_status` | read | When the replica last synced, whether that is stale, and which snapshot days it holds. |
 
 ### Comments, sharing and revisions
 
@@ -690,6 +712,116 @@ agenda's conflicts, `free_busy` and `find_time`:
 - **Rate limits.** Drive reports one as a 403 with a reason, read here as a
   rate limit, not a permission failure. Its quota is per minute, so a refusal
   waits at least 22 seconds (in Docs, Sheets and Slides too).
+
+### The Drive replica
+
+Reading Drive through its API costs a call per folder and a download per file,
+every time. An agent that needs a whole project folder, or wants to find which
+of four hundred contracts mentions a clause, spends minutes and a share of the
+per-minute quota on it. The replica answers the same questions from disk, in
+one call: `drive_tree` lists a whole subtree, `drive_grep` searches the text of
+every PDF, Office file and Google Doc in it, `drive_read_many` returns many
+files' text at once, `drive_pack` hands over a folder as one archive, and
+`drive_stat` gives ids and checksums without a request to Google.
+
+**What it is.** A directory on the server's machine holding a copy of My Drive:
+every file's bytes, verified against Drive's own SHA-256 or MD5; Google Docs,
+Sheets, Slides and Drawings exported as .docx (and Markdown), .xlsx, .pptx and
+.svg; the text of each, for search; and a manifest that maps every Drive id to
+its path, checksums and the copy. One process writes it, `drive-replica sync`,
+which follows Drive's changes feed: a minute after a file changes on Drive, the
+replica has it. Renames and moves cost nothing, because content is stored by
+its SHA-256 and only the manifest changes. A snapshot of the manifest is kept
+for each day, so `as_of: "2030-01-15"` reads the Drive as it stood that day,
+deleted and overwritten files included, for `DRIVE_REPLICA_SNAPSHOT_DAYS` days.
+
+**When to use it.** For anything that reads a lot: a folder's whole tree, a
+search through file contents, many files at once, a folder packed for someone.
+Every answer says how fresh the replica is (`replica.synced_at`, `age_seconds`)
+and flags it `stale` past `DRIVE_REPLICA_STALE_SECONDS`. When a file was changed
+seconds ago, or the answer must be exactly what Drive holds now, pass
+`live: true` to `drive_stat` or `drive_read_many`, or use `find_files`,
+`read_doc` and `download_file`, which always ask Drive.
+
+**Why it is pull-only.** Nothing written into the replica ever reaches Drive:
+the sync's Drive client has GET methods only, and the server reads the replica
+without writing it. Writes go through `upload_file` (which with
+`if_exists: "replace"` keeps the file's id), `move_file`, `rename_file` and the
+rest, each checked against what Drive stored, and the next sync brings their
+result back. A two-way sync has to decide what a local deletion or a conflict
+means, and every wrong decision costs a file; a replica that only copies has
+nothing to decide.
+
+**What it leaves out.** Shared drives and files shared with you that are not in
+My Drive. Files under a `DRIVE_REPLICA_EXCLUDE` path and files over
+`DRIVE_REPLICA_MAX_FILE_BYTES` are listed with their metadata (`excluded`,
+`too_large`) but not copied; content copied before a path was excluded stays
+readable through `as_of` until the snapshots that hold it age out
+(`DRIVE_REPLICA_SNAPSHOT_DAYS`). A Google file over Google's 10 MB export
+limit, or of a type with no export (Forms, Sites), is `export_failed`, and so is
+a file Drive will not let this account download (`cannotDownloadFile` and the
+like, or one that vanished between the listing and the download). Only what
+Drive refuses for good is recorded so: a quota, a sign-in failure or a server
+error leaves the file `pending` and it is tried again with a back-off. An
+`export_failed` file is tried again when it changes on Drive. Reads of any of
+these say so and suggest `live: true`.
+
+#### Running the sync
+
+The sync is a mode of this server's own binary, on the same Drive grant:
+
+```bash
+DRIVE_REPLICA_ROOT=/srv/drive-replica mcp-google drive-replica sync --watch   # the service
+DRIVE_REPLICA_ROOT=/srv/drive-replica mcp-google drive-replica sync --once    # one cycle, for a timer
+DRIVE_REPLICA_ROOT=/srv/drive-replica mcp-google drive-replica check          # a health check
+```
+
+In the container image it is `<image> google drive-replica sync --watch`. Give
+the sync write access to `DRIVE_REPLICA_ROOT` and to Drive's token cache
+(`DRIVE_STATE_DIR`), and read access to the grant; give the server read access
+to `DRIVE_REPLICA_ROOT` only. Mount the grant's directory rather than the file:
+a new consent replaces the file by rename, which a single-file mount does not
+follow. A second sync on the same replica refuses to start: the writer lock is
+`<DRIVE_REPLICA_ROOT>/.writer.lock`, so it holds even when the two use different
+state directories.
+
+The first pull lists everything, then downloads a few files at a time
+(`DRIVE_REPLICA_CONCURRENCY`), publishing progress as it goes; files not yet
+copied read as `pending`. A cursor Drive no longer accepts leads to a full
+listing again, which downloads only what the replica does not already hold. The
+changes feed can miss items (a folder trashed and restored may not report every
+file in it again), so the first cycle of each UTC day lists everything again
+instead of reading the feed, which puts any drift right. A `state.json` or
+`manifest.json` that cannot be read is logged and treated as absent, with the
+same result.
+
+`<DRIVE_REPLICA_ROOT>/status.json` is the health signal, written at the end of
+every cycle:
+
+| Field | Meaning |
+|---|---|
+| `ok` | False when the last cycle failed (the changes feed could not be read, or a file could not be fetched); `error` says why. |
+| `phase` | `initial` until the first pull has every file's content settled, then `steady`. |
+| `syncedAt` | When the last cycle that read the changes feed to its end finished. The replica's age is measured from it. |
+| `cursorAt` | When the changes position the replica reflects was read. |
+| `lastCycleAt` | When the last cycle ended, failed or not. |
+| `pending` | Files whose current content is not in the replica yet. |
+| `counts` | Files, folders, and files per content state (`ok`, `excluded`, `too_large`, `export_failed`, `pending`). |
+
+Exit codes: `sync --once` exits 0 when the cycle completed with nothing left
+pending, 1 when it failed or left files pending after an error; `sync --watch`
+runs until SIGTERM and then exits 0 (in the container image the entrypoint ends
+the process on SIGTERM at once, so `--watch` exits 143 there; every write is
+atomic, so that is safe), recording a failed cycle in `status.json`
+and trying again at the next interval. Both exit 2 on a configuration error
+and 3 when another sync holds the replica. `check` exits 0 when the replica is
+fresh and its last cycle went well, 1 when it is stale or failing, and 2 before
+the first cycle.
+
+The manifest is one JSON file, replaced by rename on every change, which a
+reader on a read-only mount can always read whole. It takes about 500 bytes an
+entry: tens of thousands of files are a few megabytes and read in tens of
+milliseconds. Past about 100,000 files a first read slows down noticeably.
 
 ### Docs, Sheets and Slides
 

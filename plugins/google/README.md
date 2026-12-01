@@ -19,7 +19,7 @@ Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/)
 
 ## What it can change
 
-It has 115 tools. Some of them write, and its documentation says what each one changes; none moves money.
+It has 121 tools. Some of them write, and its documentation says what each one changes; none moves money.
 
 ## Install
 

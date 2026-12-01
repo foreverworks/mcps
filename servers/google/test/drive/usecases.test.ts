@@ -372,8 +372,9 @@ describe("uploadFile", () => {
     expect(await failure(uploadFile(deps, { ...args, source: { path: "1234567890.zip" } }))).toMatchObject({ kind: "input", message: expect.stringMatching(/z1/) });
     expect(uploads).toEqual([]);
     const out = await uploadFile(deps, { ...args, source: { path: "1234567890.zip" }, ifExists: "replace" });
+    // The same id: links, shares and the replica's entry for the file all still point at it.
     expect(out).toMatchObject({ id: "z1", replaced: true, verifiedBy: "sha256" });
-    expect(uploads.map((u) => u.kind)).toEqual(["replace"]);
+    expect(uploads.map((u) => [u.kind, u.id])).toEqual([["replace", "z1"]]);
   });
 
   it("refuses to choose between two files of one name, and to give bytes to a Doc", async () => {

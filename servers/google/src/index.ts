@@ -36,6 +36,11 @@ const main = async (): Promise<void> => {
   if (process.argv[2] === "setup") {
     process.exit(await runSetupCommand());
   }
+  // `drive-replica sync --once|--watch|check`: the Drive replica's sync, its only writer (README, "Drive replica").
+  if (process.argv[2] === "drive-replica") {
+    const { runReplicaCommand } = await import("./drive/replica/sync/cli.js");
+    process.exit(await runReplicaCommand(process.argv.slice(3)));
+  }
   const at = process.argv.indexOf("--health");
   if (at !== -1) {
     process.exit(await runHealthCheck(process.argv[at + 1]));

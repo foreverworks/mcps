@@ -47,10 +47,10 @@ describe("GOOGLE_TOOLSETS unset or all", () => {
     expect(loadedToolsets({ GOOGLE_TOOLSETS: "gmail,all" })).toEqual(ALL_TOOLSETS);
   });
 
-  it("serves every tool of the policy, 115 of them, and the instructions for all of them", async () => {
+  it("serves every tool of the policy, 121 of them, and the instructions for all of them", async () => {
     const tools = await toolsOf(loadedToolsets({}));
     expect(tools.map((t) => t.name)).toEqual(Object.keys(POLICY).sort());
-    expect(tools).toHaveLength(115);
+    expect(tools).toHaveLength(121);
     expect(instructionsFor(loadedToolsets({}))).toBe(INSTRUCTIONS_ALL);
   });
 

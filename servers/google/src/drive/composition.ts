@@ -5,9 +5,11 @@ import { fileTokenStore, type InputFiles, inputFilesFrom, inputFilesWith, noteHa
 import { type ClientConfig, loadCredentials, readClient } from "../infra/credentials.js";
 import { makeRequest, type Tokens } from "../infra/httpJson.js";
 import { makeTokenProvider, type TokenProvider } from "../infra/oauth.js";
-import type { Deps, Downloads, Grant } from "./app/ports.js";
+import type { Deps, Downloads, Grant, ReplicaDeps } from "./app/ports.js";
 import { configError, fail } from "./domain/errors.js";
 import { MAX_UPLOAD_BYTES } from "./domain/upload.js";
+import { replicaServing } from "./replica/config.js";
+import { openReplica } from "./replica/reader.js";
 import { makeDriveApi } from "./infra/driveApi.js";
 import { type Config, resolveConfig } from "./infra/paths.js";
 import { loadRcloneClient, loadRcloneCredentials } from "./infra/rcloneGrant.js";
@@ -71,7 +73,7 @@ export const depsFor = (
   tokens: Tokens,
   grant: () => Grant,
   readInput: InputFiles = inputFilesWith([]),
-  { mirror, downloads }: { readonly mirror?: string | undefined; readonly downloads?: Downloads } = {},
+  { mirror, downloads, replica }: { readonly mirror?: string | undefined; readonly downloads?: Downloads; readonly replica?: ReplicaDeps } = {},
 ): Deps => ({
   drive: makeDriveApi(
     makeRequest(tokens, { service: "Google Drive", quotaFloorMs: 22_000 }),
@@ -81,6 +83,7 @@ export const depsFor = (
   readInput,
   ...(mirror === undefined ? {} : { mirror }),
   ...(downloads === undefined ? {} : { downloads }),
+  ...(replica === undefined ? {} : { replica }),
 });
 
 /** An upload of the largest file this server takes, on a slow day. */
@@ -92,8 +95,10 @@ const UPLOAD_TIMEOUT_MS = 300_000;
  */
 export const buildDeps = (env: NodeJS.ProcessEnv = process.env, driveGrant: DriveGrant = buildGrant(env)): Deps => {
   const config = resolveConfig(env);
+  const serving = replicaServing(env);
   return depsFor(driveGrant.tokens, driveGrant.grant, readerFor(env, config.mirror), {
     mirror: config.mirror,
+    ...(serving === undefined ? {} : { replica: { store: openReplica(serving.root, { staleSeconds: serving.staleSeconds }), packMaxBytes: serving.packMaxBytes } }),
     downloads: {
       dir: config.downloads,
       save: async (dir, name, bytes) => {

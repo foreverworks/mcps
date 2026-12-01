@@ -2070,6 +2070,384 @@
     }
   },
   {
+    "name": "drive_grep",
+    "title": "Search the text of Drive files in the replica",
+    "description": "A regular expression over the extracted text of every file under a folder (or of the files whose ids you give), line by line, from the local replica: Docs, Sheets, Slides, PDFs, Office and OpenDocument files, plain text. Returns each match with its file's path and id, the line number, the line (cut to about 500 characters around the match) and optional lines of context, plus how many files were searched and which had no text (an image, an archive, a file the replica did not copy). Prefer it to find_files with full_text when you need the lines themselves, an exact pattern, or a search across a whole subtree without spending API quota. The pattern runs in a worker with a 10 second deadline, so a runaway pattern costs a `timed_out` answer with what it found, never a hung server. It searches Drive as of the last sync (see `replica`); a file that changed in the last minutes may still show its old text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "A JavaScript regular expression, tested on each line; with fixed_strings, the text itself."
+        },
+        "path": {
+          "default": "",
+          "description": "A folder under My Drive, e.g. \"Projects/Alpha\". Empty is the root. A folder whose name holds a slash is reachable only by folder_id.",
+          "type": "string"
+        },
+        "folder_id": {
+          "default": "",
+          "description": "A folder's id. Takes precedence over path.",
+          "type": "string"
+        },
+        "ids": {
+          "default": [],
+          "description": "Search these files, or these folders' files, instead of a folder.",
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "glob": {
+          "default": [],
+          "description": "Patterns matched against each path inside the folder: * (not across folders), ** (across them), ?, {a,b} and [abc]. \"**/*.md\" is every .md file at any depth; \"*.md\" only those directly in the folder. A file matching any pattern is kept.",
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "ignore_case": {
+          "default": false,
+          "type": "boolean"
+        },
+        "fixed_strings": {
+          "default": false,
+          "description": "Search for the pattern as plain text, not a regular expression.",
+          "type": "boolean"
+        },
+        "context": {
+          "default": 0,
+          "description": "Lines to show before and after each match.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "max_matches": {
+          "default": 200,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "as_of": {
+          "default": "",
+          "description": "A day, \"YYYY-MM-DD\" (UTC): answer from the snapshot of Drive at the end of that day. Empty is now.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "drive_pack",
+    "title": "Pack Drive files from the replica into one archive",
+    "description": "Write a folder (with an optional glob) or a list of files from the local replica as one zip or tar into /srv/state/google/drive/downloads, and prove it: the answer has the archive's path, size and SHA-256, how many files went in and which were skipped and why. A MANIFEST.json at the top of the archive lists every selected item with its id, path, archive path, mimeType, md5, sha256, size, modified, state and stored object, so a file the replica could not hold (excluded, too large, not exportable) is listed there and left out. A Google Doc, Sheet or deck goes in as the office format the replica exported (Plan.docx), any other file byte for byte, each checked against its SHA-256 before it is written. Names inside are made safe: no .., no slashes, two files with one name in a folder each carry their id. Prefer it to download_file in a loop when you want a subtree on disk, and for hand-off to another tool; it refuses a selection over the pack limit (DRIVE_REPLICA_PACK_MAX_BYTES) before writing anything. It reads the replica as of its last sync (see `replica`).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "default": "",
+          "description": "A folder under My Drive, e.g. \"Projects/Alpha\". Empty is the root. A folder whose name holds a slash is reachable only by folder_id.",
+          "type": "string"
+        },
+        "folder_id": {
+          "default": "",
+          "description": "A folder's id. Takes precedence over path.",
+          "type": "string"
+        },
+        "ids": {
+          "default": [],
+          "description": "Pack these files (a folder's files with it) instead of a folder.",
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "glob": {
+          "default": [],
+          "description": "Patterns matched against each path inside the folder: * (not across folders), ** (across them), ?, {a,b} and [abc]. \"**/*.md\" is every .md file at any depth; \"*.md\" only those directly in the folder. A file matching any pattern is kept.",
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "format": {
+          "default": "zip",
+          "type": "string",
+          "enum": [
+            "zip",
+            "tar"
+          ]
+        },
+        "save_dir": {
+          "default": "",
+          "description": "A folder inside /srv/state/google/drive/downloads to save into; empty is /srv/state/google/drive/downloads itself.",
+          "type": "string"
+        },
+        "filename": {
+          "default": "",
+          "description": "The archive's name; defaults to drive-pack-<date>-<time>.",
+          "type": "string"
+        },
+        "as_of": {
+          "default": "",
+          "description": "A day, \"YYYY-MM-DD\" (UTC): answer from the snapshot of Drive at the end of that day. Empty is now.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "drive_read_many",
+    "title": "Read the text of many Drive files at once",
+    "description": "The text of many files in one call, from the local replica: name them by ids and paths, or give a folder and a glob. Each file comes back with its path, state and text, in order, until max_bytes of text in all is spent; the rest are listed as not_read to ask for next. Prefer it to read_doc in a loop when you need several files, and to drive_grep when you want whole files rather than matching lines. A file the replica holds no content for (excluded, too large, not exportable, still pending) or that has no text says so in its `error`. Pass live: true to read the files from Drive itself instead: a Doc as Markdown, a Sheet as CSV, Slides as plain text, anything else downloaded (up to 50 MB) and extracted. Use that for a file that changed in the last minutes; the `replica` field says how old the replica is.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "default": [],
+          "description": "File ids (a folder id reads every file under it).",
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "paths": {
+          "default": [],
+          "description": "File paths under My Drive.",
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "path": {
+          "default": "",
+          "description": "A folder under My Drive, e.g. \"Projects/Alpha\". Empty is the root. A folder whose name holds a slash is reachable only by folder_id.",
+          "type": "string"
+        },
+        "folder_id": {
+          "default": "",
+          "description": "A folder's id. Takes precedence over path.",
+          "type": "string"
+        },
+        "glob": {
+          "default": [],
+          "description": "Patterns matched against each path inside the folder: * (not across folders), ** (across them), ?, {a,b} and [abc]. \"**/*.md\" is every .md file at any depth; \"*.md\" only those directly in the folder. A file matching any pattern is kept.",
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "max_bytes": {
+          "default": 200000,
+          "description": "The most text returned in all, in bytes.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000000
+        },
+        "live": {
+          "default": false,
+          "description": "Read Drive itself instead of the replica: for a file that changed in the last minutes. Costs Drive API quota.",
+          "type": "boolean"
+        },
+        "as_of": {
+          "default": "",
+          "description": "A day, \"YYYY-MM-DD\" (UTC): answer from the snapshot of Drive at the end of that day. Empty is now.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "drive_replica_status",
+    "title": "How fresh the Drive replica is",
+    "description": "The replica's own report: when it last synced and whether that is stale, whether the last cycle failed, whether the first pull is still running, how many files and folders it holds by state, which days it has a snapshot for (the as_of values the other replica tools take) and when its manifest was published. Call it first when an answer from drive_tree, drive_grep or drive_read_many matters and you want to know how far to trust it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "drive_stat",
+    "title": "Size, checksums and state of Drive files",
+    "description": "One call for the metadata of one or many files by id or path: name, mimeType, size, md5, sha256, modified time, whether the replica holds the content (state, and reason when it does not), the stored object's SHA-256 and the export format of a Google file. Prefer it to describe_file when you have several files, or want to know whether a file is in the replica before reading or packing it. Pass live: true to ask Drive itself for each (the answer then says it came from Drive).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "default": [],
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "paths": {
+          "default": [],
+          "description": "Paths under My Drive.",
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "live": {
+          "default": false,
+          "description": "Read Drive itself instead of the replica: for a file that changed in the last minutes. Costs Drive API quota.",
+          "type": "boolean"
+        },
+        "as_of": {
+          "default": "",
+          "description": "A day, \"YYYY-MM-DD\" (UTC): answer from the snapshot of Drive at the end of that day. Empty is now.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "drive_tree",
+    "title": "List a whole folder tree from the Drive replica",
+    "description": "Everything under a folder, at any depth, in one call, from the local replica of Drive: flat entries with the path inside the folder, id, mimeType, size, modified and state, sorted by path, with counts and `truncated`. Prefer it to list_folder and find_files when you want a subtree at once: no API quota, no call per folder. It only knows Drive as of the last sync, and the `replica` field says how old that is; for a file that just changed use list_folder or describe_file. state is ok when the replica holds the content, otherwise excluded, too_large, export_failed or pending. Pass as_of for an earlier day.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "default": "",
+          "description": "A folder under My Drive, e.g. \"Projects/Alpha\". Empty is the root. A folder whose name holds a slash is reachable only by folder_id.",
+          "type": "string"
+        },
+        "folder_id": {
+          "default": "",
+          "description": "A folder's id. Takes precedence over path.",
+          "type": "string"
+        },
+        "depth": {
+          "default": 10,
+          "description": "How many levels down: 1 is the folder's own children.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "glob": {
+          "default": [],
+          "description": "Patterns matched against each path inside the folder: * (not across folders), ** (across them), ?, {a,b} and [abc]. \"**/*.md\" is every .md file at any depth; \"*.md\" only those directly in the folder. A file matching any pattern is kept.",
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "include_folders": {
+          "default": true,
+          "description": "False lists files only.",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 2000,
+          "description": "The most entries returned; counts still cover every match.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000
+        },
+        "as_of": {
+          "default": "",
+          "description": "A day, \"YYYY-MM-DD\" (UTC): answer from the snapshot of Drive at the end of that day. Empty is now.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
     "name": "edit_comment",
     "title": "Edit a comment or reply",
     "description": "New text for a comment, or for one of its replies with reply_id. Drive lets an account edit only what it wrote.",
@@ -2288,7 +2666,7 @@
   {
     "name": "find_files",
     "title": "Search Drive",
-    "description": "Search the whole Drive without listing it. Combine any of name_contains, full_text, mime_type, parent_id and modified_after; they are ANDed. This is the tool to reach for instead of walking folders, or a local copy of the Drive, which costs a full tree scan for the same answer.",
+    "description": "Search the whole Drive without listing it. Combine any of name_contains, full_text, mime_type, parent_id and modified_after; they are ANDed. This is the tool to reach for instead of walking folders.",
     "inputSchema": {
       "type": "object",
       "properties": {

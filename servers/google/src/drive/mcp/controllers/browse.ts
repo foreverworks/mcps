@@ -57,7 +57,11 @@ export const registerBrowse: Registrar = (server, deps) => {
       description:
         "Search the whole Drive without listing it. Combine any of name_contains, full_text, mime_type, " +
         "parent_id and modified_after; they are ANDed. This is the tool to reach for instead of walking " +
-        "folders, or a local copy of the Drive, which costs a full tree scan for the same answer.",
+        "folders." +
+        (deps.replica === undefined
+          ? ""
+          : " To list a whole subtree, search the text of many files or read several at once without spending API quota, " +
+            "use drive_tree, drive_grep and drive_read_many, which answer from the local replica; this one asks Drive and is right for a file that just changed."),
       inputSchema: {
         name_contains: z.string().default(""),
         full_text: z.string().default("").describe("Search inside document contents, Google's own index."),
