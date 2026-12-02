@@ -6,7 +6,7 @@ import { columnsOf, findColumn } from "../src/domain/columns.js";
 import { insertEdit, replaceEdit, updateEdit } from "../src/domain/content.js";
 import { decodeCursors, encodeCursors } from "../src/domain/cursor.js";
 import { parseDate } from "../src/domain/dates.js";
-import { parseId, toBlockId, toId, urlOf } from "../src/domain/ids.js";
+import { NOTION_DOMAINS, parseId, toBlockId, toId, urlOf } from "../src/domain/ids.js";
 import { toHit, toRow } from "../src/domain/models.js";
 import { readProperties, readValue } from "../src/domain/properties/read.js";
 import { rowWrites, toWrites } from "../src/domain/properties/write.js";
@@ -47,6 +47,14 @@ describe("ids", () => {
     expect(parseId("Project Tracker")).toBeUndefined();
     expect(parseId(`https://example.com/${bare}`)).toBeUndefined();
     expect(await errorOf(() => toId("nope", "page"))).toMatchObject({ kind: "input" });
+  });
+
+  it("names every accepted host in the message, from the list the check uses", async () => {
+    const err = await errorOf(() => toId("nope", "page"));
+    expect(JSON.stringify(err)).toContain(NOTION_DOMAINS.join(", "));
+    expect(NOTION_DOMAINS).toContain("notion.com");
+    for (const d of NOTION_DOMAINS) expect(parseId(`https://${d}/Page-${bare}`)).toBe(dashed);
+    expect(parseId(`https://evilnotion.com/Page-${bare}`)).toBeUndefined();
   });
 
   it("rebuilds a URL that opens the object in any workspace", () => {

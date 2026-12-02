@@ -175,8 +175,8 @@ export const registerAll = (server: McpServer, broker: Broker, catalog: Catalog,
     {
       title: "Take a device back",
       description:
-        "End the pause on a lease you hold, once the person is done: it is an ordinary lease again, ending 20 min after your last call as " +
-        "before, and lasting at least that long even if the pause ran past its time limit. Resuming a lease that is not paused changes nothing.",
+        "End the pause on a lease you hold, once the person is done: it is an ordinary lease again, ending 20 min after your last call, " +
+        "and lasting at least that long even if the pause ran past its time limit. Resuming a lease that is not paused changes nothing.",
       inputSchema: { session, lease: leaseId.optional(), want: wantName.optional() },
     },
     handled((a) =>

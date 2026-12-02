@@ -211,7 +211,7 @@ shape: please report it.
 An id lives in exactly one workspace, so `src/app/locate.ts` asks each until
 one answers; a 404 from all is `not_shared`. Every id found, or revealed by a
 search or query, is remembered while the process runs, so misses are paid
-once. A URL may be on `notion.so`, `notion.site` or `app.notion.com`; `?p=`
+once. A URL may be on `notion.so`, `notion.site` or `notion.com` (any subdomain); `?p=`
 names a page open over a database.
 
 A database is named by its own id or its data source's (search gives both).

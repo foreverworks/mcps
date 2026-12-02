@@ -17,6 +17,11 @@ const BARE = /^[0-9a-f]{32}$/i;
 const TRAILING = /([0-9a-f]{32})$/i;
 const FRAGMENT = /#([0-9a-f]{32})$/i;
 
+/** The domains a Notion URL may be on: the one list both the check and the error message use. */
+export const NOTION_DOMAINS = ["notion.so", "notion.site", "notion.com"] as const;
+const isNotionHost = (hostname: string): boolean =>
+  NOTION_DOMAINS.some((d) => hostname.toLowerCase() === d || hostname.toLowerCase().endsWith(`.${d}`));
+
 const dashed = (hex: string): string => {
   const h = hex.toLowerCase();
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
@@ -29,7 +34,7 @@ const fromUrl = (raw: string): string | undefined => {
   } catch {
     return undefined;
   }
-  if (!/(^|\.)notion\.(so|site|com)$/i.test(url.hostname)) return undefined;
+  if (!isNotionHost(url.hostname)) return undefined;
   const peek = url.searchParams.get("p")?.replace(/-/g, "");
   if (peek !== undefined && BARE.test(peek)) return dashed(peek);
   const last = url.pathname.split("/").filter((s) => s.length > 0).pop() ?? "";
@@ -47,7 +52,7 @@ export const parseId = (input: string): string | undefined => {
 
 /** Like parseId, for an argument: a value that holds no id is the caller's mistake, said as such. */
 export const toId = (input: string, what = "id"): string =>
-  parseId(input) ?? fail(inputError(`${what} "${input}" is not a Notion id or a Notion URL (notion.so, notion.site)`));
+  parseId(input) ?? fail(inputError(`${what} "${input}" is not a Notion id or a Notion URL (${NOTION_DOMAINS.join(", ")})`));
 
 /**
  * A block's id: like toId, but in a Notion URL the `#<hex>` fragment, the
