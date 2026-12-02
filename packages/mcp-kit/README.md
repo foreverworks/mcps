@@ -142,3 +142,10 @@ In this repository, every workspace's tests run under `testing/isolate.ts`
 (an emptied environment, a temporary HOME, UTC, and a `fetch` that refuses the
 network) through the shared `testing/vitest.ts`; the npm package carries
 neither.
+
+## Thanks
+
+Thanks to Rareș Zamfiriu <!-- push-guard: allow: the credit the maintainer asked for -->
+([@rzamfiriu](https://github.com/rzamfiriu)) for the
+shared stored state file, the pending sign-in files and the upstream MCP client,
+which three servers had each been carrying their own copy of.

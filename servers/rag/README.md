@@ -590,3 +590,9 @@ This one puts what a mixed, partly scanned, non-English archive needs in one
 server: OCR only where a page has no text, hybrid retrieval with
 a cross-encoder reranker, file input by path through checked roots, and the
 same guard, audit and confirmation as every server in this repository.
+
+### Thanks
+
+Thanks to [@mikemikimike](https://github.com/mikemikimike) for the token-budgeted
+Cloudflare embedding requests, which keep a long document from overrunning a
+request's limit ([#22](https://github.com/foreverworks/mcps/pull/22)).
