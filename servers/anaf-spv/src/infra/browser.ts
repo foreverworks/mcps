@@ -70,7 +70,8 @@ export type BrowserOptions = {
 
 export type Request = {
   readonly method?: "GET" | "POST";
-  readonly body?: URLSearchParams | FormData;
+  /** A Uint8Array is a body written by hand (multipart.ts), its content type in `headers`. */
+  readonly body?: URLSearchParams | FormData | Uint8Array;
   readonly headers?: Readonly<Record<string, string>>;
 };
 
@@ -95,7 +96,7 @@ export const makeBrowser = (origin: string, options: BrowserOptions = {}) => {
     const hops: Hop[] = [];
     let url = new URL(path, origin);
     let method = request.method ?? "GET";
-    let body: URLSearchParams | FormData | undefined = request.body;
+    let body: Request["body"] = request.body;
     for (;;) {
       const response = await doFetch(url, {
         method,

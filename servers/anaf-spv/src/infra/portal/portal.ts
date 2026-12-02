@@ -2,6 +2,7 @@ import type { ContactOutcome, Downloaded, LoginPort, PortalPort, RequestForm, Se
 import { drift, fail } from "../../domain/errors.js";
 import type { Cookies } from "../../domain/session.js";
 import { type Browser, type Page, textOf } from "../browser.js";
+import { multipartBody } from "../multipart.js";
 import type { Exclusive } from "../store.js";
 import { CONTACT_PATH, contactAnswerIn, contactFormIn, type ContactPage, identitiesIn } from "./contact.js";
 import { type Go, makeCookieRunner } from "./cookies.js";
@@ -197,7 +198,8 @@ export const makePortal = (browser: Browser, store: SessionStore, now: () => num
     });
 
   /**
-   * The contact form posted as the page posts it (multipart, its hidden inputs
+   * The contact form posted as the page posts it (multipart written as a
+   * browser writes it, see multipart.ts; its hidden inputs
    * as they came, the submit button's name), on a fresh rendering of the form
    * in the same operation. `subcategSolicit` goes as the page's placeholder when
    * the category takes none, as a browser sends the select's value.
@@ -206,16 +208,18 @@ export const makePortal = (browser: Browser, store: SessionStore, now: () => num
     withCookies(async (go): Promise<ContactOutcome> => {
       const { html: formHtml, form } = await readContactForm(go);
       if (!form.identities.some((i) => i.value === message.cif)) fail(drift(`SPV's contact form no longer offers ${message.cif}; nothing was sent`));
-      const body = new FormData();
-      for (const [name, value] of form.hidden) body.append(name, value);
-      body.set("cif_ales", message.cif);
-      body.set("categSolicit", message.category);
-      body.set("subcategSolicit", message.subcategory ?? "0");
-      body.set("textintrebare", message.text.replace(/\n/g, "\r\n"));
       const file = message.attachment;
-      body.set("docum", file === undefined ? new Blob([]) : new Blob([file.bytes], { type: contentTypeOf(file.name) }), file?.name ?? "");
-      if (form.submit !== undefined) body.set(form.submit[0], form.submit[1]);
-      const answer = textOf(await go(form.action, { method: "POST", body }));
+      const { body, contentType } = multipartBody([
+        ...form.hidden.map(([name, value]) => ({ name, value })),
+        { name: "cif_ales", value: message.cif },
+        { name: "categSolicit", value: message.category },
+        { name: "subcategSolicit", value: message.subcategory ?? "0" },
+        { name: "textintrebare", value: message.text.replace(/\n/g, "\r\n") },
+        // An empty file input still goes as a file part with filename="", as a browser sends it: SPV answers 500 to a text part in its place.
+        { name: "docum", file: file === undefined ? { name: "", type: "application/octet-stream", bytes: new Uint8Array() } : { name: file.name, type: contentTypeOf(file.name), bytes: file.bytes } },
+        ...(form.submit === undefined ? [] : [{ name: form.submit[0], value: form.submit[1] }]),
+      ]);
+      const answer = textOf(await go(form.action, { method: "POST", body, headers: { "content-type": contentType } }));
       const read = contactAnswerIn(answer);
       if (read.kind === "registered") return read;
       const said = addedLines(formHtml, answer);

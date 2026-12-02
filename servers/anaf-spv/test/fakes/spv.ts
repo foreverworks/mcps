@@ -352,14 +352,16 @@ export const makeFakeSpv = (options: FakeSpvOptions) => {
       return new Response(JSON.stringify(listed), { status: 200, headers: { "content-type": "application/json" } });
     }
     if (url.pathname === "/asistspv/asistspatiuprivat.do" && method === "POST") {
-      const form = body as FormData;
+      // Read as the server reads the wire, not the object the client built: how a part is written decides what it is.
+      const form = await new Request(url, { method, body: init?.body ?? null, headers }).formData();
       const fields: Record<string, string> = {};
       let file: ContactPost["file"];
       for (const [name, value] of form.entries()) {
+        // Struts binds docum to a FormFile: a text part in its place fails the bind, and SPV answers 500.
+        if (name === "docum" && typeof value === "string") return new Response("<html><body>Error 500: argument type mismatch</body></html>", { status: 500 });
         if (typeof value === "string") fields[name] = value;
         else if (value.size > 0 || value.name !== "") file = { name: value.name, type: value.type, bytes: new Uint8Array(await value.arrayBuffer()) };
-      }
-      state.contacts.push({ fields, file });
+      }      state.contacts.push({ fields, file });
       const text = fields["textintrebare"] ?? "";
       // Like the public form: a post missing its category or text renders the form again, without a word.
       if (state.contactSilently || (fields["categSolicit"] ?? "0") === "0" || text.trim() === "") return html(contactPage());
