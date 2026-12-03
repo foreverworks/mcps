@@ -109,3 +109,12 @@ export const plainText = (html: string): string =>
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+
+/**
+ * The key airbnb.com's web app sends with its own API calls. Every page
+ * carries it in its bootstrap data (`"api_config":{"key":"..."}`); it
+ * identifies the web client, not a user, and grants nothing a visitor's
+ * browser does not already have.
+ */
+export const apiKeyOf = (html: string): string | undefined => /"api_config":\{"key":"([A-Za-z0-9]{16,64})"/.exec(html)?.[1];
+

@@ -1,7 +1,7 @@
 import { addDays, daysBetween, isIsoDate } from "@foreverworks/mcp-kit";
 
 import { fail, inputError } from "../../domain/errors.js";
-import { pageDataOf, type PageData } from "../../domain/page.js";
+import { apiKeyOf, pageDataOf, type PageData } from "../../domain/page.js";
 import { allows } from "../../domain/robots.js";
 import type { Deps } from "../ports.js";
 
@@ -35,7 +35,7 @@ export const checkedDates = (deps: Deps, checkIn: string | undefined, checkOut: 
  * Fetches a page, unless Airbnb's robots.txt disallows it and the operator
  * has not accepted that risk; then nothing is fetched but robots.txt itself.
  */
-export const politePage = async (deps: Deps, pathAndQuery: string, ttlMs: number): Promise<{ readonly data: PageData; readonly url: string; readonly fromCache: boolean }> => {
+export const politePage = async (deps: Deps, pathAndQuery: string, ttlMs: number): Promise<{ readonly data: PageData; readonly url: string; readonly fromCache: boolean; readonly apiKey: string | undefined }> => {
   if (!deps.settings.ignoreRobots) {
     const verdict = allows(await deps.airbnb.robots(), pathAndQuery);
     if (!verdict.allowed) {
@@ -50,5 +50,5 @@ export const politePage = async (deps: Deps, pathAndQuery: string, ttlMs: number
     }
   }
   const page = await deps.airbnb.page(pathAndQuery, ttlMs);
-  return { data: pageDataOf(page.html, page.host), url: `${deps.settings.baseUrl}${pathAndQuery}`, fromCache: page.fromCache };
+  return { data: pageDataOf(page.html, page.host), url: `${deps.settings.baseUrl}${pathAndQuery}`, fromCache: page.fromCache, apiKey: apiKeyOf(page.html) };
 };
