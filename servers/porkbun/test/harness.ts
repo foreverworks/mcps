@@ -6,7 +6,7 @@ import { confirmingClient, guard, type GuardSettings, InMemoryTransport, McpServ
 import { vi } from "vitest";
 
 import { buildDeps } from "../src/composition.js";
-import { policyFor } from "../src/mcp/policy.js";
+import { policyFromEnv } from "../src/mcp/confirmWrites.js";
 import { registerAll } from "../src/mcp/register.js";
 import { loadToolsets } from "../src/mcp/toolsets.js";
 
@@ -51,7 +51,7 @@ export const CONFIRMING: GuardSettings = { maxAccess: "money", confirm: "elicit"
  */
 export const connect = async (env: NodeJS.ProcessEnv, settings: GuardSettings = CONFIRMING, answer: (line: string) => boolean = () => true) => {
   const deps = buildDeps(env);
-  const { policy } = loadToolsets(policyFor(deps.porkbun.catalog), env);
+  const { policy } = loadToolsets(policyFromEnv(deps.porkbun.catalog, env).policy, env);
   const audit: string[] = [];
   const server = new McpServer({ name: "porkbun", version: "test" });
   registerAll(guard(server, { service: "porkbun", policy, settings, log: (line) => audit.push(line) }), deps, policy);

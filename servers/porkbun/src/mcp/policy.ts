@@ -3,6 +3,7 @@ import type { ToolArgs, ToolPolicy, ToolRule } from "@foreverworks/mcp-kit";
 import type { ToolSpec } from "../app/ports.js";
 import { CHARGED_NOW, type CentsField, PURCHASE_COST, TOP_UP_AMOUNT } from "../domain/charges.js";
 import { contactsChange, dollars, domainOf, dryRunPrefix, events, FROM_CREDIT, fundedBy, given, mailboxOf, mailboxPassword, mailDns } from "./policy/lines.js";
+import { writeLine } from "./policy/writeLines.js";
 
 /**
  * Every Porkbun tool, classified (packages/mcp-kit, policy.ts), DERIVED from
@@ -11,7 +12,10 @@ import { contactsChange, dollars, domainOf, dryRunPrefix, events, FROM_CREDIT, f
  * - `readOnlyHint: true` -> read, unless the tool is in MONEY.
  * - MONEY -> money: the client asks the user to approve each call; the line
  *   below is what the server shows when it asks itself (MCP_CONFIRM=elicit).
- * - WRITE -> write.
+ * - WRITE -> write; with `confirmWrites` (PORKBUN_CONFIRM_WRITES) a write that
+ *   is confirmed like money, with its own line (policy/writeLines.ts). That
+ *   switch touches WRITE alone: MONEY is confirmed whatever it says, and there
+ *   is no setting that turns a money confirmation off.
  *
  * MONEY and WRITE are the only lists kept by hand, and each tool is named once.
  * A tool without `readOnlyHint` that is in neither stops the server at startup
@@ -138,10 +142,14 @@ const OWN: Readonly<Record<string, ToolRule>> = {
 
 const moneyRule = (line: (args: ToolArgs) => string): ToolRule => ({ access: "money", summary: (args) => `${dryRunPrefix(args)}${line(args)}` });
 
-const ruleFor = (tool: ToolSpec): ToolRule => {
+/** A write the user confirms: still a write for the ceiling, confirmed as money is. */
+const confirmedWrite = (name: string): ToolRule => ({ access: "write", confirm: true, summary: (args) => writeLine(name, args) });
+
+const ruleFor = (tool: ToolSpec, confirmWrites: boolean): ToolRule => {
   const line = MONEY[tool.name];
   if (line !== undefined) return moneyRule(line);
-  return tool.annotations.readOnlyHint === true ? { access: "read" } : { access: "write" };
+  if (tool.annotations.readOnlyHint === true) return { access: "read" };
+  return confirmWrites ? confirmedWrite(tool.name) : { access: "write" };
 };
 
 /** What is wrong with MONEY and WRITE against this catalog; empty when nothing is. */
@@ -162,11 +170,16 @@ export const policyGaps = (catalog: readonly ToolSpec[]): readonly string[] => {
   return gaps.filter(([, tools]) => tools.length > 0).map(([what, tools]) => `${what}: ${tools.join(", ")}`);
 };
 
-/** The policy for the vendor's catalog; throws, stopping the server, when MONEY and WRITE do not fit it. */
-export const policyFor = (catalog: readonly ToolSpec[]): ToolPolicy => {
+/**
+ * The policy for the vendor's catalog; throws, stopping the server, when MONEY and WRITE do not fit it.
+ * `confirmWrites` (PORKBUN_CONFIRM_WRITES, src/mcp/confirmWrites.ts) adds a confirmation to every WRITE
+ * tool; it is off unless asked for, and changes nothing for money or reads.
+ */
+export const policyFor = (catalog: readonly ToolSpec[], options: { readonly confirmWrites?: boolean } = {}): ToolPolicy => {
   const gaps = policyGaps(catalog);
   if (gaps.length > 0) throw new Error(`porkbun: src/mcp/policy.ts does not fit the vendor's tools; ${gaps.join("; ")}`);
-  return { ...Object.fromEntries(catalog.map((tool) => [tool.name, ruleFor(tool)])), ...OWN };
+  const confirmWrites = options.confirmWrites === true;
+  return { ...Object.fromEntries(catalog.map((tool) => [tool.name, ruleFor(tool, confirmWrites)])), ...OWN };
 };
 
 /** The hand-kept lists, for the tests that check them against the vendor. */

@@ -9,6 +9,9 @@ plus a zone file export, with [safety around them](#other-servers-for-porkbun).
 Every tool that spends money, commits to a charge, changes a domain's owner
 or hands out a secret is `money`: your client asks you first, and a charge
 over the account's monthly API limit is refused before it reaches Porkbun.
+DNS, nameserver and other account changes are plain `write` tools; set
+`PORKBUN_CONFIRM_WRITES` to have those confirmed too
+([Confirming DNS and other changes](#confirming-dns-and-other-changes)).
 
 **You need** a Porkbun account and an API key pair (`pk1_...` and `sk1_...`),
 each half in a file, with API access turned on for the domains it should
@@ -81,6 +84,7 @@ In a JSON configuration, the command is `node` and its one argument the full pat
 | `PORKBUN_BASE_URL`, `PORKBUN_DOCS_BASE` | no | Read by Porkbun's package: the API base (default `https://api.porkbun.com/api/json/v3`) and where the documentation tools fetch from (default `https://porkbun.com`). Leave them unset. |
 | `PORKBUN_X402_PRIVATE_KEY`, `PORKBUN_X402_MAX_CENTS` | no | Read by Porkbun's package to pay in USDC, which this server does not offer. Never set them. |
 | `PORKBUN_TOOLSETS` | no | The toolsets to load, separated by commas; unset, every one ([Toolsets](#toolsets)). |
+| `PORKBUN_CONFIRM_WRITES` | no | `true`, `1` or `on` to have every `write` tool confirmed like a purchase; `false`, `0`, `off` or empty (the default) leaves them unconfirmed. Case does not matter; any other value stops the server at start. Never changes a `money` tool, which is always confirmed ([Confirming DNS and other changes](#confirming-dns-and-other-changes)). |
 
 The keys are read on the first call that needs them, so the documentation
 tools (`read_doc`, `search_docs`, `list_doc_topics`), `get_pricing` and
@@ -185,7 +189,9 @@ refuses the writes.
 **read** changes nothing; **write** changes the account, its DNS or its
 hosting, but spends nothing and hands out no secret; **money** spends or
 commits money, changes a domain's owner, or hands out a secret, and your
-client asks you before each call.
+client asks you before each call. The tables show the default: with
+`PORKBUN_CONFIRM_WRITES` on, a `write` tool is still `write`, and is confirmed
+like a `money` one.
 
 113 tools: 54 read, 39 write, 20 money, generated from the running server
 because they follow Porkbun's package, every toolset loaded
@@ -374,6 +380,40 @@ anything is sent.
 | `set_email_password` | Every mail app signed in with the old password stops. |
 | `create_webhook`, `rotate_webhook_secret` | Hand out an endpoint's signing secret; a rotation stops the receiver's old one from verifying. |
 
+### Confirming DNS and other changes
+
+Money calls always ask, and `PORKBUN_CONFIRM_WRITES` has no say in that. The other
+changes (a DNS record, the nameservers, a URL or email forward, a glue or DNSSEC
+record, files on your hosting, a webhook, a Cloudflare record, the code that
+verifies your email or phone) are plain `write` tools. If your client is set to
+allow this server's tools, it runs them without asking, and a mistaken record
+or nameserver change can take a live domain offline.
+
+If you would rather be asked, set `PORKBUN_CONFIRM_WRITES=true` in the
+server's environment. Every `write` tool is then confirmed exactly as a
+`money` tool is, in whichever way `MCP_CONFIRM` says: your client's prompt (the
+default, in Claude Code on every call whatever its permission mode), the
+server's own question (`elicit`), or an approval service. Reads are never
+asked. Each question is one line that says what will happen, and never shows a
+secret (an authorization code or a verification code is named, not printed, and
+a webhook or forward address is shown as its host alone):
+
+```
+porkbun: add the DNS record A www.example.com with content "203.0.113.10", ttl 600 to example.com
+porkbun: set the nameservers of example.com to ns1.example.net, ns2.example.net
+porkbun: DRY RUN, nothing is changed: delete Cloudflare record abc from example.com
+```
+
+A line that updates or deletes a record names it by its id (the one
+`list_dns_records` shows), not by what it holds, so check the id against the
+record you meant. A value too long for the line is cut where it stands and
+marked `[cut]`; the domain is always in the line. The tool tables above are unchanged by the
+setting: a confirmed write is still `write` there, because it still spends
+nothing, and `MCP_MAX_ACCESS=read` still refuses it. The server prints one
+line at start saying how many tools are confirmed. A value it does not know (`yes`,
+`enabled`) stops the server with the accepted ones, rather than leaving your
+DNS unconfirmed by mistake.
+
 ### The monthly caps, checked first
 
 Porkbun caps an account's API purchases (a spend limit) and the credit added
@@ -423,6 +463,9 @@ asked, and a deployment that sets it accepts that.
 **The server will not start: `PORKBUN_TOOLSETS names "...", which is not a
 toolset`.** Fix the name; the message lists the ones there are
 ([Toolsets](#toolsets)).
+
+**The server will not start: `PORKBUN_CONFIRM_WRITES "..." is not one of
+true, 1, on, false, 0, off`.** Use one of those, or unset it.
 
 **The assistant says a tool is not on this server.** Its toolset is not in
 `PORKBUN_TOOLSETS`: add it, or unset the variable to load every one.
