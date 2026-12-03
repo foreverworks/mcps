@@ -49,6 +49,7 @@ export const politePage = async (deps: Deps, pathAndQuery: string, ttlMs: number
       });
     }
   }
-  const page = await deps.airbnb.page(pathAndQuery, ttlMs);
+  // pageDataOf is also the validator: a stub or a page without data is not kept for the time to live.
+  const page = await deps.airbnb.page(pathAndQuery, ttlMs, pageDataOf);
   return { data: pageDataOf(page.html, page.host), url: `${deps.settings.baseUrl}${pathAndQuery}`, fromCache: page.fromCache, apiKey: apiKeyOf(page.html) };
 };

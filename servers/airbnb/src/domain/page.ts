@@ -33,11 +33,14 @@ export const redirectTargetOf = (html: string, askedHost: string): string | unde
   return undefined;
 };
 
-const redirected = (target: string | undefined): AppError => ({
+export const redirected = (target: string | undefined): AppError => ({
   kind: "redirected",
   target,
   message: `Airbnb answered with a redirect script${target === undefined ? "" : ` to ${target}`} instead of the page: it sends visitors from this network to a country site`,
 });
+
+/** Whether a body that carries no page data is a short redirect script rather than a page that lost its data. */
+export const isHandoffStub = (html: string): boolean => html.length < STUB_BYTES && /domain_switch|redirect|location\.(href|replace)/i.test(html);
 
 /** The cached GraphQL answers a page carries, by operation name ("StaysSearch", "StaysPdpSections"). */
 export type PageData = ReadonlyMap<string, unknown>;
@@ -49,7 +52,7 @@ export type PageData = ReadonlyMap<string, unknown>;
 export const pageDataOf = (html: string, askedHost: string): PageData => {
   const match = DEFERRED_STATE.exec(html);
   if (match?.[1] === undefined) {
-    if (html.length < STUB_BYTES && /domain_switch|redirect|location\.(href|replace)/i.test(html)) return fail(redirected(redirectTargetOf(html, askedHost)));
+    if (isHandoffStub(html)) return fail(redirected(redirectTargetOf(html, askedHost)));
     return fail(drift("the page has no data-deferred-state-0 script"));
   }
   let parsed: unknown;

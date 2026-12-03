@@ -7,6 +7,13 @@
 export type RobotsRule = { readonly allow: boolean; readonly pattern: string };
 export type Robots = { readonly rules: readonly RobotsRule[] };
 
+/**
+ * Whether a body is a robots file at all: some line starts with a directive,
+ * and it is not an HTML page. A 200 answer that is neither (a country handoff
+ * stub, a challenge page) says nothing about what is allowed.
+ */
+export const looksLikeRobots = (body: string): boolean => !/<\s*(?:!doctype|html|head|body|script)\b/i.test(body) && /^\s*(?:user-agent|allow|disallow)\s*:/im.test(body);
+
 /** The rules that apply to `token` (our User-Agent's product name), or to every crawler. */
 export const parseRobots = (body: string, token: string): Robots => {
   type Group = { agents: string[]; rules: RobotsRule[] };

@@ -1,17 +1,20 @@
 /**
- * The parsers against pages Airbnb served on 2026-12-03 (trimmed to the
- * fields read; the host's name and words replaced), so a change in Airbnb's
- * pages fails here first.
+ * The parsers against pages served on 2026-12-03, trimmed to the fields read,
+ * with the host's name and every text written by the host or about it replaced
+ * by invented text. Ids, numbers, coordinates and amenity names are as served.
+ * They pin the shape the parsers read; a change on airbnb.com itself shows in
+ * the health tool, not here.
  */
 import { readFileSync } from "node:fs";
 
-import { asAppError } from "../src/domain/errors.js";
+import { asAppError, remedyFor } from "../src/domain/errors.js";
 import { graphIdOf, listingIdOf, listingNumberOf } from "../src/domain/ids.js";
 import { parseListing } from "../src/domain/listing.js";
 import { priceOf } from "../src/domain/money.js";
-import { pageDataOf, plainText, redirectTargetOf } from "../src/domain/page.js";
-import { allows, parseRobots } from "../src/domain/robots.js";
+import { apiKeyOf, pageDataOf, plainText, redirectTargetOf } from "../src/domain/page.js";
+import { allows, looksLikeRobots, parseRobots } from "../src/domain/robots.js";
 import { parseSearch, ratingOf, searchPath, type SearchQuery } from "../src/domain/search.js";
+import { at, list, operation } from "../src/domain/page.js";
 import { describe, expect, it } from "vitest";
 
 const fixture = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -40,7 +43,7 @@ describe("search page", () => {
       id: "29990558",
       url: "https://www.airbnb.com/rooms/29990558?check_in=2027-01-08&check_out=2027-01-10&adults=2",
       title: "Apartment in Graça",
-      name: "Tram 28 - Marvelous Balcony & Tagus River Views 3D",
+      name: "Sunny Top-Floor Flat with Rooftop Balcony",
       rating: 4.92,
       review_count: 742,
       coordinates: { latitude: 38.71785, longitude: -9.12793 },
@@ -64,17 +67,28 @@ describe("search page", () => {
   });
 
   it("tells a Superhost and a hotel apart", () => {
-    expect(page.results[1]).toMatchObject({ id: "31918977", superhost: true, guest_favorite: false, rating: 4.75, review_count: 550 });
+    expect(page.results[1]).toMatchObject({ id: "31918977", name: "Quiet Flat with a Garden Courtyard", superhost: true, guest_favorite: false, rating: 4.75, review_count: 550 });
     expect(page.results[2]).toMatchObject({ badges: ["Featured hotel"], host_type: undefined, rating: 4.9, review_count: 67 });
   });
 
   it("answers the next page's cursor, and the one after a given cursor", () => {
-    const cursors = ["eyJzZWN0aW9uX29mZnNldCI6MCwiaXRlbXNfb2Zmc2V0IjowLCJ2ZXJzaW9uIjoxfQ=="];
-    expect(page.nextCursor).toBeDefined();
-    expect(page.nextCursor).not.toBe(cursors[0]);
-    const second = parseSearch(pageDataOf(fixture("search-lisbon.html"), HOST), { ...QUERY, cursor: page.nextCursor }, BASE);
-    expect(second.nextCursor).toBeDefined();
-    expect(second.nextCursor).not.toBe(page.nextCursor);
+    const html = fixture("search-lisbon.html");
+    const cursors = list(at(operation(pageDataOf(html, HOST), "StaysSearch"), "presentation", "staysSearch", "results", "paginationInfo", "pageCursors"));
+    expect(cursors).toHaveLength(3);
+    // The first page has no cursor: its successor is the second entry; page 2's is the third.
+    expect(page.nextCursor).toBe(cursors[1]);
+    const second = parseSearch(pageDataOf(html, HOST), { ...QUERY, cursor: page.nextCursor }, BASE);
+    expect(second.nextCursor).toBe(cursors[2]);
+  });
+
+  it("falls back to the cursor Airbnb names when the list has no successor, or does not know ours", () => {
+    const html = fixture("search-lisbon.html");
+    const data = pageDataOf(html, HOST);
+    const results = at(operation(data, "StaysSearch"), "presentation", "staysSearch", "results") as { paginationInfo: { pageCursors: string[]; nextPageCursor?: string } };
+    const last = results.paginationInfo.pageCursors.at(-1);
+    results.paginationInfo.nextPageCursor = "named-next";
+    expect(parseSearch(data, { ...QUERY, cursor: last }, BASE).nextCursor).toBe("named-next");
+    expect(parseSearch(data, { ...QUERY, cursor: "not-listed" }, BASE).nextCursor).toBe("named-next");
   });
 
   it("builds the address Airbnb's own search uses", () => {
@@ -86,6 +100,13 @@ describe("search page", () => {
         "refinement_paths[]=/homes&checkin=2027-01-08&checkout=2027-01-10&adults=2&children=1&pets=1&price_filter_input_type=0&price_max=200&room_types[]=Entire home/apt&ne_lat=38.8&ne_lng=-9.1&sw_lat=38.7&sw_lng=-9.2&search_by_map=true&currency=EUR&locale=en",
       ),
     );
+  });
+
+  it("refuses a place that is not a place name, before any address is built", () => {
+    for (const place of ["", "   ", ".", "..", "...", "Lisbon/..", "../x", "a/./b"]) {
+      expect(thrown(() => searchPath({ ...QUERY, place }))?.kind, place).toBe("input");
+    }
+    expect(searchPath({ ...QUERY, place: "St. John's, Newfoundland" })).toMatch(/^\/s\/St\.-John's--Newfoundland\/homes\?/);
   });
 
   it("fails as drift when the results are not where they were", () => {
@@ -118,7 +139,7 @@ describe("listing page", () => {
       },
       {
         group: "Additional rules from the host",
-        items: [{ rule: "During the stay", detail: expect.stringContaining("quiet hours between 22:00 and 09:00") }],
+        items: [{ rule: "During the stay", detail: expect.stringContaining("keep noise down between 22:00 and 09:00") }],
       },
     ]);
     expect(listing.safety_and_property).toEqual([
@@ -130,7 +151,7 @@ describe("listing page", () => {
   it("reads the rest of what a guest sees", () => {
     expect(listing).toMatchObject({
       id: "29990558",
-      title: "Tram 28 - Marvelous Balcony & Tagus River Views 3D",
+      title: "Sunny Top-Floor Flat with Rooftop Balcony",
       summary: "Entire rental unit in Lisbon, Portugal",
       property_type: "APARTMENT",
       space_type: "ENTIRE_HOME",
@@ -139,14 +160,16 @@ describe("listing page", () => {
       rating: 4.92,
       review_count: 742,
       guest_favorite: true,
-      host: { name: "Ana", superhost: true, verified: true, years_hosting: 10, business: true, response_rate: "Response rate: 100%" },
+      host: { name: "Mira", superhost: true, verified: true, years_hosting: 10, business: true, response_rate: "Response rate: 100%" },
       location: { area: "Lisbon, Portugal", country_code: "PT", latitude: 38.71785, longitude: -9.12793 },
       pets: { max: 5 },
     });
     expect(listing.category_ratings).toContainEqual({ category: "cleanliness", rating: 4.93 });
     expect(listing.highlights[0]).toEqual({ headline: "Top 5% of homes", detail: "This home is highly ranked based on ratings, reviews, and reliability." });
-    expect(listing.description).toMatch(/^This cozy apartment in the vibrant neighborhood of Graça/);
+    expect(listing.description).toMatch(/^This bright flat on the top floor of an old building/);
     expect(listing.description).not.toMatch(/<br|<b>/);
+    expect(listing.description).toContain("\n\nThe space\n");
+    expect(listing.highlights.map((h) => h.headline)).toContain("Hosted by Mira");
   });
 
   it("splits amenities into available and not offered", () => {
@@ -156,6 +179,12 @@ describe("listing page", () => {
     expect(listing.amenities.available[0]).toEqual({ group: "Scenic views", items: ["City skyline view", "River view"] });
     expect(listing.amenities.not_offered.length).toBeGreaterThan(0);
     expect(all).not.toEqual(expect.arrayContaining([...listing.amenities.not_offered]));
+  });
+
+  it("reads the web client key the page carries, and none when it carries none", () => {
+    expect(apiKeyOf(fixture("listing-29990558.html"))).toBe("testkey0123456789abcdefghij");
+    expect(apiKeyOf(fixture("search-lisbon.html"))).toBeUndefined();
+    expect(apiKeyOf('{"api_config":{"key":"short"}}')).toBeUndefined();
   });
 
   it("is not_found when the page carries no listing", () => {
@@ -183,6 +212,15 @@ describe("pages that are not pages", () => {
 
 describe("robots.txt", () => {
   const robots = parseRobots(fixture("robots.txt"), "mcp-airbnb");
+
+  it("tells a robots file from a body that is not one", () => {
+    expect(looksLikeRobots(fixture("robots.txt"))).toBe(true);
+    expect(looksLikeRobots("USER-AGENT: *\nDISALLOW: /x")).toBe(true);
+    expect(looksLikeRobots(fixture("country-handoff.html"))).toBe(false);
+    expect(looksLikeRobots("<html><body>Disallow: /</body></html>")).toBe(false);
+    expect(looksLikeRobots("")).toBe(false);
+    expect(looksLikeRobots("Sitemap: https://www.airbnb.com/sitemap.xml")).toBe(false);
+  });
 
   it("disallows search pages and allows a listing, as Airbnb's file says", () => {
     expect(allows(robots, searchPath(QUERY))).toEqual({ allowed: false, rule: "Disallow: /s/*/*" });
@@ -216,5 +254,37 @@ describe("ids and prices", () => {
     expect(priceOf("$96")).toEqual({ amount: "96", text: "$96" });
     expect(priceOf("RON 12,345")).toEqual({ amount: "12345", text: "RON 12,345" });
     expect(priceOf("Free")).toBeUndefined();
+  });
+
+  it("keeps a minus or parentheses as a negative amount", () => {
+    expect(priceOf("-€10.00")).toEqual({ amount: "-10.00", text: "-€10.00" });
+    expect(priceOf("−$1,250")).toEqual({ amount: "-1250", text: "−$1,250" });
+    expect(priceOf("€-10")).toEqual({ amount: "-10", text: "€-10" });
+    expect(priceOf("RON -5.50")).toEqual({ amount: "-5.50", text: "RON -5.50" });
+    expect(priceOf("(€10.00)")).toEqual({ amount: "-10.00", text: "(€10.00)" });
+    expect(priceOf("-10 EUR")).toEqual({ amount: "-10", text: "-10 EUR" });
+    expect(priceOf("€0.00")).toEqual({ amount: "0.00", text: "€0.00" });
+    expect(priceOf("-€0.00")).toEqual({ amount: "0.00", text: "-€0.00" });
+    expect(priceOf("Total - €10.00")).toEqual({ amount: "10.00", text: "Total - €10.00" });
+  });
+
+  it("finds no price in a number that has no currency next to it", () => {
+    expect(priceOf("5 nights")).toBeUndefined();
+    expect(priceOf("4.92 out of 5")).toBeUndefined();
+    expect(priceOf("")).toBeUndefined();
+    expect(priceOf(undefined)).toBeUndefined();
+    expect(priceOf("2 nights x €84.00")).toEqual({ amount: "84.00", text: "2 nights x €84.00" });
+    expect(priceOf("USD 96")).toEqual({ amount: "96", text: "USD 96" });
+    expect(priceOf("CA$96")).toEqual({ amount: "96", text: "CA$96" });
+  });
+});
+
+describe("remedies", () => {
+  it("names the country domain only when Airbnb named one", () => {
+    const named = remedyFor({ kind: "redirected", target: "https://www.airbnb.de", message: "m" });
+    expect(named).toMatch(/AIRBNB_BASE_URL to https:\/\/www\.airbnb\.de/);
+    const unnamed = remedyFor({ kind: "redirected", target: undefined, message: "m" });
+    expect(unnamed).not.toMatch(/AIRBNB_BASE_URL/);
+    expect(unnamed).toMatch(/did not say which/);
   });
 });

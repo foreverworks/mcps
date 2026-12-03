@@ -14,8 +14,8 @@ assistant planning a few trips, not a data pipeline.
 > [!WARNING]
 > Airbnb publishes no API for this. The server reads the data airbnb.com embeds
 > in its own pages, which can change or stop working without notice; when it
-> does, the `health` tool and this package's tests fail rather than answer
-> empty fields.
+> does, the `health` tool fails rather than answer empty fields. (The tests run
+> on saved pages, so they cannot notice a change on airbnb.com.)
 >
 > **Search is off by default.** Airbnb's [robots.txt](https://www.airbnb.com/robots.txt)
 > disallows search pages (`/s/`) for automated clients, and this server follows
@@ -143,8 +143,13 @@ third-party geocoder is called.
 - robots.txt is read once a day and checked before every page: its own group
   for `mcp-airbnb` if Airbnb ever adds one, otherwise the rules for every
   crawler; the longest rule wins.
-- One request at a time, at least `AIRBNB_MIN_INTERVAL_MS` apart, whatever the
-  callers do.
+- One request at a time, at least `AIRBNB_MIN_INTERVAL_MS` apart (counted from
+  when the last answer arrived), whatever the callers do. After a `blocked`
+  answer the next request waits ten intervals.
+- An answer that is not the page (a redirect stub, a page without data, a
+  robots.txt that is not a robots file) is never kept: the next call asks
+  again. A robots.txt that is missing (404 or 410) means no rules, as RFC 9309
+  says.
 - A search page is kept for ten minutes and a listing page for thirty, so the
   same question asked twice costs one request.
 - 429 and 5xx answers are retried with backoff, three attempts in all.
@@ -154,8 +159,10 @@ third-party geocoder is called.
 `src/domain/page.ts` reads the embedded JSON and recognises the country
 redirect; `search.ts` and `listing.ts` parse; `robots.ts` reads robots.txt;
 `src/infra/airbnb.ts` is the HTTP client with its pacing and cache. The tests
-parse pages Airbnb served on 2026-12-03, trimmed to the fields read and with
-the host's name and words replaced, in `test/fixtures/`.
+parse pages served on 2026-12-03, trimmed to the fields read, in
+`test/fixtures/`. The host's name and every text written by the host or about
+it (titles, description, highlights, house-rule notes) are replaced by invented
+text; ids, numbers, coordinates and amenity names are as served.
 
 ### Trying it
 

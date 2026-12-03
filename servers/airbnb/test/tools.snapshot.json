@@ -743,7 +743,7 @@
                     "properties": {
                       "amount": {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d+)?$",
+                        "pattern": "^-?\\d+(\\.\\d+)?$",
                         "description": "Exact decimal text in the search's currency"
                       },
                       "text": {
@@ -763,7 +763,7 @@
                     "properties": {
                       "amount": {
                         "type": "string",
-                        "pattern": "^\\d+(\\.\\d+)?$",
+                        "pattern": "^-?\\d+(\\.\\d+)?$",
                         "description": "Exact decimal text in the search's currency"
                       },
                       "text": {
@@ -793,7 +793,7 @@
                           "properties": {
                             "amount": {
                               "type": "string",
-                              "pattern": "^\\d+(\\.\\d+)?$",
+                              "pattern": "^-?\\d+(\\.\\d+)?$",
                               "description": "Exact decimal text in the search's currency"
                             },
                             "text": {

@@ -8,7 +8,7 @@ import { z } from "zod";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const price = z.strictObject({
-  amount: z.string().regex(/^\d+(\.\d+)?$/).describe("Exact decimal text in the search's currency"),
+  amount: z.string().regex(/^-?\d+(\.\d+)?$/).describe("Exact decimal text in the search's currency"),
   text: z.string().describe("Airbnb's own display text"),
 });
 const guests = z.strictObject({ adults: z.number().int(), children: z.number().int(), infants: z.number().int(), pets: z.number().int() });

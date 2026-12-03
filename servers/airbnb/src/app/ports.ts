@@ -5,15 +5,24 @@ export type Fetched = { readonly html: string; readonly host: string; readonly f
 
 /** airbnb.com, reached politely: one request at a time, spaced, cached and retried with backoff. */
 export type AirbnbPort = {
-  /** A page by path and query ("/rooms/123?check_in=..."); kept `ttlMs` for the same address. */
-  readonly page: (pathAndQuery: string, ttlMs: number) => Promise<Fetched>;
+  /**
+   * A page by path and query ("/rooms/123?check_in=..."); kept `ttlMs` for the
+   * same address. `validate` throws for an answer that is not the page (a
+   * redirect stub, a page that lost its data): that answer is dropped from
+   * the cache at once, so the next call asks Airbnb again.
+   */
+  readonly page: (pathAndQuery: string, ttlMs: number, validate: (html: string, host: string) => void) => Promise<Fetched>;
   /**
    * One of the read-only GraphQL queries airbnb.com's own pages load after
    * the HTML (a persisted query: its name, its hash, its variables), with the
    * web key the page carries; kept `ttlMs`.
    */
   readonly query: (operation: string, hash: string, variables: unknown, key: string, currency: string, ttlMs: number) => Promise<{ readonly json: unknown; readonly fromCache: boolean }>;
-  /** Airbnb's robots.txt rules for this server's User-Agent, read at most once a day. */
+  /**
+   * Airbnb's robots.txt rules for this server's User-Agent, read at most once a
+   * day. No robots.txt (404 or 410) means no rules, as RFC 9309 says; an answer
+   * that is not a robots file fails and is not kept.
+   */
   readonly robots: () => Promise<Robots>;
 };
 

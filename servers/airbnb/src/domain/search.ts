@@ -1,4 +1,4 @@
-import { drift, fail } from "./errors.js";
+import { drift, fail, inputError } from "./errors.js";
 import { listingIdOf } from "./ids.js";
 import { type Price, priceOf } from "./money.js";
 import { at, list, num, operation, type PageData, text, ugc } from "./page.js";
@@ -39,14 +39,18 @@ const ROOM_TYPE_PARAM: Readonly<Record<RoomType, string>> = {
 /** Airbnb's `price_filter_input_type`: 2 filters on the stay's total, 0 on the nightly rate (read from its filter panel, 2026-12). */
 const PRICE_BASIS_PARAM: Readonly<Record<PriceBasis, string>> = { total: "2", nightly: "0" };
 
-/** "Lisbon, Portugal" as the path segment Airbnb's own links use: "Lisbon--Portugal". */
-const placeSegment = (place: string): string =>
-  encodeURIComponent(
-    place
-      .trim()
-      .replace(/\s*,\s*/g, "--")
-      .replace(/\s+/g, "-"),
-  );
+/**
+ * "Lisbon, Portugal" as the path segment Airbnb's own links use: "Lisbon--Portugal".
+ * A place that is empty, only dots, or has a "." or ".." segment is not a
+ * place and would make the address climb out of /s/: input error, nothing fetched.
+ */
+const placeSegment = (place: string): string => {
+  const trimmed = place.trim();
+  if (trimmed === "" || /^[.\s]+$/.test(trimmed) || trimmed.split("/").some((part) => part.trim() === "." || part.trim() === "..")) {
+    return fail(inputError("place is not a place name: give a city, an address or a region, such as 'Lisbon, Portugal'"));
+  }
+  return encodeURIComponent(trimmed.replace(/\s*,\s*/g, "--").replace(/\s+/g, "-"));
+};
 
 /**
  * The search page's path and query, as airbnb.com's own search builds it.
@@ -198,13 +202,14 @@ export const parseSearch = (data: PageData, q: SearchQuery, base: string): Searc
   if (raw.length > 0 && parsed.length === 0) return parseFailure("no search result carries a listing id");
   const cursors = list(at(results, "paginationInfo", "pageCursors")).flatMap((c) => text(c) ?? []);
   const here = q.cursor === undefined ? 0 : cursors.indexOf(q.cursor);
-  const next = here < 0 ? text(at(results, "paginationInfo", "nextPageCursor")) : cursors[here + 1];
+  const nextPageCursor = text(at(results, "paginationInfo", "nextPageCursor"));
+  // A cursor Airbnb did not list for this page has no known successor but the one it names.
+  const next = here < 0 ? nextPageCursor : (cursors[here + 1] ?? nextPageCursor);
   return {
     results: parsed,
     nextCursor: next,
     location: text(at(results, "loggingMetadata", "remarketingLoggingData", "canonicalLocation")),
   };
 };
-
 
 const parseFailure = (message: string): never => fail(drift(message));

@@ -1,7 +1,9 @@
 /**
  * Live smoke test: drives the built server as a real MCP client would,
  * against airbnb.com. Reads only, and few: robots.txt, one listing page, and
- * with SMOKE_SEARCH=1 one search page. Run it rarely.
+ * one search page only with SMOKE_SEARCH=1. Without that, search is called only
+ * when it is disabled, to check that it refuses without fetching a page. Run
+ * it rarely.
  *
  *   npm run build -w @foreverworks/mcp-airbnb
  *   npx tsx scripts/smoke.ts
@@ -10,7 +12,8 @@
  *
  * health; listing 29990558 a month ahead for two nights (house rules,
  * amenities and a rating must come back); search refused unless the server
- * runs with AIRBNB_IGNORE_ROBOTS=accept, and then one search in Lisbon.
+ * runs with AIRBNB_IGNORE_ROBOTS=accept, and with SMOKE_SEARCH=1 one search in
+ * Lisbon.
  */
 import { connectSmoke, toolJson } from "@foreverworks/mcp-kit";
 
@@ -37,14 +40,16 @@ const main = async (): Promise<void> => {
   check(listing.amenities?.available?.length > 0, "listing has amenities");
   check(typeof listing.rating === "number" && typeof listing.review_count === "number", "listing has a rating and a review count");
 
-  const search = await call("search", { place: "Lisbon, Portugal", ...stay });
-  if (health.search_enabled === true) {
-    if (process.env["SMOKE_SEARCH"] === "1") {
-      console.log("search:", JSON.stringify({ count: search.count, first: search.results?.[0], error: search.error }));
-      check(search.ok === true && search.count > 0, "search returns stays");
-      check(typeof search.results?.[0]?.price?.total?.amount === "string", "the first stay has a total price");
-    } else console.log("  (search enabled; SMOKE_SEARCH=1 runs one)");
-  } else check(search.error?.kind === "robots", "search refuses without the operator's opt-in");
+  if (health.search_enabled !== true) {
+    // Refused before any page is fetched: only robots.txt, already read, is asked.
+    const refused = await call("search", { place: "Lisbon, Portugal", ...stay });
+    check(refused.error?.kind === "robots", "search refuses without the operator's opt-in");
+  } else if (process.env["SMOKE_SEARCH"] === "1") {
+    const search = await call("search", { place: "Lisbon, Portugal", ...stay });
+    console.log("search:", JSON.stringify({ count: search.count, first: search.results?.[0], error: search.error }));
+    check(search.ok === true && search.count > 0, "search returns stays");
+    check(typeof search.results?.[0]?.price?.total?.amount === "string", "the first stay has a total price");
+  } else console.log("  (search enabled; SMOKE_SEARCH=1 runs one)");
 
   await client.close();
   if (failures.length > 0) {

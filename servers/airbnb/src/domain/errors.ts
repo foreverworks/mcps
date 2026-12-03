@@ -33,7 +33,9 @@ export const remedyFor = (error: AppError): string => {
     case "not_found":
       return "check the listing id (the number in airbnb.com/rooms/<id>); a listing the host took down cannot be read";
     case "redirected":
-      return "Airbnb sends visitors from this network to a country site: set AIRBNB_BASE_URL to the domain it names (for example https://www.airbnb.de) and call again";
+      return error.target === undefined
+        ? "Airbnb sends visitors from this network to a country site but did not say which one: call again later, or run the server from another network"
+        : `Airbnb sends visitors from this network to a country site: set AIRBNB_BASE_URL to ${error.target} and call again`;
     case "blocked":
       return "Airbnb is refusing or slowing automated requests from this address: wait before calling again, and keep calls few";
     case "api":

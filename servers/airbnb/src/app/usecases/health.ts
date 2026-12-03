@@ -24,8 +24,9 @@ export const health = async (deps: Deps, args: { readonly listingId?: string | u
   const robots = await deps.airbnb.robots();
   const searchVerdict = allows(robots, searchPath(SAMPLE_SEARCH));
   const id = args.listingId ?? HEALTH_LISTING;
-  const listingVerdict = allows(robots, roomPath(id, stayQueryOf({ adults: 1, children: 0, infants: 0, pets: 0 }), "USD"));
-  const { data, fromCache } = await politePage(deps, roomPath(id, stayQueryOf({ adults: 1, children: 0, infants: 0, pets: 0 }), deps.settings.currency), LISTING_TTL_MS);
+  const path = roomPath(id, stayQueryOf({ adults: 1, children: 0, infants: 0, pets: 0 }), deps.settings.currency);
+  const listingVerdict = allows(robots, path);
+  const { data, fromCache } = await politePage(deps, path, LISTING_TTL_MS);
   const parsed = parseListing(data, id);
   const missing = [
     parsed.title === undefined ? "title" : undefined,
