@@ -112,6 +112,13 @@
       "version": "0.1.5"
     },
     {
+      "name": "foreverworks-romania-trains",
+      "displayName": "Romanian trains",
+      "source": "./plugins/romania-trains",
+      "description": "Find Romanian passenger trains of every operator, plan journeys with changes, and see live delays.",
+      "version": "0.1.0"
+    },
+    {
       "name": "foreverworks-trademarks",
       "displayName": "Trademark search",
       "source": "./plugins/trademarks",

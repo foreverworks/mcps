@@ -1,0 +1,284 @@
+[
+  {
+    "name": "find_station",
+    "title": "Find a station",
+    "description": "Stations whose name matches part of a name, diacritics ignored, closest match first and then the busiest: each with its code and how many trains stop there. Use it when a station name is vague (\"Bucuresti\" matches a dozen stations) before station_board or journeys.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Part of a station's name: \"brasov\", \"Bucuresti Nord\", \"Sinaia\"."
+        },
+        "limit": {
+          "default": 10,
+          "description": "How many stations to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "health",
+    "title": "Health",
+    "description": "Whether the timetables can be read now: how many operators, trains and stations are loaded, the days they cover, and when data.gov.ro was last read. The first call after a start downloads every timetable (about 20 MB) and takes a few seconds.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "journeys",
+    "title": "Journeys between two stations",
+    "description": "Train journeys from one station to another leaving on a day, across every operator: direct trains and journeys with changes, each with its legs (train, operator, where to change, times) and duration, sorted by departure. A journey beaten on departure, arrival and changes by another is left out. Today starts from now unless after is given. Times are Bucharest's, as YYYY-MM-DDTHH:MM. Timetable only: check live_trains for delays on the day.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "A station's name, with or without diacritics (\"Brasov\", \"Cluj Napoca\"), or its code from find_station. A name that starts several stations' names, such as \"Timisoara\", stands for all of them when they are a handful."
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "A station's name, with or without diacritics (\"Brasov\", \"Cluj Napoca\"), or its code from find_station. A name that starts several stations' names, such as \"Timisoara\", stands for all of them when they are a handful."
+        },
+        "date": {
+          "description": "The day of departure, YYYY-MM-DD; default today.",
+          "type": "string"
+        },
+        "after": {
+          "description": "Leave at or after this time, HH:MM; default now for today, else 00:00.",
+          "type": "string",
+          "pattern": "^\\d{1,2}:\\d{2}$"
+        },
+        "max_changes": {
+          "default": 2,
+          "description": "At most this many changes of train; 0 for direct trains only.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "min_transfer_minutes": {
+          "default": 5,
+          "description": "Minutes needed to change trains.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120
+        },
+        "limit": {
+          "default": 8,
+          "description": "How many journeys to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "live_trains",
+    "title": "Live delays of trains running now",
+    "description": "Trains running now on Infofer's public live map, every operator: delay in minutes (negative is early), a position (latitude, longitude, bearing) with whether it is the train's own GPS fix, a staff report or an estimate, and the time of that report, joined to the timetable for operator and route. With numbers, just those trains; otherwise the most delayed first. Unofficial: no platforms and no cancellations, and a train missing from the map has no live data, which does not mean it is cancelled. The map is read at most once a minute.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "numbers": {
+          "description": "Train numbers to look up, e.g. [\"1741\", \"16021\"]; default every train running.",
+          "minItems": 1,
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9A-Za-z-]{1,10}$",
+            "description": "The train's number as on the ticket, without its category: 1741, not IR 1741."
+          }
+        },
+        "min_delay_minutes": {
+          "description": "Only trains at least this many minutes late. Not with numbers.",
+          "type": "integer",
+          "minimum": -60,
+          "maximum": 1440
+        },
+        "limit": {
+          "default": 50,
+          "description": "How many trains to return when listing.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "operators",
+    "title": "Train operators",
+    "description": "Every passenger train operator Infofer publishes a timetable for, with its trains, the timetable years loaded, each dataset's licence and address, and the operators whose datasets hold no current timetable. Use it to answer which companies run trains in Romania, or to filter a station board by operator.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "station_board",
+    "title": "Departures or arrivals at a station",
+    "description": "A station's departures or arrivals on a day, every operator, in time order: each train's number, category, operator, where it comes from and goes to, and the time. Includes trains that left their first station the day before. Today starts from now unless from_time is given. Times are Bucharest's, as YYYY-MM-DDTHH:MM. Timetable only: no platforms or delays (live_trains has delays).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "station": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "A station's name, with or without diacritics (\"Brasov\", \"Cluj Napoca\"), or its code from find_station. A name that starts several stations' names, such as \"Timisoara\", stands for all of them when they are a handful."
+        },
+        "date": {
+          "description": "The day, YYYY-MM-DD; default today.",
+          "type": "string"
+        },
+        "kind": {
+          "default": "departures",
+          "description": "departures (the default) or arrivals.",
+          "type": "string",
+          "enum": [
+            "departures",
+            "arrivals"
+          ]
+        },
+        "from_time": {
+          "description": "Start at this time, HH:MM; default now for today, else 00:00.",
+          "type": "string",
+          "pattern": "^\\d{1,2}:\\d{2}$"
+        },
+        "operator": {
+          "description": "Only this operator: its id from operators, or part of its name (\"regio\", \"astra\").",
+          "type": "string",
+          "maxLength": 100
+        },
+        "limit": {
+          "default": 30,
+          "description": "How many trains to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "station"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "train",
+    "title": "A train's route and calendar",
+    "description": "One train by number: its operator, category, every stop with arrival and departure times and distance, whether it runs on the date, its next days of running, and its full calendar (date ranges with weekdays; public holidays show as gaps). Around mid December, when one timetable year ends and the next begins, the version in force on the date is given.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z-]{1,10}$",
+          "description": "The train's number as on the ticket, without its category: 1741, not IR 1741."
+        },
+        "date": {
+          "description": "The day, YYYY-MM-DD; default today.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  }
+]

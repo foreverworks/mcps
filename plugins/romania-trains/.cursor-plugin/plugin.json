@@ -1,0 +1,19 @@
+{
+  "name": "foreverworks-romania-trains",
+  "version": "0.1.0",
+  "description": "Find Romanian passenger trains of every operator, plan journeys with changes, and see live delays.",
+  "author": {
+    "name": "Forever Works"
+  },
+  "homepage": "https://foreverworks.github.io/mcps/servers/romania-trains/",
+  "repository": "https://github.com/foreverworks/mcps",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "romania",
+    "romanian"
+  ],
+  "logo": "assets/icon.png"
+}

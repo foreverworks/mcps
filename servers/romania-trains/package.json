@@ -1,0 +1,56 @@
+{
+  "name": "@foreverworks/mcp-romania-trains",
+  "version": "0.1.0",
+  "description": "MCP server for Romania's passenger trains: timetables of every operator Infofer publishes on data.gov.ro, station boards, journeys with changes across operators, and live delays from Infofer's public map",
+  "mcpName": "com.foreverworks/romania-trains",
+  "mcp": {
+    "title": "Romanian trains",
+    "audience": "romania",
+    "maturity": "beta",
+    "tagline": "Find Romanian passenger trains of every operator, plan journeys with changes, and see live delays.",
+    "inputs": {}
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "romania",
+    "romanian"
+  ],
+  "license": "MIT",
+  "author": "Forever Works",
+  "homepage": "https://foreverworks.github.io/mcps/servers/romania-trains/",
+  "bugs": "https://github.com/foreverworks/mcps/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foreverworks/mcps.git",
+    "directory": "servers/romania-trains"
+  },
+  "type": "module",
+  "bin": {
+    "mcp-romania-trains": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "icons",
+    "!dist/**/*.map",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "prebuild": "node ../../scripts/clean-dist.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "dependencies": {
+    "@foreverworks/mcp-kit": "^0.4.0",
+    "zod": "^4.6.7"
+  }
+}

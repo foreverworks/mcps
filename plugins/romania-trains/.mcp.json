@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "romania-trains": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@foreverworks/mcp-romania-trains@0.1.0"
+      ]
+    }
+  }
+}
