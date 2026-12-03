@@ -1,0 +1,932 @@
+[
+  {
+    "name": "health",
+    "title": "Health",
+    "description": "Whether Airbnb answers in the shape this server reads: what its robots.txt allows today (and so whether search is enabled), and one listing page read in full. A failure here means Airbnb changed its pages, or is refusing this address.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "listing_id": {
+          "description": "A listing to read instead of the built-in sample, by its number.",
+          "type": "string",
+          "pattern": "^\\d{1,25}$"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "user_agent": {
+          "type": "string"
+        },
+        "robots": {
+          "type": "object",
+          "properties": {
+            "search_allowed": {
+              "type": "boolean"
+            },
+            "search_rule": {
+              "type": "string"
+            },
+            "listing_allowed": {
+              "type": "boolean"
+            },
+            "ignored_by_operator": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "search_allowed",
+            "listing_allowed",
+            "ignored_by_operator"
+          ],
+          "additionalProperties": false
+        },
+        "search_enabled": {
+          "type": "boolean",
+          "description": "Whether search will run: robots.txt allows it, or the operator set AIRBNB_IGNORE_ROBOTS=accept"
+        },
+        "listing": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "house_rules": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "amenities": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "cached": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "house_rules",
+            "amenities",
+            "cached"
+          ],
+          "additionalProperties": false
+        },
+        "warning": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "base_url",
+        "user_agent",
+        "robots",
+        "search_enabled",
+        "listing"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "listing",
+    "title": "Read an Airbnb listing",
+    "description": "One Airbnb listing in full, as its page shows it to a guest: title and kind of place, capacity and rooms, rating with review count and the per-category ratings, the host (Superhost, years hosting, response rate), area and coordinates, the description, highlights, amenities (available, and what is not offered), house rules, safety and property notes, and the link for the dates and guests given.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(?:\\d{1,25}|https?:\\/\\/[^/\\s]*airbnb\\.[a-z.]{2,12}\\/rooms\\/(?:plus\\/)?\\d{1,25}\\S*)$",
+          "description": "The listing's number, or its airbnb.com/rooms/ link."
+        },
+        "check_in": {
+          "description": "YYYY-MM-DD; the link opens priced for these dates.",
+          "type": "string"
+        },
+        "check_out": {
+          "description": "YYYY-MM-DD, after check_in.",
+          "type": "string"
+        },
+        "adults": {
+          "default": 1,
+          "description": "Guests 13 and over.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "children": {
+          "default": 0,
+          "description": "Ages 2 to 12.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "infants": {
+          "default": 0,
+          "description": "Under 2.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "pets": {
+          "default": 0,
+          "description": "Pets coming along; listings that refuse pets drop out.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "currency": {
+          "description": "ISO 4217 code for prices (EUR, USD, RON ...); default the server's AIRBNB_CURRENCY.",
+          "type": "string",
+          "pattern": "^[A-Za-z]{3}$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "description": "'Entire rental unit in Lisbon, Portugal'",
+          "type": "string"
+        },
+        "property_type": {
+          "type": "string"
+        },
+        "space_type": {
+          "type": "string"
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "overview": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Guests, bedrooms, beds, baths"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "review_count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "category_ratings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "type": "string"
+              },
+              "rating": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "category",
+              "rating"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "guest_favorite": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "superhost": {
+              "type": "boolean"
+            },
+            "verified": {
+              "type": "boolean"
+            },
+            "years_hosting": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "review_count": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "rating": {
+              "type": "number"
+            },
+            "response_rate": {
+              "type": "string"
+            },
+            "response_time": {
+              "type": "string"
+            },
+            "business": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "superhost",
+            "verified",
+            "business"
+          ],
+          "additionalProperties": false
+        },
+        "location": {
+          "type": "object",
+          "properties": {
+            "area": {
+              "type": "string"
+            },
+            "country_code": {
+              "type": "string"
+            },
+            "latitude": {
+              "type": "number"
+            },
+            "longitude": {
+              "type": "number"
+            },
+            "exact": {
+              "description": "false: Airbnb shows an approximate spot until booking",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "description": {
+          "type": "string"
+        },
+        "highlights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "headline": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "headline"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "amenities": {
+          "type": "object",
+          "properties": {
+            "available": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "group",
+                  "items"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "not_offered": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "available",
+            "not_offered"
+          ],
+          "additionalProperties": false
+        },
+        "house_rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "rule": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "rule"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "group",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "safety_and_property": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "rule": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "rule"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "group",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "pets": {
+          "type": "object",
+          "properties": {
+            "max": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        "check_in": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "check_out": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "nights": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "guests": {
+          "type": "object",
+          "properties": {
+            "adults": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "children": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "infants": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "pets": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "adults",
+            "children",
+            "infants",
+            "pets"
+          ],
+          "additionalProperties": false
+        },
+        "url": {
+          "type": "string"
+        },
+        "cached": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "id",
+        "overview",
+        "category_ratings",
+        "guest_favorite",
+        "location",
+        "highlights",
+        "amenities",
+        "house_rules",
+        "safety_and_property",
+        "guests",
+        "url",
+        "cached"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "search",
+    "title": "Search Airbnb stays",
+    "description": "Stays on Airbnb for a place, dates and guests, one page (about 18) at a time, as airbnb.com lists them: id, link, the total for the stay with its breakdown, rating and review count, coordinates, badges (Guest favorite, Superhost), rooms and Airbnb's pills (Free cancellation). Give a place in words (Airbnb geocodes it), a Google place_id, or a map box. Then call listing with an id for house rules, amenities and the rest. Airbnb's robots.txt disallows search pages: this tool refuses unless the server's operator has opted in.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "place": {
+          "description": "Where, as you would type it on airbnb.com: \"Lisbon, Portugal\", \"Alfama, Lisbon\".",
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "place_id": {
+          "description": "A Google Maps place id, as Airbnb's own search box sends it.",
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 300
+        },
+        "box": {
+          "description": "A map area in degrees: only stays inside it.",
+          "type": "object",
+          "properties": {
+            "north": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "east": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            },
+            "south": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "west": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          "required": [
+            "north",
+            "east",
+            "south",
+            "west"
+          ],
+          "additionalProperties": false
+        },
+        "check_in": {
+          "description": "YYYY-MM-DD. With check_out, prices are for the whole stay.",
+          "type": "string"
+        },
+        "check_out": {
+          "description": "YYYY-MM-DD, after check_in.",
+          "type": "string"
+        },
+        "adults": {
+          "default": 1,
+          "description": "Guests 13 and over.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "children": {
+          "default": 0,
+          "description": "Ages 2 to 12.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "infants": {
+          "default": 0,
+          "description": "Under 2.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "pets": {
+          "default": 0,
+          "description": "Pets coming along; listings that refuse pets drop out.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "price_min": {
+          "description": "Whole units of the currency.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "price_max": {
+          "description": "Whole units of the currency.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "price_basis": {
+          "default": "total",
+          "description": "What price_min and price_max bound: the stay's total, or the nightly rate.",
+          "type": "string",
+          "enum": [
+            "total",
+            "nightly"
+          ]
+        },
+        "room_type": {
+          "description": "Only this kind of place.",
+          "type": "string",
+          "enum": [
+            "entire_home",
+            "private_room",
+            "hotel_room",
+            "shared_room"
+          ]
+        },
+        "cursor": {
+          "description": "next_cursor from the previous page, with the same other arguments.",
+          "type": "string",
+          "maxLength": 600
+        },
+        "currency": {
+          "description": "ISO 4217 code for prices (EUR, USD, RON ...); default the server's AIRBNB_CURRENCY.",
+          "type": "string",
+          "pattern": "^[A-Za-z]{3}$"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "location": {
+          "type": "string"
+        },
+        "check_in": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "check_out": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "nights": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "guests": {
+          "type": "object",
+          "properties": {
+            "adults": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "children": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "infants": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "pets": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "adults",
+            "children",
+            "infants",
+            "pets"
+          ],
+          "additionalProperties": false
+        },
+        "currency": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The number in airbnb.com/rooms/<id>; pass it to listing"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "description": "Airbnb's line for it: kind and area, 'Apartment in Graça'",
+                "type": "string"
+              },
+              "name": {
+                "description": "The host's name for the listing",
+                "type": "string"
+              },
+              "price": {
+                "type": "object",
+                "properties": {
+                  "total": {
+                    "description": "For the whole stay when dates were given",
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?$",
+                        "description": "Exact decimal text in the search's currency"
+                      },
+                      "text": {
+                        "type": "string",
+                        "description": "Airbnb's own display text"
+                      }
+                    },
+                    "required": [
+                      "amount",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "original_total": {
+                    "description": "Before a discount Airbnb shows",
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?$",
+                        "description": "Exact decimal text in the search's currency"
+                      },
+                      "text": {
+                        "type": "string",
+                        "description": "Airbnb's own display text"
+                      }
+                    },
+                    "required": [
+                      "amount",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "qualifier": {
+                    "type": "string"
+                  },
+                  "breakdown": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "price": {
+                          "type": "object",
+                          "properties": {
+                            "amount": {
+                              "type": "string",
+                              "pattern": "^\\d+(\\.\\d+)?$",
+                              "description": "Exact decimal text in the search's currency"
+                            },
+                            "text": {
+                              "type": "string",
+                              "description": "Airbnb's own display text"
+                            }
+                          },
+                          "required": [
+                            "amount",
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "description"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "Nights x rate, fees, taxes, discounts"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "breakdown",
+                  "currency"
+                ],
+                "additionalProperties": false
+              },
+              "rating": {
+                "type": "number"
+              },
+              "review_count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "coordinates": {
+                "type": "object",
+                "properties": {
+                  "latitude": {
+                    "type": "number"
+                  },
+                  "longitude": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "latitude",
+                  "longitude"
+                ],
+                "additionalProperties": false
+              },
+              "badges": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "guest_favorite": {
+                "type": "boolean"
+              },
+              "superhost": {
+                "type": "boolean"
+              },
+              "rooms": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Bedrooms, beds, baths"
+              },
+              "host_type": {
+                "type": "string"
+              },
+              "perks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Airbnb's pills: Free cancellation, Pay €0 today"
+              }
+            },
+            "required": [
+              "id",
+              "url",
+              "price",
+              "badges",
+              "guest_favorite",
+              "superhost",
+              "rooms",
+              "perks"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next_cursor": {
+          "description": "Pass as cursor for the next page",
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "cached": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "guests",
+        "currency",
+        "count",
+        "results",
+        "note",
+        "source",
+        "cached"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  }
+]

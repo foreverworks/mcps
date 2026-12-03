@@ -42,6 +42,7 @@ type Glyph = { readonly d: string; readonly fill?: string };
 
 /** Each server's glyph, by its folder under servers/. */
 export const GLYPHS: Readonly<Record<string, Glyph>> = {
+  airbnb: { d: "M4 11.5 12 5l8 6.5 M6 9.8V20h12V9.8 M10 20v-5.5h4V20" },
   "anaf-efactura": { d: "M6 3.5h8.5l4 4v13H6z M14.5 3.5v4h4 M9 13.5l2.2 2.2 4-4.2" },
   "anaf-spv": { d: "M4 13.5 6.5 5h11l2.5 8.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z M4 13.5h4.5l1 2.2h5l1-2.2H20" },
   "app-stores": { d: "M5.5 4.5h13A1.5 1.5 0 0 1 20 6v9.5a1.5 1.5 0 0 1-1.5 1.5H11l-4 3.5V17H5.5A1.5 1.5 0 0 1 4 15.5V6a1.5 1.5 0 0 1 1.5-1.5z", fill: "M12 7.2l1.15 2.35 2.6.38-1.88 1.83.44 2.58L12 13.12l-2.31 1.22.44-2.58-1.88-1.83 2.6-.38z" },

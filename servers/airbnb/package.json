@@ -1,0 +1,57 @@
+{
+  "name": "@foreverworks/mcp-airbnb",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP server for Airbnb stays, read-only: search by place, dates, guests and price, then read one listing in full, with its house rules, amenities, host and location",
+  "mcp": {
+    "title": "Airbnb stays",
+    "audience": "extras",
+    "maturity": "experimental",
+    "tagline": "Search Airbnb stays and read a listing in full, house rules and amenities included.",
+    "inputs": {}
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "airbnb",
+    "travel",
+    "trip-planning"
+  ],
+  "license": "MIT",
+  "author": "Forever Works",
+  "homepage": "https://foreverworks.github.io/mcps/servers/airbnb/",
+  "bugs": "https://github.com/foreverworks/mcps/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foreverworks/mcps.git",
+    "directory": "servers/airbnb"
+  },
+  "type": "module",
+  "bin": {
+    "mcp-airbnb": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "icons",
+    "!dist/**/*.map",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "prebuild": "node ../../scripts/clean-dist.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "dependencies": {
+    "@foreverworks/mcp-kit": "^0.4.0",
+    "zod": "^4.6.7"
+  }
+}

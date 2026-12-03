@@ -59,6 +59,7 @@ These run from a clone of this repository and are not published to npm, the MCP 
 
 | Server | What it does |
 |---|---|
+| [<img src="servers/airbnb/icons/icon.svg" width="20" height="20" alt=""> Airbnb stays](servers/airbnb)<br><sub>Experimental<br>3 tools, read-only</sub> | Search Airbnb stays and read a listing in full, house rules and amenities included. |
 | [<img src="servers/bolt-food/icons/icon.svg" width="20" height="20" alt=""> Bolt Food receipts](servers/bolt-food)<br><sub>Experimental<br>8 tools, read-only</sub> | Read your Bolt Food orders as itemised receipts matched to card charges, through an unofficial API. |
 | [<img src="servers/devices/icons/icon.svg" width="20" height="20" alt=""> Device broker](servers/devices)<br><sub>Experimental<br>10 tools, read and write</sub> | Share your own Android emulators, iOS simulators and desktops between AI agents, in fair turns. |
 | [<img src="servers/glovo/icons/icon.svg" width="20" height="20" alt=""> Glovo receipts](servers/glovo)<br><sub>Experimental<br>8 tools, read-only</sub> | Read your Glovo orders as itemised receipts matched to card charges, through an unofficial API. |

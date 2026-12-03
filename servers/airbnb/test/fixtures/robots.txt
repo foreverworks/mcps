@@ -1,0 +1,24 @@
+# The * group is trimmed from https://www.airbnb.com/robots.txt as served on 2026-12-03: the rules that decide this server's pages.
+# The Googlebot group is invented, to test that another crawler's group does not apply.
+User-agent: Googlebot
+Disallow: /calendar/
+Allow: /s/
+
+User-agent: *
+Disallow: /*/skeleton
+Disallow: /rooms/*/amenities
+Disallow: /rooms/*/enhanced-cleaning
+Disallow: /rooms/*/house-rules
+Disallow: /rooms/*/location
+Disallow: /rooms/*/photos
+Disallow: /rooms/*/reviews
+Disallow: /rooms/*/safety
+Disallow: /rooms/*?viralityEntryPoint
+Disallow: /rooms/*/cancellation-policy
+Disallow: /rooms/*/description
+Disallow: /s/guidebooks
+Disallow: /api/v3/LandingPageStaysQuery
+Disallow: /s/*/*
+Disallow: /s?
+Disallow: /s/*?
+Disallow: /users/show
