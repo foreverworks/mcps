@@ -11,9 +11,18 @@ export type Price = {
 };
 
 const NUMBER = /(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?/g;
-/** A currency symbol, or a three-letter code standing alone: "€", "CA$", "RON". */
-const CURRENCY = String.raw`(?:\p{Sc}+|(?<![A-Za-z])[A-Z]{3}(?![A-Za-z]))`;
-const GAP = String.raw`[\s ]*`;
+/**
+ * Currencies Airbnb shows as a word or letters rather than a symbol or code:
+ * "lei" (RON), "kr" (SEK, NOK, DKK), "zł" (PLN), "Kč" (CZK), "Ft" (HUF),
+ * "лв" (BGN), "Rs" (INR, PKR), "Rp" (IDR), "RM" (MYR). Case matters ("Ft" is
+ * forint, "ft" is feet), and a word counts only when no letter touches it, so
+ * "nights" or "x" never read as a currency.
+ */
+const WORD_SYMBOLS = ["lei", "Lei", "kr", "Kr", "zł", "Kč", "Ft", "лв", "Rs", "Rp", "RM"];
+/** A currency symbol, a word symbol or a three-letter code standing alone: "€", "CA$", "lei", "RON". */
+const CURRENCY = String.raw`(?:\p{Sc}+|(?<!\p{L})(?:${WORD_SYMBOLS.join("|")})\.?(?!\p{L})|(?<![A-Za-z])[A-Z]{3}(?![A-Za-z]))`;
+/** Space, no-break space (U+00A0) and narrow no-break space (U+202F) between a currency and its amount. */
+const GAP = String.raw`[\s\u00A0\u202F]*`;
 const BEFORE_NUMBER = new RegExp(`${CURRENCY}${GAP}[-−]?$`, "u");
 const AFTER_NUMBER = new RegExp(`^${GAP}${CURRENCY}`, "u");
 /** A minus or an opening parenthesis stuck to the amount (or to its currency): "-€10", "−10", "(€10.00)". */

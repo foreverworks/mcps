@@ -269,6 +269,38 @@ describe("ids and prices", () => {
     expect(priceOf("Total - €10.00")).toEqual({ amount: "10.00", text: "Total - €10.00" });
   });
 
+  it("reads currencies Airbnb shows as a word", () => {
+    expect(priceOf("2 nights x lei 378.50")).toEqual({ amount: "378.50", text: "2 nights x lei 378.50" });
+    expect(priceOf("lei 761")).toEqual({ amount: "761", text: "lei 761" });
+    expect(priceOf("1,250 lei")).toEqual({ amount: "1250", text: "1,250 lei" });
+    expect(priceOf("kr 1,200")).toEqual({ amount: "1200", text: "kr 1,200" });
+    expect(priceOf("3 nights x 480 kr")).toEqual({ amount: "480", text: "3 nights x 480 kr" });
+    expect(priceOf("zł 310.00")).toEqual({ amount: "310.00", text: "zł 310.00" });
+    expect(priceOf("2,400 Kč")).toEqual({ amount: "2400", text: "2,400 Kč" });
+    expect(priceOf("Ft 45,000")).toEqual({ amount: "45000", text: "Ft 45,000" });
+    expect(priceOf("лв 180")).toEqual({ amount: "180", text: "лв 180" });
+    expect(priceOf("CHF 220")).toEqual({ amount: "220", text: "CHF 220" });
+  });
+
+  it("reads a word currency across a no-break space and with a minus", () => {
+    expect(priceOf("lei\u00A0378.50")).toEqual({ amount: "378.50", text: "lei\u00A0378.50" });
+    expect(priceOf("lei\u202F761")).toEqual({ amount: "761", text: "lei\u202F761" });
+    expect(priceOf("1,250\u00A0lei")).toEqual({ amount: "1250", text: "1,250\u00A0lei" });
+    expect(priceOf("-lei 20.00")).toEqual({ amount: "-20.00", text: "-lei 20.00" });
+    expect(priceOf("lei -20.00")).toEqual({ amount: "-20.00", text: "lei -20.00" });
+    expect(priceOf("(lei 20.00)")).toEqual({ amount: "-20.00", text: "(lei 20.00)" });
+    expect(priceOf("€\u202F96")).toEqual({ amount: "96", text: "€\u202F96" });
+  });
+
+  it("does not mistake a word next to a number for a currency", () => {
+    expect(priceOf("2 nights")).toBeUndefined();
+    expect(priceOf("2 nights x 3 guests")).toBeUndefined();
+    expect(priceOf("5 x 4")).toBeUndefined();
+    expect(priceOf("12 krabs")).toBeUndefined();
+    expect(priceOf("3 ft pool")).toBeUndefined();
+    expect(priceOf("2 leisure rooms")).toBeUndefined();
+  });
+
   it("finds no price in a number that has no currency next to it", () => {
     expect(priceOf("5 nights")).toBeUndefined();
     expect(priceOf("4.92 out of 5")).toBeUndefined();
