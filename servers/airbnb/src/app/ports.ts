@@ -15,9 +15,10 @@ export type AirbnbPort = {
   /**
    * One of the read-only GraphQL queries airbnb.com's own pages load after
    * the HTML (a persisted query: its name, its hash, its variables), with the
-   * web key the page carries; kept `ttlMs`.
+   * web key the page carries; kept `ttlMs`. `validate` throws for an answer
+   * with nothing to read (a retired query), which is then not kept.
    */
-  readonly query: (operation: string, hash: string, variables: unknown, key: string, currency: string, ttlMs: number) => Promise<{ readonly json: unknown; readonly fromCache: boolean }>;
+  readonly query: (operation: string, hash: string, variables: unknown, key: string, currency: string, ttlMs: number, validate: (json: unknown) => void) => Promise<{ readonly json: unknown; readonly fromCache: boolean }>;
   /**
    * Airbnb's robots.txt rules for this server's User-Agent, read at most once a
    * day. No robots.txt (404 or 410) means no rules, as RFC 9309 says; an answer

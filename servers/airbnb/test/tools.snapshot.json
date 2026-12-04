@@ -2,7 +2,7 @@
   {
     "name": "health",
     "title": "Health",
-    "description": "Whether Airbnb answers in the shape this server reads: what its robots.txt allows today (and so whether search is enabled), and one listing page read in full. A failure here means Airbnb changed its pages, or is refusing this address.",
+    "description": "Whether Airbnb answers in the shape this server reads: what its robots.txt allows today (and so whether search is enabled), one listing page read in full, and that page's cancellation policy query. A failure here means Airbnb changed its pages, or is refusing this address.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -74,6 +74,10 @@
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
             },
+            "cancellation_policy": {
+              "description": "Airbnb's summary for two nights a month ahead: proof the policy query still answers",
+              "type": "string"
+            },
             "cached": {
               "type": "boolean"
             }
@@ -114,7 +118,7 @@
   {
     "name": "listing",
     "title": "Read an Airbnb listing",
-    "description": "One Airbnb listing in full, as its page shows it to a guest: title and kind of place, capacity and rooms, rating with review count and the per-category ratings, the host (Superhost, years hosting, response rate), area and coordinates, the description, highlights, amenities (available, and what is not offered), house rules, safety and property notes, and the link for the dates and guests given.",
+    "description": "One Airbnb listing in full, as its page shows it to a guest: title and kind of place, capacity and rooms, rating with review count and the per-category ratings, the host (Superhost, years hosting, response rate), area and coordinates, the description, highlights, amenities (available, and what is not offered), house rules, safety and property notes, and the link for the dates and guests given. With check_in and check_out it also answers the cancellation policy for that stay (each deadline and its refund), check-in and check-out times, and the price for those dates and guests: total, breakdown and whether the dates are available.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -124,7 +128,7 @@
           "description": "The listing's number, or its airbnb.com/rooms/ link."
         },
         "check_in": {
-          "description": "YYYY-MM-DD; the link opens priced for these dates.",
+          "description": "YYYY-MM-DD; with check_out, brings the cancellation policy and the price for these dates.",
           "type": "string"
         },
         "check_out": {
@@ -437,6 +441,171 @@
             }
           },
           "additionalProperties": false
+        },
+        "cancellation_policy": {
+          "description": "With dates only: the policy for this stay",
+          "type": "object",
+          "properties": {
+            "summary": {
+              "description": "Airbnb's line for these dates: 'Free cancellation before January 3. Cancel before check-in on January 8 for a partial refund.'",
+              "type": "string"
+            },
+            "milestones": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "refund": {
+                    "type": "string",
+                    "description": "'Full refund', 'Partial refund'"
+                  },
+                  "before": {
+                    "description": "The deadline in the listing's local time: 'Jan 3, 3:00 PM'",
+                    "type": "string"
+                  },
+                  "terms": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "refund"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Each deadline and what cancelling before it gets back"
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "milestones",
+            "notes"
+          ],
+          "additionalProperties": false
+        },
+        "check_in_out": {
+          "description": "With dates only: 'Check in after 3:00 PM', 'Check out before 11:00 AM', how to get in",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "price": {
+          "description": "With dates only: the price for these dates and guests",
+          "type": "object",
+          "properties": {
+            "total": {
+              "description": "For the whole stay, exact to the cent",
+              "type": "object",
+              "properties": {
+                "amount": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(\\.\\d+)?$",
+                  "description": "Exact decimal text in the search's currency"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "Airbnb's own display text"
+                }
+              },
+              "required": [
+                "amount",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "original_total": {
+              "description": "Before a discount Airbnb shows",
+              "type": "object",
+              "properties": {
+                "amount": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(\\.\\d+)?$",
+                  "description": "Exact decimal text in the search's currency"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "Airbnb's own display text"
+                }
+              },
+              "required": [
+                "amount",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "qualifier": {
+              "type": "string"
+            },
+            "breakdown": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "price": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "string",
+                        "pattern": "^-?\\d+(\\.\\d+)?$",
+                        "description": "Exact decimal text in the search's currency"
+                      },
+                      "text": {
+                        "type": "string",
+                        "description": "Airbnb's own display text"
+                      }
+                    },
+                    "required": [
+                      "amount",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "description"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Nights x rate, fees, taxes, discounts"
+            },
+            "currency": {
+              "type": "string"
+            },
+            "available": {
+              "description": "Whether the dates can be booked",
+              "type": "boolean"
+            },
+            "unavailable_reason": {
+              "type": "string"
+            },
+            "instant_book": {
+              "type": "boolean"
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Airbnb's lines under the breakdown: 'Pay €0 today with no extra fees.'"
+            }
+          },
+          "required": [
+            "breakdown",
+            "currency",
+            "notes"
+          ],
+          "additionalProperties": false
+        },
+        "note": {
+          "type": "string"
         },
         "check_in": {
           "type": "string",

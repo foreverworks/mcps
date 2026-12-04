@@ -2,9 +2,9 @@
 
 Plan a trip with your AI assistant on top of Airbnb: search stays by place,
 dates, guests and price, compare what comes back, then read one listing the way
-a guest reads its page before booking: the house rules, every amenity (and what
-is not offered), the host, the rating per category, where it is and the
-description. It is read-only: nothing here books, messages a host or signs in,
+a guest reads its page before booking: the house rules, the cancellation
+policy and the price for your dates, every amenity (and what is not offered),
+the host, the rating per category, where it is and the description. It is read-only: nothing here books, messages a host or signs in,
 and no tool is `money`.
 
 **You need** nothing but Node: no Airbnb account, no API key, no cost. It
@@ -13,20 +13,28 @@ assistant planning a few trips, not a data pipeline.
 
 > [!WARNING]
 > Airbnb publishes no API for this. The server reads the data airbnb.com embeds
-> in its own pages, which can change or stop working without notice; when it
-> does, the `health` tool fails rather than answer empty fields. (The tests run
-> on saved pages, so they cannot notice a change on airbnb.com.)
+> in its own pages, and the two queries a listing page makes for its
+> cancellation policy and price; any of it can change or stop working without
+> notice. When it does, the `health` tool fails rather than answer empty
+> fields. (The tests run on saved answers, so they cannot notice a change on
+> airbnb.com.)
 >
 > **Search is off by default.** Airbnb's [robots.txt](https://www.airbnb.com/robots.txt)
 > disallows search pages (`/s/`) for automated clients, and this server follows
-> robots.txt for every page it fetches. Single listings (`/rooms/<id>`) are
-> allowed and work out of the box. To run `search`, the operator sets
-> `AIRBNB_IGNORE_ROBOTS=accept`. That is a risk the operator accepts: Airbnb's
-> [Terms of Service](https://www.airbnb.com/help/article/2908), section 11.1,
-> also forbid using bots, crawlers or scrapers to access or collect data from
-> the Airbnb Platform, whatever robots.txt allows, and Airbnb may block the
-> address or the account it associates with it. Read the terms for your country
-> and decide before you turn it on.
+> robots.txt for every request it makes. Single listings (`/rooms/<id>`) and
+> their two queries are allowed and work out of the box. To run `search`, the
+> operator sets `AIRBNB_IGNORE_ROBOTS=accept`.
+>
+> **Read Airbnb's terms before you run it.** Section 11.1 of Airbnb's
+> [Terms of Service](https://www.airbnb.com/help/article/2908) (the version for
+> users outside the EEA, the UK and Australia, last updated February 5, 2026)
+> says: "Do not use bots, crawlers, scrapers, or other automated means to
+> access or collect data or other content from or otherwise interact with the
+> Airbnb Platform." That applies to every request this server makes, whatever
+> robots.txt allows, and Airbnb may block the address or the account it
+> associates with it. Turning on search adds pages robots.txt also asks
+> automated clients to leave alone. Read the terms for your country and decide
+> before you run it.
 
 ## What you can ask
 
@@ -35,6 +43,8 @@ assistant planning a few trips, not a data pipeline.
 - "Which of these are Guest favorites, and which offer free cancellation?"
 - "Read listing 29990558 for those dates: what are the house rules and the quiet
   hours, and is there air conditioning?"
+- "Until when can I cancel that one for a full refund, and what does the stay
+  cost with the cleaning fee?"
 - "Compare the amenities and the hosts of the top three results."
 - "Is this listing in Alfama or just near it? Give me its coordinates."
 
@@ -90,8 +100,8 @@ Every tool is **read**: it changes nothing.
 | Tool | Access | What it does |
 |---|---|---|
 | `search` | read | One page of stays for a place (in words, a Google place id, or a map box), dates and guests, with price range, price basis (total or nightly) and kind of place: id, link, total price with its breakdown, rating and review count, coordinates, badges, rooms and Airbnb's pills. Refuses unless the operator set `AIRBNB_IGNORE_ROBOTS=accept`. |
-| `listing` | read | One listing in full for the dates and guests given: title and kind, capacity and rooms, rating, review count and category ratings, host (Superhost, years, response rate), area and coordinates, description, highlights, amenities and what is not offered, house rules, safety and property notes, link. |
-| `health` | read | What Airbnb's robots.txt allows today (and so whether `search` runs), and one listing page parsed in full; fails when Airbnb's pages are no longer in the shape the parser reads. |
+| `listing` | read | One listing in full for the dates and guests given: title and kind, capacity and rooms, rating, review count and category ratings, host (Superhost, years, response rate), area and coordinates, description, highlights, amenities and what is not offered, house rules, safety and property notes, link; with dates, also the cancellation policy and the price for the stay with its breakdown. |
+| `health` | read | What Airbnb's robots.txt allows today (and so whether `search` runs), one listing page parsed in full, and its cancellation policy query; fails when Airbnb's pages or queries are no longer in the shape the parser reads. |
 
 ## Troubleshooting
 
@@ -119,9 +129,24 @@ airbnb.com is a single-page app that ships the data each page is rendered from
 as JSON, inside `<script id="data-deferred-state-0">`: the answers of the
 GraphQL queries the page was built with (`StaysSearch` on a search page,
 `StaysPdpSections` on a listing). The server fetches the page as HTML and reads
-that JSON; it never scrapes the visible text and calls no API. Prices are kept
-as exact decimal text with Airbnb's own display text beside them, never as
-floating-point numbers.
+that JSON; it never scrapes the visible text. Prices are kept as exact decimal
+text with Airbnb's own display text beside them, never as floating-point
+numbers.
+
+Two things a guest sees on a listing are not in its HTML: the cancellation
+policy and the price for the dates. The browser loads them right after the
+page, through two read-only GraphQL queries, `StaysPdpPoliciesQuery` and
+`StaysPdpBookItQuery`. When `listing` is given dates, the server makes the same
+two requests the page makes, with the web client key the page itself carries
+(`api_config.key`, the same for every visitor; no account is involved). They
+go through the same robots.txt check as pages, and robots.txt does not
+disallow them today. (It does disallow the standalone pages
+`/rooms/<id>/cancellation-policy` and `/rooms/<id>/house-rules`; the server
+never opens those, but the queries carry the same content the listing page
+shows.) Airbnb names these queries by the hash of their text, so
+when it ships a new version the old hash stops answering: `listing` and
+`health` then fail as `drift`, and the two hashes in `src/domain/queries.ts`
+need updating from what airbnb.com's own pages send.
 
 On a listing page, the section list most readers look at (`POLICIES_DEFAULT`,
 `LOCATION_DEFAULT`, `DESCRIPTION_DEFAULT` ...) holds placeholders the browser
@@ -157,10 +182,11 @@ third-party geocoder is called.
 ### Code
 
 `src/domain/page.ts` reads the embedded JSON and recognises the country
-redirect; `search.ts` and `listing.ts` parse; `robots.ts` reads robots.txt;
-`src/infra/airbnb.ts` is the HTTP client with its pacing and cache. The tests
-parse pages served on 2026-12-03, trimmed to the fields read, in
-`test/fixtures/`. The host's name and every text written by the host or about
+redirect; `search.ts` and `listing.ts` parse pages; `queries.ts` names the two
+listing queries (operation, hash, variables) and `policies.ts` parses their
+answers; `robots.ts` reads robots.txt; `src/infra/airbnb.ts` is the HTTP client
+with its pacing and cache. The tests parse pages and query answers served on
+2026-12-03 and 2026-12-04, trimmed to the fields read, in `test/fixtures/`. The host's name and every text written by the host or about
 it (titles, description, highlights, house-rule notes) are replaced by invented
 text; ids, numbers, coordinates and amenity names are as served.
 
@@ -173,14 +199,12 @@ requests; run it rarely.
 
 ## Limitations
 
-- **The price and the cancellation policy of a listing** are not read by
-  `listing`: airbnb.com loads them after the page, with the dates, through
-  queries this server does not make. `search` answers the total for the dates
-  with its breakdown, and Airbnb's "Free cancellation" pill when it shows one.
-- **Reviews** are counted and rated, not read: their text is loaded the same
-  way.
-- **Check-in and check-out times** are shown on the page only when the host
-  puts them among the house rules.
+- **The cancellation policy and the price** come back from `listing` only
+  for dates: Airbnb states both for a stay, not for a listing.
+- **Reviews** are counted and rated, not read: their text is loaded by
+  another query this server does not make.
+- **Check-in and check-out times** come with dates, from the same query as
+  the cancellation policy.
 - **Search pages are the 18 or so results** airbnb.com shows per page; follow
   `next_cursor` for more, a page at a time.
 - **Airbnb can change its pages** at any time; see `drift` above.

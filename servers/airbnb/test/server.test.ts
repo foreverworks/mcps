@@ -8,6 +8,7 @@ import { checkPolicy, connectInMemory, guard, McpServer } from "@foreverworks/mc
 import { describe, expect, it } from "vitest";
 
 import { buildDeps, DEFAULT_MIN_INTERVAL_MS } from "../src/composition.js";
+import { BOOK_IT_QUERY, POLICIES_QUERY } from "../src/domain/queries.js";
 import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
 
@@ -37,6 +38,14 @@ const fakeAirbnb = (asked: string[], routes: Readonly<Record<string, Route | rea
     if (url.pathname === "/robots.txt") return new Response(fixture("robots.txt"), { headers: { "content-type": "text/plain" } });
     if (url.pathname.startsWith("/s/")) return new Response(fixture("search-lisbon.html"), { headers: { "content-type": "text/html" } });
     if (url.pathname === "/rooms/29990558") return new Response(fixture("listing-29990558.html"), { headers: { "content-type": "text/html" } });
+    if (url.pathname.startsWith("/api/v3/")) {
+      // The page's own key, as the page's queries send it.
+      if (new Headers(init?.headers).get("x-airbnb-api-key") !== "testkey0123456789abcdefghij") return new Response('{"error_code":401}', { status: 401, headers: { "content-type": "application/json" } });
+      const json = { headers: { "content-type": "application/json" } };
+      if (url.pathname === `/api/v3/StaysPdpPoliciesQuery/${POLICIES_QUERY.hash}`) return new Response(fixture("policies-29990558.json"), json);
+      if (url.pathname === `/api/v3/StaysPdpBookItQuery/${BOOK_IT_QUERY.hash}`) return new Response(fixture("bookit-29990558.json"), json);
+      return new Response('{"errors":[{"message":"PersistedQueryNotFound","extensions":{"code":"PERSISTED_QUERY_NOT_FOUND"}}]}', json);
+    }
     return new Response("<html><body>Not found</body></html>", { status: 404, headers: { "content-type": "text/html" } });
   }) as typeof globalThis.fetch;
 };
@@ -118,7 +127,73 @@ describe("listing", () => {
     expect(r).toMatchObject({ ok: true, id: "29990558", rating: 4.92, review_count: 742, nights: 2, url: "https://www.airbnb.com/rooms/29990558?check_in=2027-01-08&check_out=2027-01-10&adults=2" });
     expect(r.house_rules[0].items).toContainEqual({ rule: "Quiet hours", detail: "10:00 PM - 9:00 AM" });
     expect(r.amenities.available.length).toBeGreaterThan(3);
+    expect(s.asked).toEqual([
+      "www.airbnb.com/robots.txt",
+      "www.airbnb.com/rooms/29990558",
+      `www.airbnb.com/api/v3/StaysPdpPoliciesQuery/${POLICIES_QUERY.hash}`,
+      `www.airbnb.com/api/v3/StaysPdpBookItQuery/${BOOK_IT_QUERY.hash}`,
+    ]);
+  });
+
+  it("answers the cancellation policy, check-in and the price for the dates", async () => {
+    const s = await connected();
+    const r = await s.call("listing", { id: "29990558", ...STAY, currency: "eur" });
+    expect(r.cancellation_policy).toEqual({
+      summary: "Free cancellation before January 3. Cancel before check-in on January 8 for a partial refund.",
+      milestones: [
+        { refund: "Full refund", before: "Jan 3, 3:00 PM", terms: "Get back 100% of what you paid." },
+        { refund: "Partial refund", before: "Jan 8, 3:00 PM", terms: "Get back 50% of every night but the first one. No refund of the first night or the service fee." },
+      ],
+      notes: [
+        "Time shown is based on the location of the listing.",
+        "Refund eligibility If you're making scheduled payments, your refund or amount due will depend on how much you've paid at the time of cancellation.",
+      ],
+    });
+    expect(r.check_in_out).toEqual(["Check in after 3:00 PM", "Check out before 11:00 AM", "Self check-in with lockbox"]);
+    expect(r.price).toEqual({
+      total: { amount: "184.00", text: "€184.00" },
+      original_total: { amount: "261.97", text: "€261.97" },
+      qualifier: "total",
+      breakdown: [
+        { description: "2 nights x €84.00", price: { amount: "168.00", text: "€168.00" } },
+        { description: "Taxes", price: { amount: "16.00", text: "€16.00" } },
+      ],
+      currency: "EUR",
+      available: true,
+      instant_book: true,
+      notes: ["Pay €0 today with no extra fees.", "Mira recently lowered the price for these dates (from the average rate for the past 60 nights)."],
+    });
+    expect(r.note).toBeUndefined();
+  });
+
+  it("says when the dates cannot be booked", async () => {
+    const unavailable = JSON.parse(fixture("bookit-29990558.json"));
+    const bookIt = unavailable.data.node.pdpPresentation.bookIt;
+    bookIt.structuredDisplayPrice = null;
+    bookIt.availability = { ...bookIt.availability, isAvailable: false, canInstantBook: false, unavailabilityMessage: "Those dates are not available" };
+    const s = await connected({}, { [`/api/v3/StaysPdpBookItQuery/${BOOK_IT_QUERY.hash}`]: { body: JSON.stringify(unavailable), type: "application/json" } });
+    const r = await s.call("listing", { id: "29990558", ...STAY });
+    expect(r.price).toEqual({ breakdown: [], currency: "USD", available: false, unavailable_reason: "Those dates are not available", instant_book: false, notes: [] });
+    expect(r.cancellation_policy.summary).toMatch(/^Free cancellation/);
+  });
+
+  it("without dates reads the page alone, and says dates bring the policy and the price", async () => {
+    const s = await connected();
+    const r = await s.call("listing", { id: "29990558" });
+    expect(r.ok).toBe(true);
+    expect(r.cancellation_policy).toBeUndefined();
+    expect(r.price).toBeUndefined();
+    expect(r.note).toMatch(/check_in and check_out/);
     expect(s.asked).toEqual(["www.airbnb.com/robots.txt", "www.airbnb.com/rooms/29990558"]);
+  });
+
+  it("fails as drift when Airbnb retired a query, and keeps nothing of that answer", async () => {
+    const retired = { body: '{"errors":[{"message":"PersistedQueryNotFound","extensions":{"code":"PERSISTED_QUERY_NOT_FOUND"}}]}', type: "application/json" };
+    const s = await connected({}, { [`/api/v3/StaysPdpPoliciesQuery/${POLICIES_QUERY.hash}`]: [retired, { body: fixture("policies-29990558.json"), type: "application/json" }] });
+    const r = await s.call("listing", { id: "29990558", ...STAY });
+    expect(r.error).toMatchObject({ kind: "drift", message: expect.stringMatching(/StaysPdpPoliciesQuery answered no data \(PERSISTED_QUERY_NOT_FOUND: PersistedQueryNotFound\)/) });
+    expect((await s.call("listing", { id: "29990558", ...STAY })).ok).toBe(true);
+    expect(s.asked.filter((a) => a.includes("StaysPdpPoliciesQuery"))).toHaveLength(2);
   });
 
   it("keeps a page it read, and spaces requests to Airbnb", async () => {
@@ -128,8 +203,10 @@ describe("listing", () => {
     expect(s.asked.filter((a) => a.includes("/rooms/"))).toHaveLength(1);
     await s.call("listing", { id: "29990558", ...STAY, adults: 3 });
     expect(s.asked.filter((a) => a.includes("/rooms/"))).toHaveLength(2);
-    // robots.txt, then the first page 5 s later, then the second 5 s after that.
-    expect(s.slept).toEqual([5000, 5000]);
+    // robots.txt; the first page and its two queries, 5 s apart; then the second page and its price
+    // (the policy query does not depend on the guests, so it is still kept).
+    expect(s.slept).toEqual([5000, 5000, 5000, 5000, 5000]);
+    expect(s.asked.filter((a) => a.includes("StaysPdpPoliciesQuery"))).toHaveLength(1);
   });
 
   it("is not_found for a listing Airbnb does not have", async () => {
@@ -230,8 +307,14 @@ describe("health", () => {
       user_agent: "mcp-airbnb/0.1.0 (+https://github.com/foreverworks/mcps; read-only trip planning)",
       robots: { search_allowed: false, search_rule: "Disallow: /s/*/*", listing_allowed: true, ignored_by_operator: false },
       search_enabled: false,
-      listing: { id: "29990558", house_rules: 7, cached: false },
+      listing: { id: "29990558", house_rules: 7, cancellation_policy: "Free cancellation before January 3. Cancel before check-in on January 8 for a partial refund.", cached: false },
     });
+    expect(s.asked.at(-1)).toBe(`www.airbnb.com/api/v3/StaysPdpPoliciesQuery/${POLICIES_QUERY.hash}`);
+  });
+
+  it("fails as drift when the cancellation policy query was retired", async () => {
+    const s = await connected({}, { [`/api/v3/StaysPdpPoliciesQuery/${POLICIES_QUERY.hash}`]: { body: '{"errors":[{"message":"PersistedQueryNotFound"}]}', type: "application/json" } });
+    expect((await s.call("health")).error).toMatchObject({ kind: "drift", message: expect.stringMatching(/src\/domain\/queries\.ts/) });
   });
 
   it("fails when the listing page is not in the shape the parser reads", async () => {

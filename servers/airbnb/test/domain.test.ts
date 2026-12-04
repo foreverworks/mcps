@@ -56,7 +56,8 @@ describe("search page", () => {
     });
     expect(first?.price).toEqual({
       total: { amount: "184.00", text: "€184.00" },
-      original_total: { amount: "262", text: "€262" },
+      // The "Total" line's original price, exact to the cent, not the rounded headline (€262).
+      original_total: { amount: "261.33", text: "€261.33" },
       qualifier: "total",
       breakdown: [
         { description: "2 nights x €84.00", price: { amount: "168.00", text: "€168.00" } },

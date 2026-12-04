@@ -1,6 +1,7 @@
 /**
  * Live smoke test: drives the built server as a real MCP client would,
- * against airbnb.com. Reads only, and few: robots.txt, one listing page, and
+ * against airbnb.com. Reads only, and few: robots.txt, one listing page and
+ * its two queries (cancellation policy, price), and
  * one search page only with SMOKE_SEARCH=1. Without that, search is called only
  * when it is disabled, to check that it refuses without fetching a page. Run
  * it rarely.
@@ -11,7 +12,7 @@
  *   MCP_URL=http://127.0.0.1:<port>/mcp MCP_TOKEN_FILE=<token file> npx tsx scripts/smoke.ts
  *
  * health; listing 29990558 a month ahead for two nights (house rules,
- * amenities and a rating must come back); search refused unless the server
+ * amenities, a rating, the cancellation policy and the price must come back); search refused unless the server
  * runs with AIRBNB_IGNORE_ROBOTS=accept, and with SMOKE_SEARCH=1 one search in
  * Lisbon.
  */
@@ -35,10 +36,15 @@ const main = async (): Promise<void> => {
   check(health.ok === true, "Airbnb answers and a listing page parses");
 
   const listing = await call("listing", { id: "29990558", ...stay });
-  console.log("listing:", JSON.stringify({ title: listing.title, rating: listing.rating, reviews: listing.review_count, rules: listing.house_rules?.length, error: listing.error }));
+  console.log("listing:", JSON.stringify({ title: listing.title, rating: listing.rating, reviews: listing.review_count, rules: listing.house_rules, amenities: listing.amenities, error: listing.error }));
+  console.log("dates:", JSON.stringify({ check_in: stay.check_in, check_out: stay.check_out, adults: stay.adults }));
+  console.log("cancellation_policy:", JSON.stringify(listing.cancellation_policy));
+  console.log("price:", JSON.stringify(listing.price));
   check(listing.ok === true && listing.house_rules?.length > 0, "listing has house rules");
   check(listing.amenities?.available?.length > 0, "listing has amenities");
   check(typeof listing.rating === "number" && typeof listing.review_count === "number", "listing has a rating and a review count");
+  check(typeof listing.cancellation_policy?.summary === "string", "listing has the cancellation policy for the dates");
+  check(typeof listing.price?.total?.amount === "string", "listing has the total price for the dates");
 
   if (health.search_enabled !== true) {
     // Refused before any page is fetched: only robots.txt, already read, is asked.

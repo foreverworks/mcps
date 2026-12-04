@@ -1,0 +1,194 @@
+{
+ "data": {
+  "node": {
+   "__typename": "DemandStayListing",
+   "pdpPresentation": {
+    "__typename": "DemandStayListingPdpPresentationContainer",
+    "thingsToKnow": [
+     {
+      "__typename": "StaysPdpThingsToKnowItem",
+      "type": "CHECK_IN_CHECK_OUT",
+      "title": "Check in after 3:00 PM",
+      "icon": "DOOR_OPEN_3D",
+      "previewItems": [
+       "Check out before 11:00 AM",
+       "Self check-in with lockbox"
+      ],
+      "badge": null
+     },
+     {
+      "__typename": "StaysPdpThingsToKnowItem",
+      "type": "HOUSE_RULES",
+      "title": "House rules",
+      "icon": "CLIPBOARD_3D",
+      "previewItems": [
+       "Review these details for a smooth stay."
+      ],
+      "badge": null
+     },
+     {
+      "__typename": "StaysPdpThingsToKnowItem",
+      "type": "SAFETY_AND_PROPERTY",
+      "title": "Safety & property",
+      "icon": "SHIELD_CHECK_3D",
+      "previewItems": [
+       "Carbon monoxide alarm",
+       "Smoke alarm",
+       "Must climb stairs"
+      ],
+      "badge": null
+     },
+     {
+      "__typename": "StaysPdpThingsToKnowItem",
+      "type": "CANCELLATION_POLICY",
+      "title": "Free cancellation before January 3. Cancel before check-in on January 8 for a partial refund.",
+      "icon": "CALENDAR_3D",
+      "previewItems": [
+       "Review this host's full policy for details."
+      ],
+      "badge": null
+     }
+    ],
+    "cancellationPolicy": {
+     "__typename": "CancellationMilestoneModalV2",
+     "actionLinkText": "Understanding cancellation policies",
+     "actionLinkUrl": "/help/article/4052",
+     "disclaimers": [
+      "Time shown is based on the location of the listing.",
+      "<b>Refund eligibility</b><br/>If you're making <a target=\"_blank\" href=\"/help/article/2143\">scheduled payments</a>,  your refund or amount due will depend on how much you've paid at the time of cancellation."
+     ],
+     "entries": [
+      {
+       "__typename": "CancellationMilestoneEntryV2",
+       "accessibilityContent": "Full refund if cancel before 3:00 PM on January 3. Get back 100% of what you paid..",
+       "refundTerm": "Get back 100% of what you paid.",
+       "refundType": "Full refund",
+       "timelineSubtitles": [
+        "Jan 3",
+        "3:00 PM"
+       ],
+       "timelineTitle": "Before"
+      },
+      {
+       "__typename": "CancellationMilestoneEntryV2",
+       "accessibilityContent": "Partial refund if cancel before 3:00 PM on January 8. Get back 50% of every night but the first one. No refund of the first night or the service fee..",
+       "refundTerm": "Get back 50% of every night but the first one. No refund of the first night or the service fee.",
+       "refundType": "Partial refund",
+       "timelineSubtitles": [
+        "Jan 8",
+        "3:00 PM"
+       ],
+       "timelineTitle": "Before"
+      }
+     ],
+     "subtitles": [],
+     "title": "Cancellation policy",
+     "loggingMetadata": {
+      "__typename": "CancellationModalLoggingMetadata",
+      "cancellationPolicyId": 4
+     }
+    },
+    "rules": {
+     "__typename": "StaysPdpRuleDetails",
+     "title": "House rules",
+     "description": "You’ll be staying in someone’s home, so please treat it with care and respect. Guests are expected to honor these rules.",
+     "scrollToButton": null,
+     "groupItems": [
+      {
+       "__typename": "StaysPdpDetailGroup",
+       "type": "HOUSE_RULES_STRUCTURED_RULES",
+       "title": "Standard house rules",
+       "subtitle": null,
+       "items": [
+        {
+         "__typename": "StaysPdpDetailItem",
+         "type": "HOUSE_RULES_PERSON_CAPACITY",
+         "icon": "SYSTEM_FAMILY",
+         "title": "Up to 4 overnight guests",
+         "badges": null,
+         "description": null
+        },
+        {
+         "__typename": "StaysPdpDetailItem",
+         "type": "HOUSE_RULES_PETS",
+         "icon": "SYSTEM_NO_PETS",
+         "title": "No pets",
+         "badges": null,
+         "description": null
+        },
+        {
+         "__typename": "StaysPdpDetailItem",
+         "type": "HOUSE_RULES_SMOKING_ALLOWED",
+         "icon": "SYSTEM_SMOKING_NOT_ALLOWED",
+         "title": "No smoking",
+         "badges": null,
+         "description": {
+          "__typename": "LocalizedText",
+          "text": "Including vaping and e-cigarettes"
+         }
+        },
+        {
+         "__typename": "StaysPdpDetailItem",
+         "type": "HOUSE_RULES_QUIET_HOURS",
+         "icon": "SYSTEM_EVENING",
+         "title": "Quiet hours",
+         "badges": null,
+         "description": {
+          "__typename": "LocalizedText",
+          "text": "10:00 PM - 9:00 AM"
+         }
+        },
+        {
+         "__typename": "StaysPdpDetailItem",
+         "type": "HOUSE_RULES_EVENTS_ALLOWED",
+         "icon": "SYSTEM_NO_EVENTS",
+         "title": "No parties or events",
+         "badges": null,
+         "description": null
+        },
+        {
+         "__typename": "StaysPdpDetailItem",
+         "type": "HOUSE_RULES_COMMERCIAL_PHOTOGRAPHY_ALLOWED",
+         "icon": "SYSTEM_CAMERA",
+         "title": "Commercial photography allowed",
+         "badges": null,
+         "description": {
+          "__typename": "LocalizedText",
+          "text": "Including commercial filming"
+         }
+        }
+       ]
+      },
+      {
+       "__typename": "StaysPdpDetailGroup",
+       "type": "HOUSE_RULES_HOST_REQUESTS",
+       "title": "Additional rules from the host",
+       "subtitle": null,
+       "items": [
+        {
+         "__typename": "StaysPdpDetailItem",
+         "type": "HOUSE_RULES_ADDITIONAL_RULES",
+         "icon": "SYSTEM_HOUSE",
+         "title": "During the stay",
+         "badges": null,
+         "description": {
+          "__typename": "PdpUGCText",
+          "content": {
+           "__typename": "UGCText",
+           "localizedStringWithTranslationPreference": "Please keep the stairwell quiet after 22:00 and leave the flat as tidy as you found it.",
+           "localizedString": "Please keep the stairwell quiet after 22:00 and leave the flat as tidy as you found it.",
+           "source": "Please keep the stairwell quiet after 22:00 and leave the flat as tidy as you found it."
+          }
+         }
+        }
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ "extensions": {
+  "traceId": "AAAAAAAAAAAAAAAAAAAAAA=="
+ }
+}

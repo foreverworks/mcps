@@ -28,8 +28,8 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     {
       title: "Health",
       description:
-        "Whether Airbnb answers in the shape this server reads: what its robots.txt allows today (and so whether search is enabled), and one listing " +
-        "page read in full. A failure here means Airbnb changed its pages, or is refusing this address.",
+        "Whether Airbnb answers in the shape this server reads: what its robots.txt allows today (and so whether search is enabled), one listing " +
+        "page read in full, and that page's cancellation policy query. A failure here means Airbnb changed its pages, or is refusing this address.",
       inputSchema: {
         listing_id: z.string().trim().regex(/^\d{1,25}$/).optional().describe("A listing to read instead of the built-in sample, by its number."),
       },
@@ -95,10 +95,12 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       description:
         "One Airbnb listing in full, as its page shows it to a guest: title and kind of place, capacity and rooms, rating with review count and the " +
         "per-category ratings, the host (Superhost, years hosting, response rate), area and coordinates, the description, highlights, amenities " +
-        "(available, and what is not offered), house rules, safety and property notes, and the link for the dates and guests given.",
+        "(available, and what is not offered), house rules, safety and property notes, and the link for the dates and guests given. With check_in " +
+        "and check_out it also answers the cancellation policy for that stay (each deadline and its refund), check-in and check-out times, and " +
+        "the price for those dates and guests: total, breakdown and whether the dates are available.",
       inputSchema: {
         id: z.string().trim().regex(LISTING_ID, "the number in airbnb.com/rooms/<number>, or that link").describe("The listing's number, or its airbnb.com/rooms/ link."),
-        check_in: day.optional().describe("YYYY-MM-DD; the link opens priced for these dates."),
+        check_in: day.optional().describe("YYYY-MM-DD; with check_out, brings the cancellation policy and the price for these dates."),
         check_out: day.optional().describe("YYYY-MM-DD, after check_in."),
         ...guestCounts,
         currency,

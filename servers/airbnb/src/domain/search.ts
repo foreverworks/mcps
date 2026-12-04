@@ -134,11 +134,20 @@ const lineItems = (explanation: unknown): readonly PriceLine[] =>
     }),
   );
 
-const priceOfResult = (display: unknown, currency: string): StayResult["price"] => {
+/** The original price of the explanation's "Total" line, exact to the cent ("€261.97"), when Airbnb shows a discount. */
+const originalTotalOf = (explanation: unknown): string | undefined =>
+  list(at(explanation, "priceDetails"))
+    .flatMap((group) => list(at(group, "items")))
+    .map((item) => (text(at(item, "description"))?.toLowerCase() === "total" ? text(at(item, "originalPriceString")) : undefined))
+    .find((s) => s !== undefined);
+
+/** A StructuredDisplayPrice, as search results and a listing's booking box both carry it. */
+export const displayPriceOf = (display: unknown, currency: string): StayResult["price"] => {
   const primary = at(display, "primaryLine");
   const shown = text(at(primary, "discountedPrice")) ?? text(at(primary, "price"));
-  const original = priceOf(text(at(primary, "originalPrice")));
-  const breakdown = lineItems(at(display, "explanationData"));
+  const explanation = at(display, "explanationData");
+  const original = priceOf(originalTotalOf(explanation)) ?? priceOf(text(at(primary, "originalPrice")));
+  const breakdown = lineItems(explanation);
   // The explanation's own "Total" line is exact to the cent; the headline is rounded to whole units.
   const total = breakdown.find((line) => line.description.toLowerCase() === "total")?.price ?? priceOf(shown);
   return {
@@ -167,7 +176,7 @@ const resultOf = (raw: unknown, base: string, currency: string, stayQuery: strin
     url: `${base}/rooms/${id}${stayQuery}`,
     title: text(at(raw, "title")),
     name: ugc(at(raw, "nameLocalized")) ?? text(at(raw, "subtitle")),
-    price: priceOfResult(at(raw, "structuredDisplayPrice"), currency),
+    price: displayPriceOf(at(raw, "structuredDisplayPrice"), currency),
     rating,
     review_count: reviews,
     coordinates: latitude === undefined || longitude === undefined ? undefined : { latitude, longitude },

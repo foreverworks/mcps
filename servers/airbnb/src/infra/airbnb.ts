@@ -133,7 +133,7 @@ export const makeAirbnb = ({ fetch: injected, baseUrl, userAgent, minIntervalMs,
       }
       return { html, host, fromCache };
     },
-    query: async (operation, hash, variables, key, currency, ttlMs) => {
+    query: async (operation, hash, variables, key, currency, ttlMs, validate) => {
       const url = queryUrl(baseUrl, operation, hash, variables, currency);
       const { text, fromCache } = cached(url, ttlMs, { accept: "application/json", "x-airbnb-api-key": key });
       let json: unknown;
@@ -142,6 +142,12 @@ export const makeAirbnb = ({ fetch: injected, baseUrl, userAgent, minIntervalMs,
       } catch {
         evict(url, text);
         return fail(drift(`Airbnb's ${operation} answered something that is not JSON`));
+      }
+      try {
+        validate(json);
+      } catch (error) {
+        evict(url, text);
+        throw error;
       }
       return { json, fromCache };
     },

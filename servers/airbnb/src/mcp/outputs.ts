@@ -24,9 +24,18 @@ export const HEALTH_OUTPUT = z.strictObject({
     ignored_by_operator: z.boolean(),
   }),
   search_enabled: z.boolean().describe("Whether search will run: robots.txt allows it, or the operator set AIRBNB_IGNORE_ROBOTS=accept"),
-  listing: z.strictObject({ id: z.string(), title: z.string().optional(), house_rules: z.number().int(), amenities: z.number().int(), cached: z.boolean() }),
+  listing: z.strictObject({
+    id: z.string(),
+    title: z.string().optional(),
+    house_rules: z.number().int(),
+    amenities: z.number().int(),
+    cancellation_policy: z.string().optional().describe("Airbnb's summary for two nights a month ahead: proof the policy query still answers"),
+    cached: z.boolean(),
+  }),
   warning: z.string().optional(),
 });
+
+const breakdown = z.array(z.strictObject({ description: z.string(), price: price.optional() })).describe("Nights x rate, fees, taxes, discounts");
 
 const stay = z.strictObject({
   id: z.string().describe("The number in airbnb.com/rooms/<id>; pass it to listing"),
@@ -37,7 +46,7 @@ const stay = z.strictObject({
     total: price.optional().describe("For the whole stay when dates were given"),
     original_total: price.optional().describe("Before a discount Airbnb shows"),
     qualifier: z.string().optional(),
-    breakdown: z.array(z.strictObject({ description: z.string(), price: price.optional() })).describe("Nights x rate, fees, taxes, discounts"),
+    breakdown,
     currency: z.string(),
   }),
   rating: z.number().optional(),
@@ -108,6 +117,32 @@ export const LISTING_OUTPUT = z.strictObject({
   house_rules: z.array(ruleGroup),
   safety_and_property: z.array(ruleGroup),
   pets: z.strictObject({ max: z.number().int().optional() }).optional(),
+  cancellation_policy: z
+    .strictObject({
+      summary: z.string().optional().describe("Airbnb's line for these dates: 'Free cancellation before January 3. Cancel before check-in on January 8 for a partial refund.'"),
+      milestones: z
+        .array(z.strictObject({ refund: z.string().describe("'Full refund', 'Partial refund'"), before: z.string().optional().describe("The deadline in the listing's local time: 'Jan 3, 3:00 PM'"), terms: z.string().optional() }))
+        .describe("Each deadline and what cancelling before it gets back"),
+      notes: z.array(z.string()),
+    })
+    .optional()
+    .describe("With dates only: the policy for this stay"),
+  check_in_out: z.array(z.string()).optional().describe("With dates only: 'Check in after 3:00 PM', 'Check out before 11:00 AM', how to get in"),
+  price: z
+    .strictObject({
+      total: price.optional().describe("For the whole stay, exact to the cent"),
+      original_total: price.optional().describe("Before a discount Airbnb shows"),
+      qualifier: z.string().optional(),
+      breakdown,
+      currency: z.string(),
+      available: z.boolean().optional().describe("Whether the dates can be booked"),
+      unavailable_reason: z.string().optional(),
+      instant_book: z.boolean().optional(),
+      notes: z.array(z.string()).describe("Airbnb's lines under the breakdown: 'Pay €0 today with no extra fees.'"),
+    })
+    .optional()
+    .describe("With dates only: the price for these dates and guests"),
+  note: z.string().optional(),
   check_in: isoDate.optional(),
   check_out: isoDate.optional(),
   nights: z.number().int().optional(),

@@ -1,0 +1,154 @@
+{
+ "data": {
+  "node": {
+   "__typename": "DemandStayListing",
+   "pdpPresentation": {
+    "__typename": "DemandStayListingPdpPresentationContainer",
+    "bookIt": {
+     "__typename": "StandardBookIt",
+     "structuredDisplayPrice": {
+      "__typename": "StructuredDisplayPrice",
+      "primaryLine": {
+       "__typename": "DiscountedDisplayPriceLine",
+       "accessibilityLabel": "€184 total, originally €262",
+       "discountedPrice": "€184",
+       "originalPrice": "€262",
+       "qualifier": "total",
+       "concatQualifierLeft": false,
+       "trailing": null
+      },
+      "secondaryLine": null,
+      "explanationData": {
+       "__typename": "DisplayPriceExplanationData",
+       "title": "Price details",
+       "subtitle": null,
+       "priceDetails": [
+        {
+         "__typename": "DisplayPriceExplanationLineGroup",
+         "items": [
+          {
+           "__typename": "DefaultExplanationLineItem",
+           "description": "2 nights x €84.00",
+           "priceString": "€168.00",
+           "explanationData": null
+          },
+          {
+           "__typename": "DefaultExplanationLineItem",
+           "description": "Taxes",
+           "priceString": "€16.00",
+           "explanationData": null
+          }
+         ],
+         "renderBorderTop": false,
+         "collapsable": null
+        },
+        {
+         "__typename": "DisplayPriceExplanationLineGroup",
+         "items": [
+          {
+           "__typename": "HighlightExplanationLineItem",
+           "description": "Total",
+           "priceString": "€184.00",
+           "explanationData": null,
+           "originalPriceString": "€261.97",
+           "accessibilityLabel": "€184.00 total, originally €261.97"
+          }
+         ],
+         "renderBorderTop": true,
+         "collapsable": null
+        },
+        {
+         "__typename": "DisplayPriceExplanationDisclaimer",
+         "content": "Pay €0 today with no extra fees."
+        },
+        {
+         "__typename": "DisplayPriceExplanationDisclaimer",
+         "content": "Mira recently lowered the price for these dates (from the average rate for the past 60 nights)."
+        }
+       ]
+      },
+      "explanationDataDisplayPosition": "PRIMARY_LINE",
+      "displayPriceStyle": "REGULATED_TOTAL",
+      "loggingMetadata": {
+       "__typename": "StructuredDisplayPriceLoggingMetadata",
+       "loggingCorrelationId": "00000000-0000-4000-8000-000000000000"
+      }
+     },
+     "availability": {
+      "__typename": "BookItAvailability",
+      "isAvailable": true,
+      "canInstantBook": true,
+      "unavailabilityMessage": null,
+      "eligibility": null,
+      "unavailabilityReason": null
+     },
+     "productItemDetail": {
+      "__typename": "BasicPriceDetail",
+      "explanationData": {
+       "__typename": "DisplayPriceExplanationData",
+       "title": "Price details",
+       "priceDetails": [
+        {
+         "__typename": "DisplayPriceExplanationLineGroup",
+         "items": [
+          {
+           "__typename": "DefaultExplanationLineItem",
+           "description": "2 nights x €84.00",
+           "priceString": "€168.00",
+           "explanationData": null
+          },
+          {
+           "__typename": "DefaultExplanationLineItem",
+           "description": "Taxes",
+           "priceString": "€16.00",
+           "explanationData": null
+          }
+         ],
+         "renderBorderTop": false,
+         "collapsable": false
+        },
+        {
+         "__typename": "DisplayPriceExplanationLineGroup",
+         "items": [
+          {
+           "__typename": "HighlightExplanationLineItem",
+           "description": "Total",
+           "priceString": "€184.00",
+           "explanationData": null,
+           "originalPriceString": null,
+           "accessibilityLabel": null
+          }
+         ],
+         "renderBorderTop": false,
+         "collapsable": null
+        },
+        {
+         "__typename": "DisplayPriceExplanationDisclaimer",
+         "content": "Mira recently lowered the price for these dates (from the average rate for the past 60 nights)."
+        }
+       ]
+      }
+     },
+     "selectedDates": "Jan 8 – 10",
+     "integratedTip": {
+      "__typename": "SimpleMerchandisingTip",
+      "title": "€0 today · Free cancellation before <b>January 3</b>",
+      "type": "PAY_ZERO_UPFRONT",
+      "messageType": "LISTING_PAY_LESS_UPFRONT_EDUCATION"
+     },
+     "announcement": {
+      "__typename": "SimpleMerchandisingTip",
+      "title": "Your price is below the 60-day average",
+      "type": "LOWER_PRICE",
+      "messageType": "LOWER_PRICE"
+     },
+     "priceDetailTips": null,
+     "priceMerchandisingMessage": null
+    }
+   }
+  }
+ },
+ "extensions": {
+  "traceId": "AAAAAAAAAAAAAAAAAAAAAA=="
+ }
+}
