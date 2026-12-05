@@ -1,6 +1,6 @@
 {
   "name": "@foreverworks/mcp-rag",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "MCP server for retrieval over your own documents: index PDFs (with OCR), images, docx and Markdown into Postgres with pgvector, then search them with hybrid retrieval and a reranker, on your machine or with indexing at Cloudflare Workers AI",
   "mcp": {

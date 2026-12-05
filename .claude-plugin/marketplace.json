@@ -18,7 +18,7 @@
       "displayName": "ANAF SPV",
       "source": "./plugins/anaf-spv",
       "description": "Download what ANAF posts to your SPV inbox, request documents, and validate or file declarations.",
-      "version": "0.1.4"
+      "version": "0.1.5"
     },
     {
       "name": "foreverworks-app-stores",
@@ -81,7 +81,7 @@
       "displayName": "Google Workspace",
       "source": "./plugins/google",
       "description": "Search and work in Gmail, Calendar, Drive, Docs, Sheets and Slides across several Google accounts.",
-      "version": "0.2.2"
+      "version": "0.3.0"
     },
     {
       "name": "foreverworks-home-assistant",
@@ -95,7 +95,7 @@
       "displayName": "Notion",
       "source": "./plugins/notion",
       "description": "Search, read and write your Notion workspaces, with pages as Markdown and typed database queries.",
-      "version": "0.1.3"
+      "version": "0.1.4"
     },
     {
       "name": "foreverworks-oblio",
@@ -116,7 +116,7 @@
       "displayName": "Porkbun",
       "source": "./plugins/porkbun",
       "description": "Register domains and manage DNS, hosting and mail at Porkbun, with every purchase confirmed first.",
-      "version": "0.1.5"
+      "version": "0.2.0"
     },
     {
       "name": "foreverworks-romania-trains",

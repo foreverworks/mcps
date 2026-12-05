@@ -1,5 +1,11 @@
 # @foreverworks/mcp-notion
 
+## 0.1.4
+
+### Patch Changes
+
+- ebd0e37: The error for something that is not a Notion id or URL now lists every host a URL may be on, `notion.so`, `notion.site` and `notion.com`, taken from the same list the check uses, so the two cannot drift apart.
+
 ## 0.1.3
 
 ### Patch Changes

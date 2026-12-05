@@ -1,5 +1,11 @@
 # @foreverworks/mcp-rag
 
+## 0.5.1
+
+### Patch Changes
+
+- ca98dab: Embedding requests to Cloudflare Workers AI are now split so each stays under the model's input-token budget, estimated from the text, as well as under the batch size. A batch of long passages no longer fails the whole request, and a single chunk too large for any request is named by its position in the error.
+
 ## 0.5.0
 
 ### Minor Changes

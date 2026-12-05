@@ -1,6 +1,6 @@
 {
   "name": "@foreverworks/mcp-google",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "MCP server for several Google accounts at once: Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, contacts and Meet transcripts",
   "mcpName": "com.foreverworks/google",
   "mcp": {

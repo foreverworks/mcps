@@ -1,5 +1,11 @@
 # @foreverworks/mcp-devices
 
+## 0.2.2
+
+### Patch Changes
+
+- ebd0e37: The `resume` tool description no longer ends with "as before", which pointed at nothing a reader could see.
+
 ## 0.2.1
 
 ### Patch Changes
