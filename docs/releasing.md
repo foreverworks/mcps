@@ -117,8 +117,10 @@ Once only, in order:
    gh secret set NPM_TOKEN -R foreverworks/mcps --env release
    ```
 
-   Then give it to the publish step in `release.yml`, beside the registry
-   key: `NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}`.
+   Then give it to both steps in `release.yml` that run
+   `scripts/release.ts`, rehearse and publish, beside the registry key:
+   `NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}`. The rehearsal needs it too,
+   because a package npm has never had stops any run that has no token.
 
    npm refuses to make a token while the account is suspended, as it is for
    72 hours after a two-factor recovery code is used. npm says such tokens
