@@ -1,7 +1,7 @@
 {
   "name": "foreverworks-romania-trains",
   "displayName": "Romanian trains",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Find Romanian passenger trains of every operator, plan journeys with changes, and see live delays.",
   "author": {
     "name": "Forever Works",

@@ -1,6 +1,6 @@
 {
   "name": "@foreverworks/mcp-bucharest-transit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for Bucharest's public transport: metro and STB journeys from the official GTFS timetable, with transfers, walking, exits, first and last trains, fares and live service alerts",
   "mcpName": "com.foreverworks/bucharest-transit",
   "mcp": {

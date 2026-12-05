@@ -3,7 +3,7 @@
   "name": "com.foreverworks/bucharest-transit",
   "title": "Bucharest transit",
   "description": "Plan Bucharest metro, bus and tram journeys with real departures, transfers, exits and fares.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "websiteUrl": "https://foreverworks.github.io/mcps/servers/bucharest-transit/",
   "repository": {
     "url": "https://github.com/foreverworks/mcps",
@@ -31,7 +31,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@foreverworks/mcp-bucharest-transit",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

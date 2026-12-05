@@ -1,6 +1,6 @@
 {
   "name": "@foreverworks/mcp-romania-trains",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for Romania's passenger trains: timetables of every operator Infofer publishes on data.gov.ro, station boards, journeys with changes across operators, and live delays from Infofer's public map",
   "mcpName": "com.foreverworks/romania-trains",
   "mcp": {
