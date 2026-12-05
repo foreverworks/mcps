@@ -29,8 +29,8 @@ jobs:
   rehearse:
     if: ${{ inputs.rehearse }}
     # In the `release` environment for the registry key, which it only logs
-    # in with; it is given an npm token only while a package's first publish
-    # needs one, and npm's dry run never sends it.
+    # in with; it is given no npm token, except while a package's first publish
+    # needs one (docs/releasing.md, The first release).
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 30
@@ -42,9 +42,6 @@ jobs:
       - run: npx tsx scripts/release.ts rehearse
         env:
           MCP_REGISTRY_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
-          # The first publish of bucharest-transit and romania-trains; out again
-          # once npm trusts the workflow for them.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish:
     # Nothing is published from a private repository: npm provenance needs a
@@ -75,9 +72,6 @@ jobs:
         # first publish needs one (docs/releasing.md, The first release).
         env:
           MCP_REGISTRY_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
-          # The first publish of bucharest-transit and romania-trains; out again
-          # once npm trusts the workflow for them.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       # A tag's GitHub release carries every public server's bundle, so each
       # README's link to the newest release finds one.
       - name: Attach the bundles to the release
