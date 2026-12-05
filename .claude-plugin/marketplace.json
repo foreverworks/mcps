@@ -119,6 +119,13 @@
       "version": "0.2.0"
     },
     {
+      "name": "foreverworks-romania-companies",
+      "displayName": "Romanian companies",
+      "source": "./plugins/romania-companies",
+      "description": "Look up Romanian companies, the people who run them and every balance sheet since 2008.",
+      "version": "0.1.0"
+    },
+    {
       "name": "foreverworks-romania-trains",
       "displayName": "Romanian trains",
       "source": "./plugins/romania-trains",

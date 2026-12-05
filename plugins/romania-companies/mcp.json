@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "romania-companies": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@foreverworks/mcp-romania-companies@0.1.0"
+      ]
+    }
+  }
+}

@@ -1,0 +1,307 @@
+[
+  {
+    "name": "company",
+    "title": "Look up a company",
+    "description": "One Romanian company by fiscal code (CUI) or trade register number: name, register number and EUID, registration date, legal form, registered address, website, its statuses in the register (active, dissolved, insolvent, deregistered...), main and authorised CAEN activities, the people who run it (administrators, legal representatives, liquidators) with their role (and the locality they live in, where the register gives it), branches abroad, today's VAT, VAT-on-collection, split-VAT, inactive and e-Factura status from ANAF, and the headline figures of every balance sheet it filed since 2008. Money is whole lei as text. Shareholders are not in any free source.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "company": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "The fiscal code (CUI, \"14399840\" or \"RO14399840\") or the trade register number, in either form (\"J40/372/2002\" or \"J2002000372404\")."
+        },
+        "live": {
+          "default": true,
+          "description": "Ask ANAF for today's VAT status and for a balance sheet newer than the bulk files (one or two calls); false answers from the files alone.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "company"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "financials",
+    "title": "Financial history",
+    "description": "Every financial statement a company filed since 2008, year by year: turnover, revenue, expenses, net profit or loss, employees, equity, debts, cash, assets, with the exact difference and the percentage change against the year before. A year newer than the Ministry of Finance's bulk files is read live from ANAF. With detail, every published indicator with its Romanian label. Money is whole lei as text, never rounded.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "company": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "The fiscal code (CUI, \"14399840\" or \"RO14399840\") or the trade register number, in either form (\"J40/372/2002\" or \"J2002000372404\")."
+        },
+        "live": {
+          "default": true,
+          "description": "Ask ANAF for the years after the newest bulk file (up to two calls).",
+          "type": "boolean"
+        },
+        "detail": {
+          "default": false,
+          "description": "Every indicator with its code and Romanian label, not only the headline figures.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "company"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "find_caen",
+    "title": "Find a CAEN class",
+    "description": "CAEN activity classes (Romania's NACE) by words of their name, diacritics ignored (\"software\", \"brutarie\"), or one class by its four digits, in Rev. 2 (2008) and Rev. 3 (2025), from ONRC's own list. Use it before search_companies by activity.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Words of the activity, or a four-digit code: \"programare\", \"6201\"."
+        },
+        "limit": {
+          "default": 15,
+          "description": "How many to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "find_person",
+    "title": "Companies run by a person",
+    "description": "The companies where a person is an administrator, legal representative, liquidator or family business member, found by name in the register (every word, any order, diacritics ignored): each with the role, the locality the person lives in, and the company's fiscal code, register number and whether it is struck off. Not shareholders: the free register does not publish them. A name can belong to several people: the locality they live in, where the register gives it (mostly for companies acting as representatives, rarely for people), and the companies themselves tell them apart.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "A person's name, in any order: \"Ana Popescu\"."
+        },
+        "role": {
+          "description": "Only this role, or part of it: \"administrator\", \"lichidator\".",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60
+        },
+        "county": {
+          "description": "Only companies registered in this county.",
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "limit": {
+          "default": 30,
+          "description": "How many to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "default": 0,
+          "description": "Skip this many, to page through a long answer.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "health",
+    "title": "Health",
+    "description": "What data is loaded: the date of the trade register snapshot and how many companies and people it holds, the years of financial statements, each source's licence, when data.gov.ro was last checked, and a rebuild under way with its progress. The first start downloads about 3 GB and takes a while; lookups by fiscal code answer from ANAF meanwhile.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "search_companies",
+    "title": "Search companies",
+    "description": "Companies by name (every word must appear, diacritics ignored, the last word may be a prefix), main or authorised CAEN activity, county, locality (a prefix: \"Bucuresti\" is every sector) or legal form, alone or combined. Active companies only unless include_deregistered. Each with its fiscal code, register number, place, status and main CAEN. Shortest names first; page with offset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Words of the name: \"dante international\", \"brutaria\".",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "caen": {
+          "description": "A CAEN class, four digits; find_caen finds one from words.",
+          "type": "string",
+          "pattern": "^\\d{4}$"
+        },
+        "activity": {
+          "default": "main",
+          "description": "main: the CAEN of the newest financial statement; authorised: any activity in the register's list.",
+          "type": "string",
+          "enum": [
+            "main",
+            "authorised"
+          ]
+        },
+        "county": {
+          "description": "A county (\"Cluj\", \"Brasov\") or \"Bucuresti\".",
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "locality": {
+          "description": "A locality, or the start of one: \"Cluj-Napoca\", \"Bucuresti Sectorul 3\".",
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "legal_form": {
+          "description": "SRL, SA, PFA, II, IF, SNC, RA, ...",
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10
+        },
+        "include_deregistered": {
+          "default": false,
+          "description": "Include companies struck off the register.",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "How many to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "default": 0,
+          "description": "Skip this many, to page through a long answer.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "vat_status",
+    "title": "VAT status",
+    "description": "ANAF's VAT payer registry, live, for up to 100 fiscal codes at once: name, address, whether each is registered for VAT and since when, VAT on collection, split VAT, inactive, e-Factura registration and the tax office. A date answers as of that day. For checking customers and suppliers before invoicing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cuis": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 14
+          },
+          "description": "Fiscal codes, with or without \"RO\"."
+        },
+        "date": {
+          "description": "The day to answer for, YYYY-MM-DD; default today.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cuis"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  }
+]

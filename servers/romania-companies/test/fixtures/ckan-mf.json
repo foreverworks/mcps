@@ -1,0 +1,459 @@
+{
+  "help": "",
+  "success": true,
+  "result": {
+    "count": 9,
+    "results": [
+      {
+        "name": "situatii_financiare_2014",
+        "title": "Situații financiare 2014",
+        "metadata_created": "2018-08-09T10:46:28.840287",
+        "license_title": "OGL-ROU-1.0",
+        "license_url": "https://data.gov.ro/pages/licence",
+        "resources": [
+          {
+            "id": "e06ad2da-872d-4970-bc43-274b4d34ba12",
+            "name": "WEB_BL_BS_SL_AN2014.csv",
+            "url": "https://data.gov.ro/dataset/77ea3bbe-a533-4db0-8647-d380a75a39b5/resource/e06ad2da-872d-4970-bc43-274b4d34ba12/download/webblbsslan2014.csv",
+            "last_modified": "2018-08-09T10:57:34.451195",
+            "created": "2018-08-09T10:51:11.772798",
+            "size": null,
+            "format": "CSV"
+          },
+          {
+            "id": "5563f94a-8ca3-4739-8036-75ed9bb386aa",
+            "name": "WEB_BL_BS_SL_AN2014.txt",
+            "url": "https://data.gov.ro/dataset/77ea3bbe-a533-4db0-8647-d380a75a39b5/resource/5563f94a-8ca3-4739-8036-75ed9bb386aa/download/webblbsslan2014.txt",
+            "last_modified": "2019-07-08T07:10:10.682515",
+            "created": "2018-08-09T10:51:15.639418",
+            "size": null,
+            "format": "TXT"
+          },
+          {
+            "id": "030c2c4c-4de0-4382-b2bc-e519649373ad",
+            "name": "web_uu_2014.csv",
+            "url": "https://data.gov.ro/dataset/77ea3bbe-a533-4db0-8647-d380a75a39b5/resource/030c2c4c-4de0-4382-b2bc-e519649373ad/download/webuu2014.csv",
+            "last_modified": "2018-08-09T10:58:07.281474",
+            "created": "2018-08-09T10:51:37.099689",
+            "size": null,
+            "format": "CSV"
+          },
+          {
+            "id": "a75389f3-87a5-4a1d-bace-56276d21009d",
+            "name": "web_uu_2014.txt",
+            "url": "https://data.gov.ro/dataset/77ea3bbe-a533-4db0-8647-d380a75a39b5/resource/a75389f3-87a5-4a1d-bace-56276d21009d/download/webuu2014.txt",
+            "last_modified": "2018-08-09T10:58:09.194938",
+            "created": "2018-08-09T10:51:38.890274",
+            "size": null,
+            "format": "TXT"
+          },
+          {
+            "id": "ed4aaa65-1934-4eab-a092-066b47ec5270",
+            "name": "WEB_UU_AN2014.txt",
+            "url": "https://data.gov.ro/dataset/77ea3bbe-a533-4db0-8647-d380a75a39b5/resource/ed4aaa65-1934-4eab-a092-066b47ec5270/download/webuuan2014.txt",
+            "last_modified": "2019-07-08T07:10:26.646009",
+            "created": "2019-07-08T07:10:26.819633",
+            "size": null,
+            "format": "TXT"
+          }
+        ]
+      },
+      {
+        "name": "situatii_financiare_2013",
+        "title": "Situații financiare 2013",
+        "metadata_created": "2018-08-09T10:44:19.643654",
+        "license_title": "OGL-ROU-1.0",
+        "license_url": "https://data.gov.ro/pages/licence",
+        "resources": [
+          {
+            "id": "b37328bc-a22d-45ac-8e5e-7826644e791d",
+            "name": "web_UU_2013.csv",
+            "url": "https://data.gov.ro/dataset/a5f153b7-2d56-47e5-b2b8-6aef383f6185/resource/b37328bc-a22d-45ac-8e5e-7826644e791d/download/webuu2013.csv",
+            "last_modified": "2018-08-09T10:57:24.211093",
+            "created": "2018-08-09T10:51:02.782746",
+            "size": null,
+            "format": "CSV"
+          },
+          {
+            "id": "cc3999ac-d207-46ce-b030-8b6e580764b3",
+            "name": "WEB_UU_AN2013.txt",
+            "url": "https://data.gov.ro/dataset/a5f153b7-2d56-47e5-b2b8-6aef383f6185/resource/cc3999ac-d207-46ce-b030-8b6e580764b3/download/webuuan2013.txt",
+            "last_modified": "2019-07-08T07:09:45.192078",
+            "created": "2018-08-09T10:51:04.648290",
+            "size": null,
+            "format": "TXT"
+          }
+        ]
+      },
+      {
+        "name": "situatii_financiare_2012",
+        "title": "Situații financiare 2012",
+        "metadata_created": "2018-08-09T10:42:05.204666",
+        "license_title": "OGL-ROU-1.0",
+        "license_url": "https://data.gov.ro/pages/licence",
+        "resources": [
+          {
+            "id": "65296810-cf7d-455b-bc58-bd5def5deef8",
+            "name": "WEB_uu_an2012.txt",
+            "url": "https://data.gov.ro/dataset/20e2efd2-ead2-4d18-bf44-50ac49509a52/resource/65296810-cf7d-455b-bc58-bd5def5deef8/download/webuuan2012.txt",
+            "last_modified": "2018-08-09T10:56:44.249527",
+            "created": "2018-08-09T10:50:29.390207",
+            "size": null,
+            "format": "TXT"
+          },
+          {
+            "id": "baf1ebca-71de-409c-af22-fc08849392bb",
+            "name": "WEB_UU_2012.txt",
+            "url": "https://data.gov.ro/dataset/20e2efd2-ead2-4d18-bf44-50ac49509a52/resource/baf1ebca-71de-409c-af22-fc08849392bb/download/webuu2012.txt",
+            "last_modified": "2019-07-08T07:08:57.164115",
+            "created": "2019-07-08T07:08:57.338881",
+            "size": null,
+            "format": "TXT"
+          }
+        ]
+      },
+      {
+        "name": "situatii_financiare_2015",
+        "title": "Situații financiare 2015",
+        "metadata_created": "2018-08-09T10:48:26.617552",
+        "license_title": "OGL-ROU-1.0",
+        "license_url": "https://data.gov.ro/pages/licence",
+        "resources": [
+          {
+            "id": "f2f20ca1-016e-470d-84ce-166adb564e27",
+            "name": "WEB_IFN2015.csv",
+            "url": "https://data.gov.ro/dataset/6a021146-6a0d-4262-8b0e-2b43aa79bca7/resource/f2f20ca1-016e-470d-84ce-166adb564e27/download/webifn2015.csv",
+            "last_modified": "2018-08-09T10:58:31.800275",
+            "created": "2018-08-09T10:51:55.380391",
+            "size": null,
+            "format": "CSV"
+          },
+          {
+            "id": "4f7e27c4-8bf6-4748-88b8-bb3334619fac",
+            "name": "web_ifn2015.txt",
+            "url": "https://data.gov.ro/dataset/6a021146-6a0d-4262-8b0e-2b43aa79bca7/resource/4f7e27c4-8bf6-4748-88b8-bb3334619fac/download/webifn2015.txt",
+            "last_modified": "2018-08-09T10:58:33.725473",
+            "created": "2018-08-09T10:51:56.747896",
+            "size": null,
+            "format": "TXT"
+          },
+          {
+            "id": "dd0c1557-9be3-4de1-a892-3a4d30d5e702",
+            "name": "web_uu_2015.csv",
+            "url": "https://data.gov.ro/dataset/6a021146-6a0d-4262-8b0e-2b43aa79bca7/resource/dd0c1557-9be3-4de1-a892-3a4d30d5e702/download/webuu2015.csv",
+            "last_modified": "2018-08-09T10:58:51.385670",
+            "created": "2018-08-09T10:52:11.695682",
+            "size": null,
+            "format": "CSV"
+          },
+          {
+            "id": "3dd4627a-a399-4078-a06c-41130af85f04",
+            "name": "web_uu_2015.txt",
+            "url": "https://data.gov.ro/dataset/6a021146-6a0d-4262-8b0e-2b43aa79bca7/resource/3dd4627a-a399-4078-a06c-41130af85f04/download/webuu2015.txt",
+            "last_modified": "2018-08-09T10:58:56.501798",
+            "created": "2018-08-09T10:52:15.371022",
+            "size": null,
+            "format": "TXT"
+          },
+          {
+            "id": "8a4fad7b-d62e-43ef-9431-a90f5a0d2259",
+            "name": "WEB_IFN_2015.txt",
+            "url": "https://data.gov.ro/dataset/6a021146-6a0d-4262-8b0e-2b43aa79bca7/resource/8a4fad7b-d62e-43ef-9431-a90f5a0d2259/download/webifn2015.txt",
+            "last_modified": "2019-07-08T07:11:22.372603",
+            "created": "2019-07-08T07:11:22.569531",
+            "size": null,
+            "format": "TXT"
+          },
+          {
+            "id": "f8d533be-9202-4e38-8006-ad945f1e0927",
+            "name": "WEB_UU_AN2015.txt",
+            "url": "https://data.gov.ro/dataset/6a021146-6a0d-4262-8b0e-2b43aa79bca7/resource/f8d533be-9202-4e38-8006-ad945f1e0927/download/webuuan2015.txt",
+            "last_modified": "2019-07-08T07:11:39.897553",
+            "created": "2019-07-08T07:11:40.080089",
+            "size": null,
+            "format": "TXT"
+          }
+        ]
+      },
+      {
+        "name": "situatii_financiare2023",
+        "title": "Situații financiare 2023",
+        "metadata_created": "2024-07-09T11:54:03.086129",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "064066bd-9abe-4a23-83fa-d05cc827c141",
+            "name": "WEB_UU_AN2023.csv",
+            "url": "https://data.gov.ro/dataset/7861a98f-4d5c-4faa-90d4-8e934ebd1782/resource/064066bd-9abe-4a23-83fa-d05cc827c141/download/web_uu_an2023.csv",
+            "last_modified": "2024-07-12T13:41:15.993259",
+            "created": "2024-07-12T13:41:16.184351",
+            "size": 483,
+            "format": "CSV"
+          },
+          {
+            "id": "e1caf82b-7f44-446f-8f53-91b43ec89654",
+            "name": "WEB_UU_AN2023.txt",
+            "url": "https://data.gov.ro/dataset/7861a98f-4d5c-4faa-90d4-8e934ebd1782/resource/e1caf82b-7f44-446f-8f53-91b43ec89654/download/web_uu_an2023.txt",
+            "last_modified": "2024-07-12T13:42:08.985656",
+            "created": "2024-07-12T13:42:09.281363",
+            "size": 76154887,
+            "format": "TXT"
+          },
+          {
+            "id": "bea1f314-d6bc-4360-8767-8708673ae9b4",
+            "name": "DESCRIERE FISIERE WEB BILANT.txt",
+            "url": "https://data.gov.ro/dataset/7861a98f-4d5c-4faa-90d4-8e934ebd1782/resource/bea1f314-d6bc-4360-8767-8708673ae9b4/download/descriere-fisiere-web-bilant.txt",
+            "last_modified": "2025-06-02T12:17:02.185043",
+            "created": "2025-06-02T12:17:02.569598",
+            "size": 1343,
+            "format": "TXT"
+          },
+          {
+            "id": "ee5b6665-c096-4582-ada7-cc51a62c3c40",
+            "name": "WEB_UU_AN2023 - actualizat",
+            "url": "https://data.gov.ro/dataset/7861a98f-4d5c-4faa-90d4-8e934ebd1782/resource/ee5b6665-c096-4582-ada7-cc51a62c3c40/download/web_uu_an2023.txt",
+            "last_modified": "2025-07-27T14:26:25.866307",
+            "created": "2025-07-27T14:26:26.139620",
+            "size": 80472107,
+            "format": "TXT"
+          }
+        ]
+      },
+      {
+        "name": "situatii_financiare_2025",
+        "title": "Situatii financiare 2025",
+        "metadata_created": "2026-06-11T11:14:59.186416",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "eeecc692-d914-4d3b-b7f5-d1a8a9791979",
+            "name": "WEB_UU_AN2025.txt",
+            "url": "https://data.gov.ro/dataset/e2266fdc-0a6b-43b8-9c9f-7a6943d85b28/resource/eeecc692-d914-4d3b-b7f5-d1a8a9791979/download/web_uu_an2025.txt",
+            "last_modified": "2026-06-11T11:29:01.001196",
+            "created": "2026-06-11T11:29:01.095018",
+            "size": 79502766,
+            "format": "TXT"
+          },
+          {
+            "id": "3540a9ce-6a4d-4e29-9aa1-ac909fe28ac1",
+            "name": "WEB_BL_BS_SL_AN2025.txt",
+            "url": "https://data.gov.ro/dataset/e2266fdc-0a6b-43b8-9c9f-7a6943d85b28/resource/3540a9ce-6a4d-4e29-9aa1-ac909fe28ac1/download/web_bl_bs_sl_an2025.txt",
+            "last_modified": "2026-06-11T11:29:07.618294",
+            "created": "2026-06-11T11:29:07.730839",
+            "size": 8611968,
+            "format": "TXT"
+          },
+          {
+            "id": "f5e400c8-3bfa-42fc-8d7b-01d389ac9e07",
+            "name": "WEB_UU_AN2025.csv",
+            "url": "https://data.gov.ro/dataset/e2266fdc-0a6b-43b8-9c9f-7a6943d85b28/resource/f5e400c8-3bfa-42fc-8d7b-01d389ac9e07/download/web_uu_an2025.csv",
+            "last_modified": "2026-06-11T11:30:07.900382",
+            "created": "2026-06-11T11:30:07.987032",
+            "size": 483,
+            "format": "CSV"
+          },
+          {
+            "id": "c4c57682-8764-4eb1-8431-0cac3ad6d7e5",
+            "name": "WEB_BL_BS_SL_AN2025.csv",
+            "url": "https://data.gov.ro/dataset/e2266fdc-0a6b-43b8-9c9f-7a6943d85b28/resource/c4c57682-8764-4eb1-8431-0cac3ad6d7e5/download/web_bl_bs_sl_an2025.csv",
+            "last_modified": "2026-06-11T11:30:20.126818",
+            "created": "2026-06-11T11:30:20.218558",
+            "size": 482,
+            "format": "CSV"
+          }
+        ]
+      },
+      {
+        "name": "situatii_financiare_2024_actualizat",
+        "title": "Situatii financiare 2024 actualizat iunie 2026",
+        "metadata_created": "2026-06-24T13:29:25.385481",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "d5f28351-4663-4001-94ea-fced080650c7",
+            "name": "WEB_UU_AN2024.txt",
+            "url": "https://data.gov.ro/dataset/cc8de892-f661-4f6e-97c0-15f5271d8a13/resource/d5f28351-4663-4001-94ea-fced080650c7/download/web_uu_an2024.txt",
+            "last_modified": "2026-06-24T13:32:18.954076",
+            "created": "2026-06-24T13:32:19.017167",
+            "size": 82772419,
+            "format": "TXT"
+          },
+          {
+            "id": "697376d1-c958-48a6-ab87-ca006636780b",
+            "name": "WEB_BL_BS_SL_AN2024.txt",
+            "url": "https://data.gov.ro/dataset/cc8de892-f661-4f6e-97c0-15f5271d8a13/resource/697376d1-c958-48a6-ab87-ca006636780b/download/web_bl_bs_sl_an2024.txt",
+            "last_modified": "2026-06-24T13:32:24.662044",
+            "created": "2026-06-24T13:32:24.749656",
+            "size": 9499704,
+            "format": "TXT"
+          },
+          {
+            "id": "ede2499f-f7dd-4362-994e-cda7de06e3da",
+            "name": "WEB_BL_BS_SL_AN2024.csv",
+            "url": "https://data.gov.ro/dataset/cc8de892-f661-4f6e-97c0-15f5271d8a13/resource/ede2499f-f7dd-4362-994e-cda7de06e3da/download/web_bl_bs_sl_an2024.csv",
+            "last_modified": "2026-06-24T13:56:32.081863",
+            "created": "2026-06-24T13:56:32.195613",
+            "size": 482,
+            "format": "CSV"
+          },
+          {
+            "id": "1b1153cf-a37a-4fce-b375-a6c4406919a2",
+            "name": "WEB_UU_AN2024.csv",
+            "url": "https://data.gov.ro/dataset/cc8de892-f661-4f6e-97c0-15f5271d8a13/resource/1b1153cf-a37a-4fce-b375-a6c4406919a2/download/web_uu_an2024.csv",
+            "last_modified": "2026-06-24T13:57:26.776758",
+            "created": "2026-06-24T13:57:26.877678",
+            "size": 483,
+            "format": "CSV"
+          }
+        ]
+      },
+      {
+        "name": "situatii_financiare_2024",
+        "title": "Situațiile financiare 2024",
+        "metadata_created": "2025-06-23T09:09:30.862623",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "b9f399d8-b641-4a23-9de7-a1dd4427b4b0",
+            "name": "WEB_BL_BS_SL_AN2024.csv",
+            "url": "https://data.gov.ro/dataset/d3caacb6-2c08-445e-94e6-8d36d00ab250/resource/b9f399d8-b641-4a23-9de7-a1dd4427b4b0/download/web_bl_bs_sl_an2024.csv",
+            "last_modified": "2025-06-30T19:55:34.692407",
+            "created": "2025-06-30T19:55:34.832653",
+            "size": 482,
+            "format": "CSV"
+          },
+          {
+            "id": "f89140dc-20dd-494f-912a-d1a482188885",
+            "name": "WEB_BL_BS_SL_AN2024.txt",
+            "url": "https://data.gov.ro/dataset/d3caacb6-2c08-445e-94e6-8d36d00ab250/resource/f89140dc-20dd-494f-912a-d1a482188885/download/web_bl_bs_sl_an2024.txt",
+            "last_modified": "2025-06-30T19:56:05.847609",
+            "created": "2025-06-30T19:56:05.990353",
+            "size": 8907815,
+            "format": "TXT"
+          },
+          {
+            "id": "7bb0d893-2ba7-46d7-aeb0-07fb310c9a02",
+            "name": "WEB_UU_AN2024.csv",
+            "url": "https://data.gov.ro/dataset/d3caacb6-2c08-445e-94e6-8d36d00ab250/resource/7bb0d893-2ba7-46d7-aeb0-07fb310c9a02/download/web_uu_an2024.csv",
+            "last_modified": "2025-06-30T20:13:12.662641",
+            "created": "2025-06-30T20:13:12.895933",
+            "size": 483,
+            "format": "CSV"
+          },
+          {
+            "id": "25098618-f6a5-4610-8c7f-c0bdb801635f",
+            "name": "WEB_UU_AN2024.txt",
+            "url": "https://data.gov.ro/dataset/d3caacb6-2c08-445e-94e6-8d36d00ab250/resource/25098618-f6a5-4610-8c7f-c0bdb801635f/download/web_uu_an2024.txt",
+            "last_modified": "2025-06-30T20:13:52.013832",
+            "created": "2025-06-30T20:13:52.239883",
+            "size": 77227907,
+            "format": "TXT"
+          }
+        ]
+      },
+      {
+        "name": "date_de_identificare_platitori_actualizate_iunie_2023",
+        "title": "Date de identificare plătitori actualizate iunie 2023",
+        "metadata_created": "2023-08-31T12:37:58.445783",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "4f97a630-07f0-4c6e-a199-9602a10e0563",
+            "name": "",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/4f97a630-07f0-4c6e-a199-9602a10e0563/download/doc360.docx",
+            "last_modified": "2023-09-01T09:45:48.155148",
+            "created": "2023-09-01T09:45:48.275641",
+            "size": 11422,
+            "format": "DOCX"
+          },
+          {
+            "id": "4b729046-444c-46d4-bb3e-c88a22e5023a",
+            "name": "date_identificare_platitori_2023_csv.zip",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/4b729046-444c-46d4-bb3e-c88a22e5023a/download/date_identificare_platitori_2023_csv.zip",
+            "last_modified": "2023-09-01T10:08:09.708588",
+            "created": "2023-09-01T10:08:09.799692",
+            "size": 176172502,
+            "format": "CSV"
+          },
+          {
+            "id": "da5c315f-2a6e-4f3c-85f0-fe2e2677edd7",
+            "name": "date_identificare_platitori_2023_txt..zip",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/da5c315f-2a6e-4f3c-85f0-fe2e2677edd7/download/date_identificare_platitori_2023_txt..zip",
+            "last_modified": "2023-09-01T10:08:47.524055",
+            "created": "2023-09-01T10:08:47.694093",
+            "size": 176172457,
+            "format": "TXT"
+          },
+          {
+            "id": "58f0f71b-8be9-418b-b313-4b3877409cc6",
+            "name": "fisier_test.txt",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/58f0f71b-8be9-418b-b313-4b3877409cc6/download/fisier_test.txt",
+            "last_modified": "2026-05-26T16:38:47.469455",
+            "created": "2026-05-26T16:38:47.579203",
+            "size": 9,
+            "format": "TXT"
+          },
+          {
+            "id": "089b6a27-e305-42e5-ade8-595abe91b501",
+            "name": "fisier_test.txt",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/089b6a27-e305-42e5-ade8-595abe91b501/download/fisier_test.txt",
+            "last_modified": "2026-05-26T16:40:43.344124",
+            "created": "2026-05-26T16:40:43.405297",
+            "size": 9,
+            "format": "TXT"
+          },
+          {
+            "id": "767d9022-85c1-4dfd-9de1-16314ae6e200",
+            "name": "fisier_test.txt",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/767d9022-85c1-4dfd-9de1-16314ae6e200/download/fisier_test.txt",
+            "last_modified": "2026-05-26T16:42:40.717064",
+            "created": "2026-05-26T16:42:40.822045",
+            "size": 9,
+            "format": "TXT"
+          },
+          {
+            "id": "d449e09d-6f1b-4be7-b96e-a565b559c596",
+            "name": "fisier_ckan_test.txt",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/d449e09d-6f1b-4be7-b96e-a565b559c596/download/fisier_ckan_test.txt",
+            "last_modified": "2026-05-26T16:50:55.423033",
+            "created": "2026-05-26T16:50:55.527342",
+            "size": 9,
+            "format": "TXT"
+          },
+          {
+            "id": "8851f0f7-1cb4-4559-8d04-e4dfca4d007d",
+            "name": "testCkan.txt",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/8851f0f7-1cb4-4559-8d04-e4dfca4d007d/download/testckan.txt",
+            "last_modified": "2026-05-26T18:30:17.083161",
+            "created": "2026-05-26T18:30:17.183391",
+            "size": 9,
+            "format": "TXT"
+          },
+          {
+            "id": "77201d02-5a07-4238-9908-0d55c8221c81",
+            "name": "testCkanCateg.txt",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/77201d02-5a07-4238-9908-0d55c8221c81/download/testckancateg.txt",
+            "last_modified": "2026-05-26T18:34:20.943666",
+            "created": "2026-05-26T18:34:21.028669",
+            "size": 9,
+            "format": "TXT"
+          },
+          {
+            "id": "fe7e66e8-c9fe-46f1-a4d4-24f0042c4bfc",
+            "name": "testCkanFaracateg.txt",
+            "url": "https://data.gov.ro/dataset/8cd0a240-b23c-4f42-8f8e-09b3d15e675f/resource/fe7e66e8-c9fe-46f1-a4d4-24f0042c4bfc/download/testckanfaracateg.txt",
+            "last_modified": "2026-05-26T18:35:20.386913",
+            "created": "2026-05-26T18:35:20.451676",
+            "size": 9,
+            "format": "TXT"
+          }
+        ]
+      }
+    ]
+  }
+}

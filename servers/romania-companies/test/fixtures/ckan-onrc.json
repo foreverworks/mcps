@@ -1,0 +1,207 @@
+{
+  "help": "",
+  "success": true,
+  "result": {
+    "count": 4,
+    "results": [
+      {
+        "name": "firme-04-11-2026",
+        "title": "Firme înregistrate la Registrul Comerțului până la data de 04.11.2026",
+        "metadata_created": "2026-11-06T05:13:41.950522",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "1b5f1547-edb1-48ed-b121-4cd0370edfc8",
+            "name": "OD_SUCURSALE_ALTE_STATE_MEMBRE.CSV",
+            "url": "https://data.gov.ro/dataset/c2c88c9d-4824-45f1-90ec-656f1c0d8785/resource/1b5f1547-edb1-48ed-b121-4cd0370edfc8/download/od_sucursale_alte_state_membre.csv",
+            "last_modified": "2026-11-06T05:14:06.761489",
+            "created": "2026-11-06T05:14:06.818440",
+            "size": 19165,
+            "format": "CSV"
+          },
+          {
+            "id": "8af628c6-f3fd-4095-88cc-768a09cd1ed1",
+            "name": "OD_REPREZENTANTI_IF.CSV",
+            "url": "https://data.gov.ro/dataset/c2c88c9d-4824-45f1-90ec-656f1c0d8785/resource/8af628c6-f3fd-4095-88cc-768a09cd1ed1/download/od_reprezentanti_if.csv",
+            "last_modified": "2026-11-06T05:15:14.731465",
+            "created": "2026-11-06T05:15:14.883491",
+            "size": 13302182,
+            "format": "CSV"
+          },
+          {
+            "id": "6cf3a51a-aac2-42e5-aee1-41326b3a9aaa",
+            "name": "OD_STARE_FIRMA.CSV",
+            "url": "https://data.gov.ro/dataset/c2c88c9d-4824-45f1-90ec-656f1c0d8785/resource/6cf3a51a-aac2-42e5-aee1-41326b3a9aaa/download/od_stare_firma.csv",
+            "last_modified": "2026-11-06T05:15:47.080679",
+            "created": "2026-11-06T05:15:47.140559",
+            "size": 92345418,
+            "format": "CSV"
+          },
+          {
+            "id": "b30130d7-5786-4388-8897-4c91fbac9056",
+            "name": "OD_REPREZENTANTI_LEGALI.CSV",
+            "url": "https://data.gov.ro/dataset/c2c88c9d-4824-45f1-90ec-656f1c0d8785/resource/b30130d7-5786-4388-8897-4c91fbac9056/download/od_reprezentanti_legali.csv",
+            "last_modified": "2026-11-06T05:16:32.146334",
+            "created": "2026-11-06T05:16:32.227258",
+            "size": 336805750,
+            "format": "CSV"
+          },
+          {
+            "id": "7fb7f999-fb50-41cb-9a7e-ca3c8fb28a7c",
+            "name": "OD_CAEN_AUTORIZAT.CSV",
+            "url": "https://data.gov.ro/dataset/c2c88c9d-4824-45f1-90ec-656f1c0d8785/resource/7fb7f999-fb50-41cb-9a7e-ca3c8fb28a7c/download/od_caen_autorizat.csv",
+            "last_modified": "2026-11-06T05:17:56.590766",
+            "created": "2026-11-06T05:17:56.652381",
+            "size": 439362305,
+            "format": "CSV"
+          },
+          {
+            "id": "869eac01-8480-4ac6-a18d-d0f044b0db80",
+            "name": "OD_FIRME.CSV",
+            "url": "https://data.gov.ro/dataset/c2c88c9d-4824-45f1-90ec-656f1c0d8785/resource/869eac01-8480-4ac6-a18d-d0f044b0db80/download/od_firme.csv",
+            "last_modified": "2026-11-06T05:19:37.810990",
+            "created": "2026-11-06T05:19:37.874258",
+            "size": 696515538,
+            "format": "CSV"
+          }
+        ]
+      },
+      {
+        "name": "nomenclatoare-04-11-2026",
+        "title": "Nomenclatoare utilizate în decodificarea stării firmei, a obiectului de activitate și a versiunii CAEN - 04.11.2026",
+        "metadata_created": "2026-11-06T05:11:04.145300",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "b4fc3a40-9bc3-47fd-898a-1a1063338d2f",
+            "name": "N_VERSIUNE_CAEN.CSV",
+            "url": "https://data.gov.ro/dataset/238b4f02-19a5-446d-b4dc-780c4f3e88aa/resource/b4fc3a40-9bc3-47fd-898a-1a1063338d2f/download/n_versiune_caen.csv",
+            "last_modified": "2026-11-06T05:11:22.784532",
+            "created": "2026-11-06T05:11:22.875032",
+            "size": 90,
+            "format": "CSV"
+          },
+          {
+            "id": "90bb0080-6caf-4cda-88e3-25e01681648b",
+            "name": "N_STARE_FIRMA.CSV",
+            "url": "https://data.gov.ro/dataset/238b4f02-19a5-446d-b4dc-780c4f3e88aa/resource/90bb0080-6caf-4cda-88e3-25e01681648b/download/n_stare_firma.csv",
+            "last_modified": "2026-11-06T05:12:19.594431",
+            "created": "2026-11-06T05:12:19.650837",
+            "size": 12740,
+            "format": "CSV"
+          },
+          {
+            "id": "d48734e4-8961-49f9-ba6f-2e208161ce55",
+            "name": "N_CAEN.CSV",
+            "url": "https://data.gov.ro/dataset/238b4f02-19a5-446d-b4dc-780c4f3e88aa/resource/d48734e4-8961-49f9-ba6f-2e208161ce55/download/n_caen.csv",
+            "last_modified": "2026-11-06T05:12:46.192051",
+            "created": "2026-11-06T05:12:46.262201",
+            "size": 276396,
+            "format": "CSV"
+          }
+        ]
+      },
+      {
+        "name": "firme-19-10-2026",
+        "title": "Firme înregistrate la Registrul Comerțului până la data de 19.10.2026",
+        "metadata_created": "2026-10-20T09:54:15.648988",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "b66071ea-793c-4faa-a5db-656c576ea35a",
+            "name": "OD_SUCURSALE_ALTE_STATE_MEMBRE.CSV",
+            "url": "https://data.gov.ro/dataset/1962670f-acda-41b5-b52c-c430d7a1ef5e/resource/b66071ea-793c-4faa-a5db-656c576ea35a/download/od_sucursale_alte_state_membre.csv",
+            "last_modified": "2026-10-20T09:54:29.595417",
+            "created": "2026-10-20T09:54:29.649319",
+            "size": 19164,
+            "format": "CSV"
+          },
+          {
+            "id": "6e451c0f-809e-4343-a8a1-8a19905fd349",
+            "name": "OD_REPREZENTANTI_IF.CSV",
+            "url": "https://data.gov.ro/dataset/1962670f-acda-41b5-b52c-c430d7a1ef5e/resource/6e451c0f-809e-4343-a8a1-8a19905fd349/download/od_reprezentanti_if.csv",
+            "last_modified": "2026-10-20T09:54:53.742075",
+            "created": "2026-10-20T09:54:53.795042",
+            "size": 13299278,
+            "format": "CSV"
+          },
+          {
+            "id": "0689b858-8371-44ec-bc2f-0fc6e5ae2fcc",
+            "name": "OD_STARE_FIRMA.CSV",
+            "url": "https://data.gov.ro/dataset/1962670f-acda-41b5-b52c-c430d7a1ef5e/resource/0689b858-8371-44ec-bc2f-0fc6e5ae2fcc/download/od_stare_firma.csv",
+            "last_modified": "2026-10-20T09:55:24.143559",
+            "created": "2026-10-20T09:55:24.205393",
+            "size": 92172215,
+            "format": "CSV"
+          },
+          {
+            "id": "0b399f98-08dc-43c7-a7b0-63977f89c3c4",
+            "name": "OD_REPREZENTANTI_LEGALI.CSV",
+            "url": "https://data.gov.ro/dataset/1962670f-acda-41b5-b52c-c430d7a1ef5e/resource/0b399f98-08dc-43c7-a7b0-63977f89c3c4/download/od_reprezentanti_legali.csv",
+            "last_modified": "2026-10-20T09:56:34.315481",
+            "created": "2026-10-20T09:56:34.372584",
+            "size": 336565573,
+            "format": "CSV"
+          },
+          {
+            "id": "8027039e-c592-436f-8305-ce917e743d5b",
+            "name": "OD_CAEN_AUTORIZAT.CSV",
+            "url": "https://data.gov.ro/dataset/1962670f-acda-41b5-b52c-c430d7a1ef5e/resource/8027039e-c592-436f-8305-ce917e743d5b/download/od_caen_autorizat.csv",
+            "last_modified": "2026-10-20T10:07:44.325451",
+            "created": "2026-10-20T10:07:44.394911",
+            "size": 437467917,
+            "format": "CSV"
+          },
+          {
+            "id": "361e52e3-4590-40af-ae0f-8a15089fc927",
+            "name": "OD_FIRME.CSV",
+            "url": "https://data.gov.ro/dataset/1962670f-acda-41b5-b52c-c430d7a1ef5e/resource/361e52e3-4590-40af-ae0f-8a15089fc927/download/od_firme.csv",
+            "last_modified": "2026-10-20T10:14:43.720808",
+            "created": "2026-10-20T10:14:43.781856",
+            "size": 695782068,
+            "format": "CSV"
+          }
+        ]
+      },
+      {
+        "name": "nomenclatoare-19-10-2026",
+        "title": "Nomenclatoare utilizate în decodificarea stării firmei, a obiectului de activitate și a versiunii CAEN - 19.10.2026",
+        "metadata_created": "2026-10-20T09:49:25.036682",
+        "license_title": "Creative Commons Attribution 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "resources": [
+          {
+            "id": "b522960c-7c5a-4783-a449-0d0bf643ba29",
+            "name": "N_VERSIUNE_CAEN.CSV",
+            "url": "https://data.gov.ro/dataset/7729250c-f03a-45d5-b2de-df015340b619/resource/b522960c-7c5a-4783-a449-0d0bf643ba29/download/n_versiune_caen.csv",
+            "last_modified": "2026-10-20T09:49:50.191422",
+            "created": "2026-10-20T09:49:50.245387",
+            "size": 90,
+            "format": "CSV"
+          },
+          {
+            "id": "eb45f5fd-b2c5-4ed2-876d-2d6f92ed6922",
+            "name": "N_STARE_FIRMA.CSV",
+            "url": "https://data.gov.ro/dataset/7729250c-f03a-45d5-b2de-df015340b619/resource/eb45f5fd-b2c5-4ed2-876d-2d6f92ed6922/download/n_stare_firma.csv",
+            "last_modified": "2026-10-20T09:51:28.002037",
+            "created": "2026-10-20T09:51:28.057726",
+            "size": 12740,
+            "format": "CSV"
+          },
+          {
+            "id": "6e29cd8d-7de0-4b9f-97a6-fad8ee50d0fa",
+            "name": "N_CAEN.CSV",
+            "url": "https://data.gov.ro/dataset/7729250c-f03a-45d5-b2de-df015340b619/resource/6e29cd8d-7de0-4b9f-97a6-fad8ee50d0fa/download/n_caen.csv",
+            "last_modified": "2026-10-20T09:51:44.690162",
+            "created": "2026-10-20T09:51:44.834961",
+            "size": 276396,
+            "format": "CSV"
+          }
+        ]
+      }
+    ]
+  }
+}

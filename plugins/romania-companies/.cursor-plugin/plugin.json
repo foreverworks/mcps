@@ -1,0 +1,19 @@
+{
+  "name": "foreverworks-romania-companies",
+  "version": "0.1.0",
+  "description": "Look up Romanian companies, the people who run them and every balance sheet since 2008.",
+  "author": {
+    "name": "Forever Works"
+  },
+  "homepage": "https://foreverworks.github.io/mcps/servers/romania-companies/",
+  "repository": "https://github.com/foreverworks/mcps",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "romania",
+    "romanian"
+  ],
+  "logo": "assets/icon.png"
+}

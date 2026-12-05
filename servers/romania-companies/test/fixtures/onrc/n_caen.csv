@@ -1,0 +1,268 @@
+﻿SECTIUNEA^SUBSECTIUNEA^DIVIZIUNEA^GRUPA^CLASA^DENUMIRE^VERSIUNE_CAEN
+A^^01^011^0111^Cultura cerealelor^0
+A^^01^011^0113^Cultura cartofului, plantelor tehnice, medicinale și aromatice^0
+E^EH^25^251^2511^Fabricarea pneurilor și a camerelor de aer^0
+E^EM^33^332^3320^Producția de aparatură și instrumente de măsură, verificare și control (cu excepția echipamentelor de măsură, reglare și control pentru procesele industriale)^0
+E^EN^35^351^3511^Construcții navale^0
+E^EN^35^351^3514^Întreținerea și repararea ambarcațiunilor sportive și de agrement^0
+F^^41^410^4100^Gospodărirea resurselor de apă, captarea, aducțiunea și tratarea apei^0
+G^^45^451^4511^Demolarea construcțiilor, terasamente și organizare de șantiere^0
+H^^50^501^5010^Comerț cu autovehicule^0
+H^^50^503^5030^Comerț cu piese și accesorii pentru autovehicule^0
+J^^62^621^6210^Transporturi aeriene dupa grafic^0
+J^^62^622^6220^Transporturi aeriene ocazionale^0
+M^^72^725^7250^Întreținerea și repararea mașinilor de birou, de contabilizat și a calculatoarelor^0
+M^^74^742^7420^Activități de proiectare, urbanism, inginerie și alte servicii tehnice^0
+M^^74^747^7470^Activități de întreținere și curațare a clădirilor^0
+A^AA^01^011^0111^Cultivarea cerealelor, porumbului și a altor plante n.c.a.^1
+A^AA^01^011^0113^Cultivarea fructelor, nucilor, a plantelor pentru băuturi și mirodenii^1
+D^DH^25^251^2511^Fabricarea anvelopelor și a camerelor de aer^1
+D^DL^33^332^3320^Producția de aparatură și instrumente de măsură, verificare și  control  (cu excepția echipamentelor de măsură, reglare și control pentru procesele industriale)^1
+D^DM^35^351^3511^Construcții și reparații de nave^1
+E^EA^41^410^4100^Captarea, tratarea și distribuția apei^1
+F^FA^45^451^4511^Demolarea construcțiilor, terasamente și organizare de șantiere^1
+G^GA^50^501^5010^Comerț cu  autovehicule^1
+G^GA^50^503^5030^Comerț cu piese și accesorii pentru autovehicule^1
+I^IA^62^621^6210^Transporturi aeriene după grafic^1
+I^IA^62^622^6220^Transporturi aeriene ocazionale^1
+K^KA^72^725^7250^Întreținerea și repararea mașinilor de birou, de contabilizat și a calculatoarelor^1
+K^KA^74^742^7420^Activități de arhitectură, inginerie și servicii de consultanță tehnică legate de acestea^1
+K^KA^74^747^7470^Activități de întreținere și curațare a cladirilor^1
+A^  ^01^011^0111^Cultivarea cerealelor (exclusiv orez), plantelor leguminoase și a plantelor producătoare de semințe oleaginoase^2
+A^  ^01^011^0113^Cultivarea legumelor și a pepenilor, a rădăcinoaselor și tuberculilor^2
+A^  ^03^031^0312^Pescuitul în ape dulci^2
+B^  ^05^051^0510^Extracția cărbunelui superior (PCS=>23865 kJ/kg)^2
+B^  ^05^052^0520^Extracția cărbunelui inferior (PCS<23865 kJ/kg)^2
+B^  ^07^071^0710^Extracția minereurilor feroase^2
+B^  ^07^072^0721^Extracția minereurilor de uraniu și toriu^2
+B^  ^07^072^0729^Extracția altor minereuri metalifere neferoase^2
+B^  ^08^081^0811^Extracția pietrei ornamentale și a pietrei pentru construcții, extracția pietrei calcaroase, ghipsului, cretei și a ardeziei^2
+B^  ^08^081^0812^Extracția pietrișului și nisipului; extracția argilei și caolinului^2
+B^  ^08^089^0891^Extracția mineralelor pentru industria chimică și a îngrășămintelor naturale^2
+B^  ^08^089^0892^Extracția turbei^2
+B^  ^08^089^0893^Extracția sării^2
+B^  ^08^089^0899^Alte activități extractive n.c.a.^2
+B^  ^09^099^0990^Activități de servicii anexe pentru extracția mineralelor^2
+C^  ^10^107^107 ^Fabricarea produselor de brutărie și a produselor făinoase^2
+C^  ^10^107^1071^Fabricarea pâinii; fabricarea prăjiturilor și a produselor proaspete de patiserie^2
+C^  ^18^181^1811^Tipărirea ziarelor^2
+C^  ^18^181^1812^Alte activități de tipărire n.c.a.^2
+C^  ^18^181^1814^Legătorie și servicii conexe^2
+C^  ^18^182^1820^Reproducerea înregistrărilor^2
+C^  ^23^236^2361^Fabricarea produselor din beton pentru construcții^2
+C^  ^23^236^2362^Fabricarea produselor din ipsos pentru construcții^2
+C^  ^23^236^2363^Fabricarea betonului^2
+C^  ^23^236^2364^Fabricarea mortarului^2
+C^  ^23^236^2369^Fabricarea altor articole din beton, ciment și ipsos^2
+C^  ^25^251^2511^Fabricarea de construcții metalice și părți componente ale structurilor metalice^2
+C^  ^25^256^2562^Operațiuni de mecanică generală^2
+C^  ^26^262^2620^Fabricarea calculatoarelor și a echipamentelor periferice^2
+C^  ^33^331^3311^Repararea articolelor fabricate din metal^2
+C^  ^33^331^3312^Repararea mașinilor^2
+C^  ^33^331^3313^Repararea echipamentelor electronice și optice^2
+C^  ^33^331^3314^Repararea echipamentelor electrice^2
+C^  ^33^331^3315^Repararea și întreținerea navelor și bărcilor^2
+C^  ^33^331^3317^Repararea și întreținerea altor echipamente de transport n.c.a.^2
+C^  ^33^332^3320^Instalarea mașinilor și echipamentelor industriale^2
+D^  ^35^351^3511^Producția de energie electrică^2
+D^  ^35^351^3514^Comercializarea energiei electrice^2
+E^  ^36^360^3600^Captarea, tratarea și distribuția apei^2
+E^  ^37^370^3700^Colectarea și epurarea apelor uzate^2
+E^  ^38^381^3811^Colectarea deșeurilor nepericuloase^2
+E^  ^38^383^3831^Demontarea (dezasamblarea) mașinilor și echipamentelor scoase din uz pentru recuperarea materialelor^2
+E^  ^38^383^3832^Recuperarea materialelor reciclabile sortate^2
+F^  ^41^411^4110^Dezvoltare (promovare) imobiliară^2
+F^  ^41^412^4120^Lucrări de construcții a clădirilor rezidențiale și nerezidențiale^2
+F^  ^42^421^4211^Lucrări de construcții a drumurilor și autostrăzilor^2
+F^  ^42^421^4212^Lucrări de construcții a căilor ferate de suprafață  și subterane^2
+F^  ^42^421^4213^Construcția de poduri și tuneluri^2
+F^  ^42^422^4221^Lucrări de construcții a proiectelor utilitare pentru fluide^2
+F^  ^42^422^4222^Lucrări de construcții a proiectelor utilitare pentru electricitate și telecomunicații^2
+F^  ^42^429^4291^Construcții hidrotehnice^2
+F^  ^42^429^4299^Lucrări de construcții a altor proiecte inginerești n.c.a^2
+F^  ^43^431^4311^Lucrări de demolare a construcțiilor^2
+F^  ^43^431^4312^Lucrări de pregătire a terenului^2
+F^  ^43^431^4313^Lucrări de foraj și sondaj pentru construcții^2
+F^  ^43^432^4322^Lucrări de instalații sanitare, de încălzire și de aer condiționat^2
+F^  ^43^433^4332^Lucrări de tâmplărie și dulgherie^2
+G^  ^45^451^4511^Comerț cu autoturisme și autovehicule ușoare (sub 3,5 tone)^2
+G^  ^45^451^4519^Comerț cu alte autovehicule^2
+G^  ^46^461^4614^Intermedieri în comerțul cu mașini, echipamente industriale, nave și avioane^2
+G^  ^46^461^4617^Intermedieri în comerțul cu produse alimentare, băuturi și tutun^2
+G^  ^46^461^4619^Intermedieri în comerțul cu produse diverse^2
+G^  ^46^462^4622^Comerț cu ridicata al florilor și al plantelor^2
+G^  ^46^463^4631^Comerț cu ridicata al fructelor și legumelor^2
+G^  ^46^463^4632^Comerț cu ridicata al cărnii și produselor din carne^2
+G^  ^46^463^4633^Comerț cu ridicata al produselor lactate, ouălor, uleiurilor și grăsimilor comestibile^2
+G^  ^46^463^4634^Comerț cu ridicata al băuturilor^2
+G^  ^46^463^4635^Comerț cu ridicata al produselor din tutun^2
+G^  ^46^463^4636^Comerț cu ridicata al zahărului, ciocolatei și produselor zaharoase^2
+G^  ^46^464^4646^Comerț cu ridicata al produselor farmaceutice^2
+G^  ^46^464^4647^Comerț cu ridicata al mobilei, covoarelor și a articolelor de iluminat^2
+G^  ^46^464^4649^Comerț cu ridicata al altor bunuri de uz gospodăresc^2
+G^  ^46^465^4651^Comerț cu ridicata al calculatoarelor, echipamentelor periferice și software- ului^2
+G^  ^46^466^4664^Comerț cu ridicata al mașinilor pentru industria textilă și al mașinilor de cusut și de tricotat^2
+G^  ^46^467^4672^Comerț cu ridicata al metalelor și minereurilor metalice^2
+G^  ^46^469^4690^Comerț cu ridicata nespecializat^2
+G^  ^47^471^4711^Comerț cu amănuntul în magazine nespecializate, cu vânzare predominantă de produse alimentare, băuturi și tutun^2
+G^  ^47^474^4741^Comerț cu amănuntul al calculatoarelor, unităților periferice și software-ului in magazine specializate^2
+G^  ^47^475^4751^Comerț cu amănuntul al textilelor, în magazine specializate^2
+G^  ^47^475^4753^Comerț cu amănuntul al covoarelor, carpetelor, tapetelor și a altor acoperitoare de podea, în magazine specializate^2
+G^  ^47^475^4754^Comerț cu amănuntul al articolelor și aparatelor electrocasnice, în magazine specializate^2
+G^  ^47^476^4764^Comerț cu amănuntul al echipamentelor sportive, în magazine specializate^2
+G^  ^47^477^4774^Comerț cu amănuntul al articolelor medicale și ortopedice, în magazine specializate^2
+G^  ^47^478^4781^Comerț cu amănuntul al produselor alimentare, băuturilor și produselor din tutun efectuat prin standuri, chioșcuri și piețe^2
+G^  ^47^478^4782^Comerț cu amănuntul al textilelor, îmbrăcămintei și încălțămintei efectuat prin standuri, chioșcuri și piețe^2
+G^  ^47^479^4791^Comerț cu amănuntul prin intermediul caselor de comenzi sau prin Internet^2
+G^  ^47^479^4799^Comerț cu amănuntul efectuat în afara  magazinelor, standurilor, chioșcurilor și piețelor^2
+H^  ^49^494^4941^Transporturi rutiere de mărfuri^2
+H^  ^50^501^5010^Transporturi maritime și costiere de pasageri^2
+H^  ^50^503^5030^Transporturi de pasageri pe căi navigabile interioare^2
+H^  ^52^521^5210^Depozitări^2
+I^  ^56^561^5610^Restaurante^2
+I^  ^56^562^5621^Activități de alimentație (catering) pentru evenimente^2
+I^  ^56^562^5629^Alte servicii de alimentație n.c.a.^2
+J^  ^58^581^5819^Alte activități de editare^2
+J^  ^58^582^582 ^Activități de editare a produselor software^2
+J^  ^58^582^5829^Activități de editare a altor produse software^2
+J^  ^60^602^6020^Activități de difuzare a programelor de televiziune^2
+J^  ^62^620^6201^Activități de realizare a soft-ului la comandă (software orientat client)^2
+K^  ^64^649^6491^Leasing financiar^2
+K^  ^64^649^6492^Alte activități de creditare^2
+K^  ^64^649^6499^Alte intermedieri financiare n.c.a.^2
+K^  ^66^661^6619^Activități auxiliare intermedierilor financiare, exclusiv activități de asigurari și fonduri de pensii^2
+K^  ^66^662^6622^Activități ale agenților și broker-ilor de asigurări^2
+L^  ^68^681^6810^Cumpărarea și vânzarea de bunuri imobiliare proprii^2
+L^  ^68^682^6820^Închirierea și subînchirierea bunurilor imobiliare proprii sau închiriate^2
+L^  ^68^683^6831^Agenții imobiliare^2
+M^  ^70^702^7022^Activități de consultanță pentru afaceri și management^2
+M^  ^71^711^7112^Activități de inginerie și consultanță tehnică legate de acestea^2
+M^  ^71^712^7120^Activități de testări și analize tehnice^2
+M^  ^74^741^7410^Activități de design specializat^2
+M^  ^74^742^7420^Activități fotografice^2
+N^  ^77^772^7721^Activități de închiriere și leasing cu bunuri recreaționale și echipament sportiv^2
+N^  ^77^773^7734^Activități de închiriere și leasing cu mașini și echipamente de transport pe apă^2
+N^  ^81^812^8129^Alte activități de curățenie^2
+R^  ^92^920^9200^Activități de jocuri de noroc și pariuri^2
+S^  ^96^960^9602^Coafură și alte activități de înfrumusețare^2
+E^  ^38^383^3832^Activități ale gropilor de gunoi sau a depozitelor permanente de deșeuri^3
+F^  ^42^421^4211^Lucrări de construcții ale drumurilor și autostrăzilor^3
+F^  ^42^422^4222^Lucrări de construcții ale proiectelor utilitare pentru electricitate și telecomunicații^3
+G^  ^46^461^4619^Intermedieri în comerțul cu produse diverse^3
+G^  ^47^475^4754^Comerț cu amănuntul al articolelor și aparatelor electrocasnice^3
+H^  ^50^503^5030^Transportul de pasageri pe căi navigabile interioare^3
+H^  ^52^521^5210^Depozitări^3
+J^  ^58^582^    ^Activități de editare a produselor software^3
+J^  ^60^602^6020^Activități de difuzare a programelor de televiziune, activități de distribuție de programe video^3
+K^  ^62^629^6290^Alte activități de servicii privind tehnologia informației^3
+K^  ^63^631^6310^Prelucrarea datelor, administrarea paginilor web și activități conexe^3
+L^  ^64^649^6492^Alte activități de creditare^3
+M^  ^68^682^6820^închirierea și subînchirierea bunurilor imobiliare proprii sau închiriate^3
+M^  ^68^683^6831^Servicii de intermediere a tranzacțiilor imobiliare^3
+N^  ^71^711^7112^Activități de inginerie și consultanță tehnică legate de acestea^3
+E^  ^38^383^3831^Incinerarea deșeurilor fără producție de energie^3
+F^  ^41^410^4100^Lucrări de construcții ale clădirilor rezidențiale și nerezidențiale^3
+F^  ^42^421^4213^Construcția de poduri și tuneluri^3
+F^  ^43^431^4311^Lucrări de demolare a construcțiilor^3
+F^  ^43^431^4312^Lucrări de pregătire a terenului^3
+G^  ^46^461^4618^Intermedieri în comerțul specializat în vânzarea produselor cu caracter specific, n.c.a.^3
+G^  ^46^462^4622^Comerț cu ridicata al florilor și al plantelor^3
+G^  ^46^463^4634^Comerț cu ridicata al băuturilor^3
+G^  ^46^463^4636^Comerț cu ridicata al zahărului, ciocolatei și produselor zaharoase^3
+G^  ^46^464^4646^Comerț cu ridicata al produselor farmaceutice și medicale^3
+G^  ^47^475^4751^Comerț cu amănuntul al textilelor^3
+G^  ^47^476^4764^Comerț cu amănuntul al jocurilor și jucăriilor^3
+G^  ^47^479^4791^Intermedieri în comerțul cu amănuntul nespecializat^3
+H^  ^50^501^5010^Transporturi maritime și costiere de pasageri^3
+O^  ^77^773^7734^Activități de închiriere și leasing cu echipamente de transport pe apă^3
+A^  ^01^011^0111^Cultivarea cerealelor (excluzând orezul), plantelor leguminoase și a plantelor oleaginoase^3
+A^  ^01^011^0113^Cultivarea legumelor și a pepenilor, a rădăcinoaselor și tuberculiferelor^3
+J^  ^60^603^6039^Activități de distribuție a altor conținuturi^3
+L^  ^64^649^6499^Alte intermedieri financiare n.c.a., exceptând activități de asigurări și fonduri de pensii^3
+L^  ^66^661^6619^Activități auxiliare intermedierilor financiare, exceptând activități de asigurări și fonduri de pensii^3
+N^  ^74^742^7420^Activități fotografice^3
+O^  ^77^772^7721^Activități de închiriere și leasing cu bunuri recreaționale și echipament sportiv^3
+A^  ^03^032^0322^Acvacultura în ape dulci^3
+A^  ^03^031^0312^Pescuitul în ape dulci^3
+B^  ^05^052^0520^Extracția cărbunelui inferior (PCS<23865 kJ/kg)^3
+B^  ^07^072^0721^Extracția minereurilor de uraniu și toriu^3
+B^  ^08^081^0812^Extracția pietrișului și nisipului; extracția argilei și caolinului^3
+B^  ^08^081^0811^Extracția pietrei ornamentale și a pietrei pentru construcții, extracția pietrei calcaroase, ghipsului, cretei și a ardeziei^3
+B^  ^08^089^0891^Extracția mineralelor pentru industria chimică și a îngrășămintelor naturale^3
+B^  ^08^089^0899^Alte activități extractive n.c.a.^3
+B^  ^08^089^0893^Extracția sării^3
+B^  ^09^099^0990^Activități de servicii anexe pentru extracția mineralelor^3
+C^  ^10^107^1071^Fabricarea pâinii; fabricarea prăjiturilor și a produselor proaspete de patiserie^3
+T^  ^96^962^9622^Activități de tratament și înfrumusețare^3
+C^  ^18^181^1812^Alte activități de tipărire n.c.a.^3
+C^  ^18^182^1820^Reproducerea înregistrărilor^3
+C^  ^23^236^2363^Fabricarea betonului^3
+C^  ^31^310^3100^Fabricarea de mobilă^3
+T^  ^95^953^9531^Repararea și întreținerea autovehiculelor^3
+C^  ^18^181^1811^Tipărirea ziarelor^3
+C^  ^33^331^3311^Repararea și întreținerea articolelor fabricate din metal^3
+C^  ^33^331^3313^Repararea și întreținerea echipamentelor electronice și optice^3
+E^  ^38^381^3811^Colectarea deșeurilor nepericuloase^3
+C^  ^23^236^2362^Fabricarea produselor din ipsos pentru construcții^3
+C^  ^23^236^2364^Fabricarea mortarului^3
+C^  ^25^256^2562^Fabricarea articolelor de feronerie^3
+C^  ^33^331^3315^Repararea și întreținerea navelor și bărcilor, civile^3
+C^  ^33^332^3320^Instalarea mașinilor și echipamentelor industriale^3
+D^  ^35^351^3511^Producția de energie electrică din resurse neregenerabile^3
+E^  ^37^370^3700^Colectarea și epurarea apelor uzate^3
+G^  ^46^461^4618^Intermedieri în comerțul specializat în vânzarea produselor cu caracter specific, n.c.a.^2
+G^  ^47^471^4719^Comerț cu amănuntul în magazine nespecializate, cu vânzare predominantă de produse nealimentare^2
+F^  ^42^421^4212^Lucrări de construcții ale căilor ferate de suprafață și subterane.^3
+F^  ^42^429^4291^Construcții hidrotehnice^3
+G^  ^46^461^4614^Intermedieri în comerțul cu mașini, echipamente industriale, nave și avioane^3
+G^  ^46^463^4632^Comerț cu ridicata al cărnii și produselor din carne, pește și produse din pește, crustacee și moluște^3
+G^  ^47^471^4711^Comerț cu amănuntul nespecializat, cu vânzare predominantă de produse alimentare, băuturi și tutun^3
+G^  ^47^474^4740^Comerț cu amănuntul al echipamentului informatic și de telecomunicații^3
+G^  ^47^477^4774^Comerț cu amănuntul al articolelor medicale și ortopedice^3
+G^  ^47^478^4782^Comerț cu amănuntul al pieselor și accesoriilor pentru autovehicule^3
+C^  ^23^236^2361^Fabricarea produselor din beton pentru construcții^3
+C^  ^25^251^2511^Fabricarea de construcții metalice și părți componente ale structurilor metalice^3
+C^  ^25^255^2553^Operațiuni de mecanică generală^3
+C^  ^26^262^2620^Fabricarea calculatoarelor și a echipamentelor periferice^3
+C^  ^33^331^3312^Repararea și întreținerea mașinilor^3
+C^  ^33^331^3314^Repararea și întreținerea echipamentelor electrice^3
+D^  ^35^351^3515^Comercializarea energiei electrice^3
+F^  ^42^422^4221^Lucrări de construcții ale proiectelor utilitare pentru fluide^3
+F^  ^43^431^4313^Lucrări de foraj și sondaj pentru construcții^3
+F^  ^43^432^4322^Lucrări de instalații sanitare, de încălzire și de aer condiționat^3
+F^  ^43^433^4332^Lucrări de tâmplărie și dulgherie^3
+G^  ^46^461^4617^Intermedieri în comerțul cu produse alimentare, băuturi și tutun^3
+G^  ^46^463^4633^Comerț cu ridicata al produselor lactate, ouălor, uleiurilor și grăsimilor comestibile^3
+G^  ^46^467^4672^Comerț cu ridicata al pieselor și accesoriilor pentru autovehicule^3
+G^  ^47^475^4755^Comerț cu amănuntul al mobilei, al articolelor de iluminat și al altor articole de uz casnic n.c.a.^3
+G^  ^47^478^4781^Comerț cu amănuntul al autovehiculelor^3
+J^  ^58^582^5829^Activități de editare a altor produse software^3
+F^  ^42^429^4299^Lucrări de construcții ale altor proiecte inginerești n.c.a^3
+G^  ^46^463^4631^Comerț cu ridicata al fructelor și legumelor^3
+G^  ^46^463^4635^Comerț cu ridicata al produselor din tutun^3
+G^  ^46^464^4647^Comerț cu ridicata al mobilei (inclusiv de birou și pentru magazine), covoarelor și a articolelor de iluminat^3
+G^  ^46^464^4649^Comerț cu ridicata al altor bunuri de uz gospodăresc^3
+G^  ^46^466^4664^Comerț cu ridicata al altor mașini și echipamente^3
+G^  ^46^469^4690^Comerț cu ridicata nespecializat^3
+G^  ^47^475^4753^Comerț cu amănuntul al covoarelor, carpetelor, tapetelor și a altor acoperitoare de podea^3
+H^  ^49^494^4941^Transporturi rutiere de mărfuri^3
+I^  ^56^562^5621^Activități de alimentație (catering) pentru evenimente^3
+K^  ^62^622^6220^Activități de consultanță în tehnologia informației și de management (gestiune și exploatare) a mijloacelor de calcul^3
+L^  ^64^649^6491^Leasing financiar^3
+L^  ^66^662^6622^Activități ale agenților și broker-ilor de asigurări^3
+N^  ^71^712^7120^Activități de testări și analize tehnice^3
+B^  ^05^051^0510^Extracția cărbunelui superior (PCS=>23865 kJ/kg)^3
+J^  ^58^581^5819^Alte activități de editare^3
+K^  ^62^621^6210^Activități de realizare a soft-ului la comandă (software orientat client)^3
+M^  ^68^681^6811^Cumpărarea și vânzarea de bunuri imobiliare proprii^3
+B^  ^07^072^0729^Extracția altor minereuri metalifere neferoase^3
+B^  ^07^071^0710^Extracția minereurilor feroase^3
+B^  ^08^089^0892^Extracția turbei^3
+C^  ^10^107^    ^Fabricarea produselor de brutărie și a produselor făinoase^3
+S^  ^92^920^9200^Activități de jocuri de noroc și pariuri^3
+T^  ^96^962^9621^Activități de coafură și frizerie^3
+C^  ^18^181^1814^Legătorie și servicii conexe^3
+A^  ^03^032^0322^Acvacultura în ape dulci^2
+C^  ^33^331^3317^Repararea și întreținerea altor echipamente civile de transport n.c.a.^3
+D^  ^35^351^3514^Distribuția energiei electrice^3
+E^  ^36^360^3600^Captarea, tratarea și distribuția apei^3

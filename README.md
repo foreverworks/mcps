@@ -32,6 +32,7 @@ The paperwork a company in Romania, and the people who run it, do online: e-invo
 | [<img src="servers/etoll/icons/icon.svg" width="20" height="20" alt=""> eToll (rovinietă)](servers/etoll)<br><sub>Experimental<br>15 tools, including **money**</sub> | Check your cars' rovinietă on eToll, read its invoices, and buy a vignette you pay by card yourself. |
 | [<img src="servers/oblio/icons/icon.svg" width="20" height="20" alt=""> Oblio](servers/oblio)<br><sub>Stable<br>17 tools, including **money**</sub> | Issue and track a Romanian company's invoices on Oblio, with totals computed as ANAF checks them. |
 | [<img src="servers/onrc/icons/icon.svg" width="20" height="20" alt=""> ONRC trade register](servers/onrc)<br><sub>Beta<br>9 tools, read and write</sub> | Follow your filings at Romania's trade register, with their documents, fee notes and invoices. |
+| [<img src="servers/romania-companies/icons/icon.svg" width="20" height="20" alt=""> Romanian companies](servers/romania-companies)<br><sub>Beta<br>7 tools, read-only</sub> | Look up Romanian companies, the people who run them and every balance sheet since 2008. |
 | [<img src="servers/romania-trains/icons/icon.svg" width="20" height="20" alt=""> Romanian trains](servers/romania-trains)<br><sub>Beta<br>7 tools, read-only</sub> | Find Romanian passenger trains of every operator, plan journeys with changes, and see live delays. |
 
 ## For everyone

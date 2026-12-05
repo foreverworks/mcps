@@ -1,0 +1,56 @@
+{
+  "name": "@foreverworks/mcp-romania-companies",
+  "version": "0.1.0",
+  "description": "MCP server for Romanian companies from free official open data: look up a company by CUI or register number, search by name, activity or place, find the companies a person runs, and read every balance sheet since 2008",
+  "mcpName": "com.foreverworks/romania-companies",
+  "mcp": {
+    "title": "Romanian companies",
+    "audience": "romania",
+    "maturity": "beta",
+    "tagline": "Look up Romanian companies, the people who run them and every balance sheet since 2008.",
+    "inputs": {}
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "romania",
+    "romanian"
+  ],
+  "license": "MIT",
+  "author": "Forever Works",
+  "homepage": "https://foreverworks.github.io/mcps/servers/romania-companies/",
+  "bugs": "https://github.com/foreverworks/mcps/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foreverworks/mcps.git",
+    "directory": "servers/romania-companies"
+  },
+  "type": "module",
+  "bin": {
+    "mcp-romania-companies": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "icons",
+    "!dist/**/*.map",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "prebuild": "node ../../scripts/clean-dist.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "dependencies": {
+    "@foreverworks/mcp-kit": "^0.4.0",
+    "zod": "^4.6.7"
+  }
+}
