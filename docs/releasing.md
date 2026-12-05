@@ -201,11 +201,11 @@ the GitHub environment `release`, one run at a time. Steps 1 to 4 and the plan
 are `.github/actions/prepare-release`, which the rehearsal runs too. In order,
 it:
 
-1. installs npm 12.2.1, runs `npm ci` and `npm run check` (the personal-data
+1. installs npm 12.2.3, runs `npm ci` and `npm run check` (the personal-data
    check, typecheck, tests, build, the docs, pack and site checks) on Node 26;
 2. runs the access check, `npx tsx scripts/access-changes.ts --check`
    ([.changeset/README.md](../.changeset/README.md));
-3. installs `mcp-publisher` 1.8.1, checked against its SHA-256, and runs
+3. installs `mcp-publisher` 1.8.21, checked against its SHA-256, and runs
    `mcp-publisher validate` on every `servers/*/server.json`;
 4. builds the desktop bundle of every server that ships and is public
    (`scripts/bundle.ts --public`), so a broken bundle stops the release
