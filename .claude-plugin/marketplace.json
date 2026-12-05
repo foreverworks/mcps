@@ -42,6 +42,13 @@
       "version": "0.1.3"
     },
     {
+      "name": "foreverworks-bucharest-transit",
+      "displayName": "Bucharest transit",
+      "source": "./plugins/bucharest-transit",
+      "description": "Plan Bucharest metro, bus and tram journeys with real departures, transfers, exits and fares.",
+      "version": "0.1.0"
+    },
+    {
       "name": "foreverworks-eas",
       "displayName": "Expo Application Services",
       "source": "./plugins/eas",

@@ -1,0 +1,28 @@
+{
+  "name": "foreverworks-bucharest-transit",
+  "displayName": "Bucharest transit",
+  "version": "0.1.0",
+  "description": "Plan Bucharest metro, bus and tram journeys with real departures, transfers, exits and fares.",
+  "author": {
+    "name": "Forever Works",
+    "url": "https://foreverworks.github.io/mcps/"
+  },
+  "homepage": "https://foreverworks.github.io/mcps/servers/bucharest-transit/",
+  "repository": "https://github.com/foreverworks/mcps",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "romania",
+    "romanian",
+    "bucharest",
+    "metro",
+    "gtfs",
+    "public-transport"
+  ],
+  "icon": "./assets/icon.png",
+  "documentationUrl": "https://foreverworks.github.io/mcps/servers/bucharest-transit/",
+  "supportUrl": "https://github.com/foreverworks/mcps/issues",
+  "privacyPolicyUrl": "https://foreverworks.github.io/mcps/privacy/"
+}

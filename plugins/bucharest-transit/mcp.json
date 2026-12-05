@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "bucharest-transit": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@foreverworks/mcp-bucharest-transit@0.1.0"
+      ]
+    }
+  }
+}

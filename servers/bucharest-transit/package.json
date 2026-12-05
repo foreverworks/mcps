@@ -1,0 +1,60 @@
+{
+  "name": "@foreverworks/mcp-bucharest-transit",
+  "version": "0.1.0",
+  "description": "MCP server for Bucharest's public transport: metro and STB journeys from the official GTFS timetable, with transfers, walking, exits, first and last trains, fares and live service alerts",
+  "mcpName": "com.foreverworks/bucharest-transit",
+  "mcp": {
+    "title": "Bucharest transit",
+    "audience": "romania",
+    "maturity": "beta",
+    "tagline": "Plan Bucharest metro, bus and tram journeys with real departures, transfers, exits and fares.",
+    "inputs": {}
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "romania",
+    "romanian",
+    "bucharest",
+    "metro",
+    "gtfs",
+    "public-transport"
+  ],
+  "license": "MIT",
+  "author": "Forever Works",
+  "homepage": "https://foreverworks.github.io/mcps/servers/bucharest-transit/",
+  "bugs": "https://github.com/foreverworks/mcps/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foreverworks/mcps.git",
+    "directory": "servers/bucharest-transit"
+  },
+  "type": "module",
+  "bin": {
+    "mcp-bucharest-transit": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "icons",
+    "!dist/**/*.map",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "prebuild": "node ../../scripts/clean-dist.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "dependencies": {
+    "@foreverworks/mcp-kit": "^0.4.0",
+    "zod": "^4.6.7"
+  }
+}

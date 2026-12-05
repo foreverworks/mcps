@@ -1,0 +1,313 @@
+[
+  {
+    "name": "alerts",
+    "title": "Disruptions on the network now",
+    "description": "The service alerts the transport authority publishes live: closed stations, diversions, works, reduced service. Each with its text in Romanian and English when given, the lines and stops it touches, its effect and cause, and when it applies. Filter by a line or a station; ask for upcoming ones too. Read live, at most once a minute.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "description": "Only alerts that name this line.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "station": {
+          "description": "Only alerts that name this station or stop.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "include_upcoming": {
+          "default": false,
+          "description": "Also alerts that have not started yet.",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "How many alerts to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "departures",
+    "title": "Next departures from a stop",
+    "description": "The next departures from a metro station or stop, every line and direction, in time order: the time, how many minutes from the time asked, the line, where it is going and the platform. Includes trips that started the day before and run past midnight; when nothing leaves within the window it says when the next departure is. Scheduled times, not live.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "station": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "A metro station or stop by name, with or without diacritics (\"Piata Unirii\", \"Gara de Nord\", \"Universitate\"), an id from find_station (\"metro:15100\"), or a point as \"latitude,longitude\" for an address you already know the position of."
+        },
+        "line": {
+          "description": "Only this line.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "date": {
+          "description": "The day, YYYY-MM-DD; default today.",
+          "type": "string"
+        },
+        "time": {
+          "description": "From this time, HH:MM; default now for today, else 00:00.",
+          "type": "string",
+          "pattern": "^\\d{1,2}:\\d{2}$"
+        },
+        "window_minutes": {
+          "default": 60,
+          "description": "How far ahead to look, in minutes.",
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 720
+        },
+        "limit": {
+          "default": 20,
+          "description": "How many departures to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "station"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "find_station",
+    "title": "Find a station or stop",
+    "description": "Metro stations and bus, tram and trolleybus stops whose name matches what you typed, diacritics optional and small misspellings forgiven, best match first: each with its id, the lines that call there and, for stops sharing a name, the street. Give \"latitude,longitude\" instead to list what is within a kilometre, nearest first. Use it when a name is vague, then pass the id to route, station or departures.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Part of a name (\"unirii\", \"Piata Victoriei 2\", \"Pipera\"), or \"44.4268,26.1025\"."
+        },
+        "kind": {
+          "description": "Only metro stations, or only surface stops.",
+          "type": "string",
+          "enum": [
+            "metro",
+            "surface"
+          ]
+        },
+        "limit": {
+          "default": 10,
+          "description": "How many places to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "health",
+    "title": "Health",
+    "description": "Which timetable is in use and how long it lasts: the feed's version, the days it covers and how many are left, when it was downloaded and last compared with the published one, and the lines and trips per operator. The first call after a start reads or downloads the timetable (about 9 MB) and indexes it, which takes a few seconds; every call after that answers from memory.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "line",
+    "title": "A line's stops and how often it runs",
+    "description": "One metro or surface line: its stops in order in each direction with the minutes from the first stop, the variants that start or end elsewhere, and how often it runs from its first stop in each part of the day (early, peaks, midday, evening, late), with the first and last departure on a weekday, a Saturday and a Sunday.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "A line as written on the vehicle: \"M2\" for the metro, \"336\", \"1\", \"N101\"."
+        },
+        "date": {
+          "description": "Count weekdays and weekends from this day, YYYY-MM-DD; default today.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "route",
+    "title": "Plan a journey across Bucharest",
+    "description": "How to get from one place to another by metro, bus, tram and trolleybus, from the real timetable: the next few journeys, each with its legs (line, direction, where to board and get off, departure and arrival, stops on the way), where to change and how long the walk is, the total time, the station exits at the end, and the fare with the ticket to buy. Leave at a time or arrive by one; ask for the metro alone if you like. After the last train it gives the first journeys of the next morning. Scheduled times only: call alerts for disruptions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "A metro station or stop by name, with or without diacritics (\"Piata Unirii\", \"Gara de Nord\", \"Universitate\"), an id from find_station (\"metro:15100\"), or a point as \"latitude,longitude\" for an address you already know the position of."
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "A metro station or stop by name, with or without diacritics (\"Piata Unirii\", \"Gara de Nord\", \"Universitate\"), an id from find_station (\"metro:15100\"), or a point as \"latitude,longitude\" for an address you already know the position of."
+        },
+        "date": {
+          "description": "The day of travel, YYYY-MM-DD; default today.",
+          "type": "string"
+        },
+        "depart_at": {
+          "description": "Leave at or after this time, HH:MM; default now for today, else 00:00.",
+          "type": "string",
+          "pattern": "^\\d{1,2}:\\d{2}$"
+        },
+        "arrive_by": {
+          "description": "Arrive by this time instead, HH:MM. Not with depart_at.",
+          "type": "string",
+          "pattern": "^\\d{1,2}:\\d{2}$"
+        },
+        "modes": {
+          "default": "all",
+          "description": "all (the default) or metro to stay in the metro.",
+          "type": "string",
+          "enum": [
+            "all",
+            "metro"
+          ]
+        },
+        "max_transfers": {
+          "default": 3,
+          "description": "At most this many changes of vehicle; 0 for direct only.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "limit": {
+          "default": 3,
+          "description": "How many journeys to return.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "station",
+    "title": "A station's lines, exits and first and last trains",
+    "description": "Everything about one metro station or stop: the lines and directions at each platform, the entrances and exits with their street and whether they have stairs, escalators or a lift, the levels, amenities such as toilets, and the first and last departure of every line and direction on a weekday, a Saturday and a Sunday. A station with two halls, such as Piața Unirii 1 and 2 or Piața Victoriei 1 and 2, is shown whole.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "station": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "A metro station or stop by name, with or without diacritics (\"Piata Unirii\", \"Gara de Nord\", \"Universitate\"), an id from find_station (\"metro:15100\"), or a point as \"latitude,longitude\" for an address you already know the position of."
+        },
+        "date": {
+          "description": "Count weekdays and weekends from this day, YYYY-MM-DD; default today.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "station"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  }
+]
