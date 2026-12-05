@@ -216,13 +216,14 @@ const main = async (): Promise<void> => {
   // actions/setup-node with registry-url sets a placeholder of X's when no token is given.
   const token = (process.env["NODE_AUTH_TOKEN"] ?? "").trim();
   if (firsts.length > 0 && (token === "" || /^X+(-X+)*$/.test(token))) {
-    console.error(
-      [
-        ...firsts.map((w) => `${w.name}: never on npm, so its first publish needs a token (docs/releasing.md)`),
-        'Give the workflow a token, or mark these "private": true until then; nothing was published.',
-      ].join("\n"),
-    );
-    process.exit(1);
+    const missing = firsts.map((w) => `${w.name}: never on npm, so its first publish needs a token (docs/releasing.md)`);
+    // A plan sends nothing, and runs where no token is given (the shared steps of
+    // release.yml): it says what the publish will need, and the publish stops on it.
+    if (mode === "plan") console.log([...missing, "The publish stops here unless the workflow is given a token."].join("\n"));
+    else {
+      console.error([...missing, 'Give the workflow a token, or mark these "private": true until then; nothing was published.'].join("\n"));
+      process.exit(1);
+    }
   }
   for (const w of shipping) {
     if (onNpm(w)) console.log(`${w.name}@${w.version}: already on npm`);
