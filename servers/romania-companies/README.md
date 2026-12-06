@@ -180,6 +180,53 @@ ANAF asks) and the balance-sheet service (`bilant`), for years the bulk files
 do not have yet. Their numbers are read as text, so a value is never rounded
 on the way through.
 
+### Use it as a library
+
+The same code runs inside your own program, with no MCP server in between. It
+is for a service that wants company data in its own code, or for one process
+that serves several tenants. Import it from the `library` entry point:
+
+```ts
+import { lookupVat, makeCompaniesClient } from "@foreverworks/mcp-romania-companies/library";
+
+const companies = makeCompaniesClient({ stateDir: "/var/lib/companies" });
+companies.start(); // looks at data.gov.ro now and every six hours
+
+const company = await companies.company("RO14399840");
+const found = companies.searchCompanies({ name: "dante international", county: "Bucuresti" });
+const vat = await companies.vatStatus(["14399840"], { date: "2026-12-01" });
+```
+
+A client takes everything as options and reads nothing from the environment.
+Only `stateDir` is required. `now` is the clock, `fetch` is used for
+data.gov.ro and ANAF alike (give it a proxy, or a stub in your tests), `refresh:
+false` looks at data.gov.ro once instead of every six hours, and `buildEnv` is
+the environment of the process that builds the SQLite files (empty by
+default). Nothing is global, so two clients with different state directories
+live side by side in one process, each with its own database and its own
+pacing of ANAF.
+
+The client answers what the tools answer, with the same fields, and fails the
+way the server does: a thrown object whose `kind` you read with `asAppError`
+(`input`, `not_found`, `not_ready`, `api`), and whose advice `remedyFor` gives.
+Nothing starts by itself: `start` begins the schedule, `refreshNow` looks
+once and waits for a rebuild to finish, and `stop` ends the schedule and
+closes the database. Until the first build is done, searches fail with
+`not_ready`, and `company` and `vatStatus` still answer from ANAF.
+`searchCompanies`, `findPerson`, `findCaen` and `health` answer at once;
+`company`, `financials` and `vatStatus` return a promise, since they may call
+ANAF.
+
+ANAF's VAT registry also stands alone. `lookupVat(cuis, day)` needs no state
+directory and no open data, and returns the records, the codes ANAF does not
+know, the day asked and `fetchedAt`, the time ANAF's answer arrived in
+milliseconds, from your `now`. That is the time to store beside the records if
+you cache them. To keep ANAF's pace of one request a second across many
+lookups, build one with `makeVatLookup(options)` and call it again.
+
+A program that bundles its code cannot start the build process from this
+package's files: pass its own `runBuild` instead.
+
 ## Limitations
 
 - **No shareholders and no beneficial owners.** ONRC sells those as paid

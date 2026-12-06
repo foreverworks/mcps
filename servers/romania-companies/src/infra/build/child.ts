@@ -25,12 +25,14 @@ export const inProcess: BuildRunner = async (job, _tmpDir, progress) => {
   else await buildMf(job.sheets, job.out, job.meta, progress);
 };
 
-/** In a child process running this same module, compiled or under tsx. */
-export const inChild: BuildRunner = (job, tmpDir, progress) =>
+/** In a child process running this same module, compiled or under tsx, started with exactly this environment (plus the temporary directory). */
+export const makeChildRunner =
+  (env: NodeJS.ProcessEnv): BuildRunner =>
+  (job, tmpDir, progress) =>
   new Promise((resolve, reject) => {
     const self = fileURLToPath(import.meta.url);
     const child: ChildProcess = fork(self, ["--build"], {
-      env: { ...process.env, SQLITE_TMPDIR: tmpDir, TMPDIR: tmpDir },
+      env: { ...env, SQLITE_TMPDIR: tmpDir, TMPDIR: tmpDir },
       execArgv: extname(self) === ".ts" ? process.execArgv : [],
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     });
@@ -43,6 +45,9 @@ export const inChild: BuildRunner = (job, tmpDir, progress) =>
     child.on("exit", (code, signal) => (code === 0 ? resolve() : reject(new Error(failure ?? `the build stopped (${signal ?? `exit ${code}`})`))));
     child.send(job);
   });
+
+/** In a child that inherits this process's environment: the server's runner. */
+export const inChild: BuildRunner = (job, tmpDir, progress) => makeChildRunner(process.env)(job, tmpDir, progress);
 
 /** The child's side. */
 const runChild = (): void => {

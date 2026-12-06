@@ -270,10 +270,19 @@ export const findPeople = (deps: Deps, registry: Registry, args: { readonly name
   };
 };
 
-export const vatStatus = async (deps: Deps, args: { readonly cuis: readonly string[]; readonly date?: string }) => {
+/**
+ * ANAF's VAT registry for up to any number of codes on a day, with the time it was read.
+ * Needs no open data: only a clock and ANAF.
+ */
+export const vatLookup = async (deps: Pick<Deps, "anaf" | "now">, args: { readonly cuis: readonly string[]; readonly day: string }) => {
   const cuis = [...new Set(args.cuis.map(cuiOf))];
-  const answer = await deps.anaf.vat(cuis, args.date ?? today(deps));
-  return { date: args.date ?? today(deps), found: answer.found, not_found: answer.notFound, source: "ANAF's VAT payer registry, read live" };
+  const answer = await deps.anaf.vat(cuis, args.day);
+  return { day: args.day, fetchedAt: deps.now(), found: answer.found, notFound: answer.notFound };
+};
+
+export const vatStatus = async (deps: Deps, args: { readonly cuis: readonly string[]; readonly date?: string }) => {
+  const answer = await vatLookup(deps, { cuis: args.cuis, day: args.date ?? today(deps) });
+  return { date: answer.day, found: answer.found, not_found: answer.notFound, source: "ANAF's VAT payer registry, read live" };
 };
 
 export const findCaen = (deps: Deps, registry: Registry, args: { readonly query: string; readonly limit: number }) => {

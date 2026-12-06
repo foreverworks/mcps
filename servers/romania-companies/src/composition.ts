@@ -1,15 +1,13 @@
 import { stateDirOf } from "@foreverworks/mcp-kit";
 
 import type { Deps } from "./app/ports.js";
+import { TIME_ZONE } from "./domain/calendar.js";
 import { type AnafOptions, makeAnaf } from "./infra/anaf.js";
 import { type BuildRunner, inChild } from "./infra/build/child.js";
 import { type CatalogueOptions, makeCatalogue } from "./infra/catalogue.js";
 import { makeData } from "./infra/data.js";
 import { type Download, makeDownload } from "./infra/files.js";
 import { makeRegistry, type Registry } from "./infra/registry.js";
-
-/** Romania's calendar, whatever the host's zone. */
-export const TIME_ZONE = "Europe/Bucharest";
 
 export type BuildOptions = {
   readonly env?: NodeJS.ProcessEnv;

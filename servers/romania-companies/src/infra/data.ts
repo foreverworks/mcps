@@ -75,8 +75,11 @@ export const makeData = (options: DataOptions): DataPort => {
   let loop: Promise<void> | undefined;
   let timer: NodeJS.Timeout | undefined;
   let started = false;
+  let stopped = false;
 
   const built = async (source: Source, out: string): Promise<void> => {
+    // Stopped while this build ran: the connection is closed, so the file stays where it was built.
+    if (stopped) return;
     detach(source);
     await rename(out, fileOf(source));
     attach(source);
@@ -141,6 +144,7 @@ export const makeData = (options: DataOptions): DataPort => {
       ["onrc", refreshOnrc],
       ["mf", refreshMf],
     ] as const) {
+      if (stopped) return;
       try {
         await refresh();
         state[source] = { checkedAt: now() };
@@ -156,9 +160,10 @@ export const makeData = (options: DataOptions): DataPort => {
     timer.unref();
   };
   const run = (): void => {
+    if (stopped) return;
     loop = refreshAll().finally(() => {
       loop = undefined;
-      if (options.refresh !== false) schedule();
+      if (options.refresh !== false && !stopped) schedule();
     });
   };
 
@@ -191,6 +196,8 @@ export const makeData = (options: DataOptions): DataPort => {
     has: (source) => attached.has(source),
     status: () => ({ onrc: statusOf("onrc"), mf: statusOf("mf") }),
     stop: () => {
+      if (stopped) return;
+      stopped = true;
       if (timer !== undefined) clearTimeout(timer);
       db.close();
     },
