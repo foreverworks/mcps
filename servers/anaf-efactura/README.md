@@ -445,6 +445,42 @@ unless given `--allow-writes`, which adds `refresh_token` without `force` and
 `begin_authorization`. It never files anything, and spends two of the newest
 message's daily downloads.
 
+### Use it as a library
+
+If you run a service that acts for several companies, you do not want one
+server process per company. The same code the tools run is importable, with the
+grant handed in on each client instead of read from `app.json` and
+`tokens.json`:
+
+```ts
+import { makeEfacturaClient, refreshGrant } from "@foreverworks/mcp-anaf-efactura/library";
+
+const client = makeEfacturaClient({
+  tokens: { get: async () => currentAccessToken(), force: async () => renew() },
+});
+const { messages } = await client.listMessages({ cif: "RO12345678", days: 30, test: false });
+const download = await client.downloadMessage({ messageId: "3001293434", test: false });
+```
+
+What changes from the server:
+
+- **The token pair is yours to keep.** ANAF rotates the refresh token on every
+  refresh, so `refreshGrant({ app, bundle })` returns the next pair and you must
+  store it before using the old one again, and never refresh one grant twice at
+  once. The server does this with a file lock; a library cannot know where you
+  keep the pair.
+- **Reads only.** The client lists messages, downloads and checks archives,
+  reads upload and e-Transport status and looks companies up in the VAT
+  registry. `client.anaf` is the whole ANAF port, filing calls included, for a
+  caller that has its own approval step and its own record of what was sent.
+- **No files, no environment, no timers.** Two clients in one process never
+  share a token.
+- **`answersFor({ cif })`** asks whether a grant reaches a company. ANAF has no
+  call that lists the companies a grant covers, so you propose the candidates.
+
+`authorizationUrl` and `exchangeAuthorization` run the certificate holder's
+sign-in from your own web page.
+
 ## Limitations
 
 - **`build_invoice` writes invoices, not credit notes** (a storno is an
