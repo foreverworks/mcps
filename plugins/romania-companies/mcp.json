@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@foreverworks/mcp-romania-companies@0.1.0"
+        "@foreverworks/mcp-romania-companies@0.1.1"
       ]
     }
   }

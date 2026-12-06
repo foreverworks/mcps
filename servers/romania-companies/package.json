@@ -1,6 +1,6 @@
 {
   "name": "@foreverworks/mcp-romania-companies",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for Romanian companies from free official open data: look up a company by CUI or register number, search by name, activity or place, find the companies a person runs, and read every balance sheet since 2008",
   "mcpName": "com.foreverworks/romania-companies",
   "mcp": {

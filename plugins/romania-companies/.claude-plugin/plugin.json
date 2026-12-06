@@ -1,7 +1,7 @@
 {
   "name": "foreverworks-romania-companies",
   "displayName": "Romanian companies",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Look up Romanian companies, the people who run them and every balance sheet since 2008.",
   "author": {
     "name": "Forever Works",
