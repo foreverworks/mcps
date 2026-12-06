@@ -1,11 +1,8 @@
-import { join } from "node:path";
-
-import { type BearerTokens, type Minted, makeTokenSource, type OAuthClient, type TokenStore, withFileLock } from "@foreverworks/mcp-kit";
+import { type BearerTokens, type Minted, makeTokenSource, type OAuthClient, type TokenStore } from "@foreverworks/mcp-kit";
 
 import type { Clock, SessionPort } from "../app/ports.js";
 import { asAppError, fail, needsLogin } from "../domain/errors.js";
 import { isRefreshExpired, REFRESH_SKEW_S, type Session, sessionFrom } from "../domain/session.js";
-import { makeSessionFile } from "./grant/sessionFile.js";
 import { issuedOf } from "./oauthClient.js";
 
 /**
@@ -19,15 +16,26 @@ import { issuedOf } from "./oauthClient.js";
  * the session: the file is kept but marked expired now, so session_status
  * says "expired" rather than "never connected", and the failure is
  * `needs_login`.
+ *
+ * Where the session is kept is the store's business (grant/fileStore.ts for
+ * the server's `session.json`; the library passes one that holds it in
+ * memory), so this module touches no disk.
  */
-export const makeGrant = (options: { readonly stateDir: string; readonly client: OAuthClient; readonly now: Clock }) => {
-  const { stateDir, client, now } = options;
-  const file = makeSessionFile(join(stateDir, "session.json"));
-  const locked = <T>(fn: () => Promise<T>): Promise<T> => withFileLock(stateDir, "session.lock", fn, { staleMs: 60_000 });
+export type SessionStore = {
+  readonly read: () => Promise<Session | undefined>;
+  readonly write: (session: Session) => Promise<void>;
+  readonly clear: () => Promise<void>;
+  /** Serialises a refresh for every holder of the same stored session. */
+  readonly locked: <T>(fn: () => Promise<T>) => Promise<T>;
+};
 
-  const store: TokenStore = {
+export const makeGrant = (options: { readonly store: SessionStore; readonly client: OAuthClient; readonly now: Clock }) => {
+  const { store, client, now } = options;
+  const locked = store.locked;
+
+  const cache: TokenStore = {
     read: async () => {
-      const s = await file.read();
+      const s = await store.read();
       return s === undefined ? undefined : { token: s.accessToken, expiresAtEpoch: s.accessExpEpoch, scope: s.scope };
     },
     // `mint` has already written this token with the rest of the session, and the file is
@@ -38,35 +46,35 @@ export const makeGrant = (options: { readonly stateDir: string; readonly client:
   };
 
   const current = async (): Promise<Session> =>
-    (await file.read()) ?? fail(needsLogin("never_connected", "no session is stored; nobody has signed in through this server yet"));
+    (await store.read()) ?? fail(needsLogin("never_connected", "no session is stored; nobody has signed in through this server yet"));
 
   const mint = async (): Promise<Minted> => {
     const before = await current();
     if (isRefreshExpired(before, now())) fail(needsLogin("expired", "the session's refresh token is past the expiry Keycloak gave it"));
     const granted = await client.refresh(before.refreshToken).catch(async (thrown: unknown) => {
       const failure = asAppError(thrown);
-      if (failure?.kind === "needs_login") await file.write({ ...before, refreshExpEpoch: now() });
+      if (failure?.kind === "needs_login") await store.write({ ...before, refreshExpEpoch: now() });
       throw thrown;
     });
     const next = sessionFrom(issuedOf(granted), now(), before) ?? fail(needsLogin("refused", "Keycloak refreshed without a refresh token; the session cannot be kept"));
-    await file.write(next);
+    await store.write(next);
     return { token: next.accessToken, expiresAtEpoch: next.accessExpEpoch, scope: next.scope };
   };
 
-  const source = makeTokenSource({ mint, store, skewSeconds: REFRESH_SKEW_S, nowEpoch: now });
+  const source = makeTokenSource({ mint, store: cache, skewSeconds: REFRESH_SKEW_S, nowEpoch: now });
 
   const session: SessionPort = {
-    read: file.read,
+    read: store.read,
     rotate: async () => {
       await source.rotate();
       return current();
     },
     replace: async (next) => {
-      await locked(() => file.write(next));
+      await locked(() => store.write(next));
       await source.forget();
     },
     forget: async () => {
-      await locked(file.clear);
+      await locked(store.clear);
       await source.forget();
     },
   };

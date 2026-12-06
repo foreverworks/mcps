@@ -42,17 +42,32 @@ const trimmed = (env: NodeJS.ProcessEnv, name: string): string | undefined => {
 
 const noSlash = (url: string): string => url.replace(/\/+$/, "");
 
+/**
+ * What names the portal and its Keycloak, the part of the settings that is
+ * not about where a deployment keeps state. Both the server (from the
+ * environment) and the library (from the caller's options) get their defaults
+ * here, so there is one place that says what the public portal is.
+ */
+export type PortalSettings = Pick<AppConfig, "issuer" | "clientId" | "portal" | "redirectUri" | "scopes">;
+
+export const portalSettings = (given: Partial<{ [K in keyof PortalSettings]: PortalSettings[K] | undefined }> = {}): PortalSettings => {
+  const portal = noSlash(given.portal ?? "https://myportal.onrc.ro");
+  return {
+    issuer: noSlash(given.issuer ?? "https://sso.onrc.ro/realms/onrc"),
+    clientId: given.clientId ?? "frontoffice-app",
+    portal,
+    redirectUri: given.redirectUri ?? `${portal}/static-pages/silent-check-sso.html`,
+    scopes: given.scopes ?? ["openid"],
+  };
+};
+
 export const configFrom = (env: NodeJS.ProcessEnv): AppConfig => {
   const stateDir = stateDirOf(env, "onrc", "ONRC_STATE_DIR");
-  const portal = noSlash(trimmed(env, "ONRC_PORTAL") ?? "https://myportal.onrc.ro");
   const keepalive = Number(trimmed(env, "ONRC_KEEPALIVE_MIN") ?? "0");
+  const scopes = trimmed(env, "ONRC_SCOPES")?.split(/\s+/).filter((s) => s !== "");
   return {
     stateDir,
-    issuer: noSlash(trimmed(env, "ONRC_ISSUER") ?? "https://sso.onrc.ro/realms/onrc"),
-    clientId: trimmed(env, "ONRC_CLIENT_ID") ?? "frontoffice-app",
-    portal,
-    redirectUri: trimmed(env, "ONRC_REDIRECT_URI") ?? `${portal}/static-pages/silent-check-sso.html`,
-    scopes: (trimmed(env, "ONRC_SCOPES") ?? "openid").split(/\s+/).filter((s) => s !== ""),
+    ...portalSettings({ issuer: trimmed(env, "ONRC_ISSUER"), clientId: trimmed(env, "ONRC_CLIENT_ID"), portal: trimmed(env, "ONRC_PORTAL"), redirectUri: trimmed(env, "ONRC_REDIRECT_URI"), scopes }),
     loginScript: trimmed(env, "ONRC_LOGIN_SCRIPT"),
     keepaliveMin: Number.isFinite(keepalive) && keepalive > 0 ? keepalive : 0,
   };

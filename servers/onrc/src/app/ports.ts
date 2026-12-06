@@ -42,17 +42,20 @@ export type LoginPort = {
   readonly exchangeCode: (code: string, redirectUri: string, verifier: string) => Promise<Issued>;
   /** Tell Keycloak the session is over (best effort: a dead refresh token is a success here). */
   readonly endSession: (refreshToken: string) => Promise<void>;
-  readonly pending: {
-    readonly read: () => Promise<PendingLogin | undefined>;
-    readonly write: (p: PendingLogin) => Promise<void>;
-    readonly clear: () => Promise<void>;
-  };
+};
+
+/** The one begun login the server remembers between begin_login and complete_login. */
+export type PendingPort = {
+  readonly read: () => Promise<PendingLogin | undefined>;
+  readonly write: (p: PendingLogin) => Promise<void>;
+  readonly clear: () => Promise<void>;
 };
 
 export type Deps = {
   readonly portal: PortalPort;
   readonly session: SessionPort;
   readonly login: LoginPort;
+  readonly pending: PendingPort;
   readonly claimsOf: (accessToken: string) => Claims;
   readonly now: Clock;
   readonly random: (bytes: number) => Uint8Array;

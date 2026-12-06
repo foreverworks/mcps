@@ -32,6 +32,13 @@
   "bin": {
     "mcp-onrc": "dist/index.js"
   },
+  "exports": {
+    "./library": {
+      "types": "./dist/library.d.ts",
+      "default": "./dist/library.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist",
     "CHANGELOG.md",

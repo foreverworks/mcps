@@ -1,17 +1,18 @@
-import { authorizeUrl, liveFetch, type OAuthClient, pendingPkceAuthorizationFile } from "@foreverworks/mcp-kit";
+import { authorizeUrl, liveFetch, type OAuthClient } from "@foreverworks/mcp-kit";
 
 import type { LoginPort } from "../app/ports.js";
-import { type AppConfig, endpoints } from "./config.js";
+import { type PortalSettings, endpoints } from "./config.js";
 import { issuedOf } from "./oauthClient.js";
 
 /**
  * The authorization-code flow's adapter: Keycloak's authorize URL (with
  * `response_mode=query`, so the code lands in the query string of a static
  * page and can be read off the address bar), the code exchange through the
- * same OAuth client the refresh uses, the end-session call, and the begun
- * login in the state dir.
+ * same OAuth client the refresh uses, and the end-session call. Where a begun
+ * login is remembered is the caller's business (the server keeps it in its
+ * state dir, a library caller in its own store), so none is held here.
  */
-export const makeLogin = (options: { readonly config: AppConfig; readonly client: OAuthClient; readonly fetch?: typeof fetch }): LoginPort => {
+export const makeLogin = (options: { readonly config: PortalSettings; readonly client: OAuthClient; readonly fetch?: typeof fetch }): LoginPort => {
   const { config, client } = options;
   const doFetch = options.fetch ?? liveFetch;
   const urls = endpoints(config.issuer);
@@ -42,6 +43,5 @@ export const makeLogin = (options: { readonly config: AppConfig; readonly client
         // unreachable: the local session is forgotten either way
       }
     },
-    pending: pendingPkceAuthorizationFile(config.stateDir, "login"),
   };
 };

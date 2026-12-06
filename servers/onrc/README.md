@@ -211,6 +211,62 @@ its place fails before anything is sent.
 checks that every read answers `needs_login` with a usable remedy; it never
 begins or completes a login itself.
 
+### Use it as a library
+
+If you are building a program that talks to the portal for many accounts at
+once, you do not need the server. The same code is exported as
+`@foreverworks/mcp-onrc/library`, and there the session is something you pass
+in with each client, not something the process owns. It reads no environment
+variable, keeps no state directory, takes no lock and starts no timer, and
+nothing it exports writes to disk. Where a session is kept between requests is
+yours to decide.
+
+```ts
+import { asAppError, makeOnrcClient, makeOnrcLogin, type Session } from "@foreverworks/mcp-onrc/library";
+
+// Sign-in, driven from your own web layer. `begin` returns the page to open and
+// a pending login (it holds the PKCE verifier: keep it secret, one per sign-in).
+const login = makeOnrcLogin();
+const { url, pending } = login.begin();
+// ...send the user to `url`, keep `pending`; the browser ends on a blank page...
+const session: Session = await login.complete(pending, addressTheBrowserLandedOn);
+
+// Reads, for one account. A refresh hands you the new session to keep.
+const onrc = makeOnrcClient({ session, onSession: async (next) => save(accountId, next) });
+const filings = await onrc.listRequests({ size: 10 });
+```
+
+- `makeOnrcClient({ session, onSession?, now?, fetch?, issuer?, clientId?, portal?, redirectUri?, scopes? })`
+  gives `listRequests`, `getRequest`, `listCalculationNotes` and `listInvoices`
+  (the same windows and pages as the tools, and the same answers), and
+  `session()`, the session as the client holds it now. Every client has its
+  own token cache, so clients for different accounts share nothing.
+- `onSession(next)` runs whenever a refresh changed the session, before the
+  read that caused it returns. A refresh can replace the refresh token, so
+  store what it gives you: the one you passed in may no longer work. It also
+  runs when the sign-in server ends the session, with the session marked
+  expired. If it throws, the read fails with that error.
+- `makeOnrcLogin({ now?, fetch?, issuer?, clientId?, portal?, redirectUri?, scopes? })`
+  gives `begin()` and `complete(pending, redirectUrl)`. Nothing is remembered
+  between them: you keep `pending` for at most 15 minutes (`expiresAtEpoch`
+  says when), and `complete` checks the `state` in the address before it
+  spends the code. The redirect address defaults to the portal's own blank
+  page, as in [First run](#first-run); another one must be registered for the
+  client.
+- The endpoint options default to the public portal's, the same defaults as the
+  variables in [Configuration](#configuration). `now` is seconds since the
+  epoch.
+- `describeSession(session, nowEpoch)` says when a session's tokens expire
+  with no token in the answer, `isRefreshExpired(session, nowEpoch)` says
+  whether it can still be refreshed, and `asAppError(thrown)` turns a failure
+  into the same tagged error the tools report (`needs_login`, `forbidden`,
+  `not_found`, `rate_limited`, `api` and the rest).
+- The answers have the types `RequestView`, `RequestSummaryView`,
+  `DocumentView`, `CalculationNoteView` and `InvoiceView`.
+
+A session is the user's, so treat it like a password: seal it at rest and keep
+it out of logs. The library never prints one.
+
 ## Limitations
 
 - **Nothing files anything.** A filing (a mențiune, which is a change to a

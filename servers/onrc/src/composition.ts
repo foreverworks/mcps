@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 
-import { bearer, epochNow } from "@foreverworks/mcp-kit";
+import { bearer, epochNow, pendingPkceAuthorizationFile } from "@foreverworks/mcp-kit";
 
 import type { Deps } from "./app/ports.js";
 import { claimsOf } from "./domain/claims.js";
 import { type AppConfig, configFrom } from "./infra/config.js";
 import { makeGrant } from "./infra/grant.js";
+import { makeFileSessionStore } from "./infra/grant/fileStore.js";
 import { makePortalHttp, type PortalHttpOptions } from "./infra/http.js";
 import { startKeepalive } from "./infra/keepalive.js";
 import { makeLogin } from "./infra/login.js";
@@ -26,13 +27,13 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: PortalH
   const config = configFrom(env);
   const now = epochNow;
   const client = makeKeycloakClient({ issuer: config.issuer, clientId: config.clientId, ...(options.fetch ? { fetch: options.fetch } : {}) });
-  const { session, access } = makeGrant({ stateDir: config.stateDir, client, now });
+  const { session, access } = makeGrant({ store: makeFileSessionStore(config.stateDir), client, now });
   const portal = makePortalApi(makePortalHttp(bearer(access), options), config.portal);
   const login = makeLogin({ config, client, ...(options.fetch ? { fetch: options.fetch } : {}) });
   const stop = config.keepaliveMin > 0 ? startKeepalive(session, config.keepaliveMin, now) : () => undefined;
   return {
     config,
     stop,
-    deps: { portal, session, login, claimsOf, now, random: (n) => randomBytes(n), loginScript: config.loginScript },
+    deps: { portal, session, login, pending: pendingPkceAuthorizationFile(config.stateDir, "login"), claimsOf, now, random: (n) => randomBytes(n), loginScript: config.loginScript },
   };
 };
