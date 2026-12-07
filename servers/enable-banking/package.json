@@ -1,6 +1,6 @@
 {
   "name": "@foreverworks/mcp-enable-banking",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "MCP server for bank accounts through Enable Banking's PSD2 API: read and search statements across accounts, export them as CSV, read balances, and manage the consents; it moves no money",
   "mcpName": "com.foreverworks/enable-banking",
   "mcp": {
