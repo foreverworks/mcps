@@ -1,6 +1,6 @@
 import { dateIn, FIRST_YEAR } from "../../domain/dates.js";
 import { asAppError, fail, inputError, notFound } from "../../domain/errors.js";
-import { type Fixing, inForce, type Rate } from "../../domain/rates.js";
+import { type Fixing, fixingOn, inForce, type Rate } from "../../domain/rates.js";
 import type { Deps } from "../ports.js";
 
 /** What every rate tool shares: the currency code, today in Bucharest, a year's fixings, the rate in force on a day. */
@@ -47,6 +47,18 @@ export const inForceOn = async (deps: Deps, currency: string, date: string): Pro
     return fail(notFound(known.includes(currency) ? `BNR published no ${currency} rate on or before ${date}` : `BNR publishes no ${currency} rate here; it publishes ${known.join(", ")}`));
   }
   return found;
+};
+
+/**
+ * The fixing in force on `date`, whatever the currency: BNR's publication of
+ * that day, or of the last banking day before it, with every rate it holds;
+ * the first days of January take December's.
+ */
+export const fixingInForceOn = async (deps: Deps, date: string): Promise<Fixing> => {
+  const year = Number(date.slice(0, 4));
+  if (year < FIRST_YEAR) return fail(notFound(`BNR's XML series start in ${FIRST_YEAR}; there is no fixing on or before ${date}`));
+  const found = fixingOn(await yearSoFar(deps, year), date) ?? (year > FIRST_YEAR ? fixingOn(await yearOf(deps, year - 1), date) : undefined);
+  return found ?? fail(notFound(`BNR published no fixing on or before ${date}`));
 };
 
 /** Said when today's rate was asked for and BNR's fixing of the day is not out. */

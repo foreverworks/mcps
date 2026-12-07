@@ -201,6 +201,33 @@ means are rounded first. A year not over yet answers the months so far with
 `complete: false`. `npx tsx scripts/smoke.ts` repeats the USD check against
 the live files.
 
+### Use it as a library
+
+If your service converts amounts itself, say a ledger that books a foreign
+invoice at the rate of its day, you do not need a server process in between.
+The same reader the tools use is importable:
+
+```ts
+import { makeRatesClient } from "@foreverworks/mcp-bnr/library";
+
+const rates = makeRatesClient();
+const eur = await rates.rateOn("EUR", "2026-10-18");
+// { currency: "EUR", date: "2026-10-18", rate: "5.0910", multiplier: 1, publishedOn: "2026-10-16" }
+const fixing = await rates.fixingOn("2026-10-18");
+// { date: "2026-10-16", rates: { EUR: { value: "5.0910", multiplier: 1 }, HUF: { value: "1.3412", multiplier: 100 }, ... } }
+```
+
+- **Rates stay text.** Parse them as decimals, never as floats, and divide by
+  `multiplier` (100 for HUF, JPY, KRW and a few others) for one unit.
+- **The day in force rule is the server's:** a weekend, a holiday or a day
+  whose fixing is not out yet (BNR publishes around 13:00 Bucharest) takes the
+  last banking day before; `publishedOn` says which.
+- **One client per process.** It caches the year files like the server does
+  (a past year for good, the current one ten minutes), so share it.
+- **Errors are the server's tagged ones:** `asAppError(thrown)?.kind` is
+  `input` for a bad date or currency, `not_found` when BNR has no rate, `api`
+  or `drift` when BNR answered something else.
+
 ## Limitations
 
 - **BNR's reference rates only**, not the ECB's or commercial banks'.
