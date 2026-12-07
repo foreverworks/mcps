@@ -45,6 +45,12 @@
   "bin": {
     "mcp-enable-banking": "dist/index.js"
   },
+  "exports": {
+    "./library": {
+      "types": "./dist/library.d.ts",
+      "default": "./dist/library.js"
+    }
+  },
   "files": [
     "dist",
     "CHANGELOG.md",

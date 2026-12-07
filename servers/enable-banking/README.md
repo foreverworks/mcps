@@ -301,6 +301,38 @@ the same for everyone. `npx tsx scripts/smoke.ts` reads one statement over the
 last three days from a real consent, and with `--consent` also renews the
 consent, which needs the account holder.
 
+### Use it as a library
+
+If you run a service that reads bank statements for many account holders, you
+do not want one server process per consent. The same adapter the tools use is
+importable, with the application handed in once and each consent kept by you:
+
+```ts
+import { makeEnableBankingClient, transaction } from "@foreverworks/mcp-enable-banking/library";
+
+const client = makeEnableBankingClient({ applicationId, privateKey: pemText });
+const { url } = await client.startAuthorization({
+  aspspName: "Example Bank", aspspCountry: "RO", psuType: "business",
+  validUntil: "2027-06-01T00:00:00Z", state, redirectUrl: "https://your.app/callback",
+});
+// ...the account holder approves at their bank and comes back to redirectUrl with ?code=...
+const consent = await client.authorizeSession(code); // { sessionId, validUntil, accounts }
+const rows = await client.transactions({ accountUid: consent.accounts[0].uid, from: "2026-11-01", to: "2026-11-30", status: "BOOK" });
+const signed = rows.map(transaction); // amounts stay decimal strings, debits negative
+```
+
+What changes from the server:
+
+- **The consent is yours to keep.** `authorizeSession` hands back the session id
+  and the accounts with their uids; store them (sealed: they read a bank
+  account) and pass the uid to each read. Nothing is written to disk.
+- **The key is PEM text**, not a path, so it can come from wherever you keep
+  secrets.
+- **The redirect is chosen per authorization**, from the URLs registered for
+  your application, so one service can serve several addresses.
+- **Every account read is one of the bank's daily four.** The client caches
+  nothing and repeats nothing a bank would count twice; plan your reads.
+
 ## Limitations
 
 - **Account information only** (AIS): no payment initiation, none planned.
