@@ -62,7 +62,10 @@ export type RequestSpec = {
  * is an api failure: no endpoint this server calls answers with nothing. A 2xx
  * that is not JSON (a gateway's HTML page) is the kit's `not_json` refusal.
  */
-export const makeRequest = (sign: Signer, apiBase: () => Promise<string>, options: HttpOptions = {}) => {
+/** The kit's options a caller may set, plus how many attempts a request makes (four by default). */
+export type RequestOptions = HttpOptions & { readonly attempts?: number | undefined };
+
+export const makeRequest = (sign: Signer, apiBase: () => Promise<string>, options: RequestOptions = {}) => {
   const http = makeHttp({
     service: "Enable Banking",
     auth: { headers: async () => ({ Authorization: `Bearer ${await sign()}` }) },
@@ -70,9 +73,9 @@ export const makeRequest = (sign: Signer, apiBase: () => Promise<string>, option
     isRetryable,
     reasonOf,
     fail: asFailure,
-    attempts: RETRY_ATTEMPTS,
     timeoutMs: 30_000,
     ...options,
+    attempts: options.attempts ?? RETRY_ATTEMPTS,
   });
 
   return async <T>(spec: RequestSpec): Promise<T> => {

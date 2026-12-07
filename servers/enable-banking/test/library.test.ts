@@ -138,3 +138,20 @@ describe("transactions", () => {
     expect(String(spy.mock.calls[0]?.[0]).startsWith(`${API}/accounts/`)).toBe(true);
   });
 });
+
+describe("attempts", () => {
+  const failing = () => routeFetch({ [`GET /accounts/${UIDS[0]}/balances`]: () => json({ error: "INTERNAL" }, 503) });
+
+  it("retry a 5xx four times by default", async () => {
+    const spy = failing();
+    expect(await rejectionOf(() => client().balances(UIDS[0]))).toBeDefined();
+    expect(spy).toHaveBeenCalledTimes(4);
+  });
+
+  it("are the caller's to set: with one, a read that fails reaches the bank once", async () => {
+    const spy = failing();
+    const once = makeEnableBankingClient(APP, { http: { sleep }, now: () => NOW, attempts: 1 });
+    expect(await rejectionOf(() => once.balances(UIDS[0]))).toBeDefined();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});

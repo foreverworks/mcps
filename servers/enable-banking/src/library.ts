@@ -81,6 +81,13 @@ export type EnableBankingApp = {
 
 export type ClientOptions = {
   readonly http?: HttpOptions;
+  /**
+   * How many times one request is tried: four by default, retrying a 5xx, a
+   * 429 or a network failure with the kit's backoff. A caller that meters the
+   * bank's daily reads itself sets 1, so every request is at most one read and
+   * its own retry, inside its own quota, absorbs the failure instead.
+   */
+  readonly attempts?: number;
   /** Seconds since the epoch; a test hands in its own. */
   readonly now?: Clock;
 };
@@ -156,7 +163,7 @@ export const makeEnableBankingClient = (app: EnableBankingApp, options: ClientOp
     key ??= keyOf(app.privateKey);
     return signJwt(key, app.applicationId, now());
   };
-  const request = makeRequest(sign, async () => app.apiBase ?? API_BASE, options.http);
+  const request = makeRequest(sign, async () => app.apiBase ?? API_BASE, { ...options.http, attempts: options.attempts });
   // The redirect is per authorization; every other call ignores it.
   const api = (redirectUrl = "") => makeBankApi(request, async () => redirectUrl);
   const bank = api();
