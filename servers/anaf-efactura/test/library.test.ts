@@ -5,9 +5,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { authorizationUrl, exchangeAuthorization, makeEfacturaClient, refreshGrant } from "../src/library.js";
+import { authorizationUrl, exchangeAuthorization, type InvoiceViewReading, makeEfacturaClient, refreshGrant, viewInvoiceXml } from "../src/library.js";
 import { ANAF } from "../src/infra/config.js";
-import { ARCHIVE, bundle, DAY, errorOf, json, jwt, NOW, rawCompany, withFetch } from "./fixtures.js";
+import { ARCHIVE, bundle, DAY, errorOf, json, jwt, NOW, rawCompany, UBL_INVOICE, withFetch } from "./fixtures.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -106,5 +106,20 @@ describe("the grant's own calls", () => {
     expect(String(spy.mock.calls[0]?.[1]?.body)).toContain("code=abc");
     const missing = await errorOf(() => exchangeAuthorization({ app: APP, redirectUri: "x", address: "https://example.test/cb?state=st" }));
     expect(missing).toMatchObject({ kind: "auth", code: "no_code" });
+  });
+});
+
+describe("the invoice reader", () => {
+  it("reads a UBL invoice through the library export, every value as written", () => {
+    const reading: InvoiceViewReading = viewInvoiceXml(UBL_INVOICE);
+    expect(reading.kind).toBe("view");
+    if (reading.kind !== "view") return;
+    expect(reading.view).toMatchObject({ document: "invoice", number: "EX-0042", issueDate: "2026-09-28", currency: "RON" });
+    expect(reading.view.seller).toMatchObject({ name: "Exemplu SRL", vatId: "RO92345672" });
+    expect(reading.view.buyer).toEqual({ name: "ACME & Sons SRL", tradingName: "Acme Trading", legalId: "87654329" });
+  });
+
+  it("says why a document is not an invoice it can read", () => {
+    expect(viewInvoiceXml("<Order/>")).toMatchObject({ kind: "unreadable", why: expect.stringContaining("Order") });
   });
 });

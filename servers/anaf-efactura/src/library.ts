@@ -47,6 +47,17 @@ export { describeBundle, isAccessExpired, isRefreshExpired, needsRefresh, type T
 export { normaliseCif } from "./domain/cif.js";
 export { ANAF, type Endpoints } from "./infra/config.js";
 export { fromRedirect } from "./infra/authorization.js";
+export type { InvoiceView, InvoiceViewReading, LineView, PartyView, VatBreakdown } from "./domain/invoiceView.js";
+
+/**
+ * Reads a UBL invoice or credit note (the XML text of an e-Factura document) as
+ * plain JSON: parties, lines, VAT breakdown, totals and payment terms, every
+ * value exactly as the document writes it. It answers `{ kind: "view", view }`,
+ * or `{ kind: "unreadable", why }` for CII, a document that is not an invoice
+ * or one that carries a DOCTYPE. It reads and does not check: ANAF's validation
+ * is a separate call. The same reading the `parse_invoice` tool returns.
+ */
+export { viewInvoiceXml } from "./infra/xml.js";
 
 /** The OAuth app registered with ANAF: what app.json holds for the server. */
 export type EfacturaApp = {
