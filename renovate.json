@@ -2,10 +2,10 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
     "Renovate keeps every dependency current: the npm packages (the workspaces share one lockfile), the GitHub Actions (pinned to commit SHAs) and the Dockerfile's base image.",
-    "A minor, patch or digest update becomes a PR once its release is a day old, at any hour, and Renovate merges it itself once every check on the PR has passed: ci's check on each Node, bundles and image, and the personal-data scan, the checks main's ruleset requires. A red or pending check leaves the PR open for a person.",
+    "A minor, patch or digest update becomes a PR once its release is a day old (the shared preset's one release-age rule; our own base image waits for nothing), at any hour, and Renovate merges it itself once every check on the PR has passed: ci's check on each Node, bundles and image, and the personal-data scan, the checks main's ruleset requires. A red or pending check leaves the PR open for a person.",
     "A major is always a PR for a person: it opens on the shared preset's weekly schedule and never merges on its own.",
     "The lockfile is refreshed once a week (lockFileMaintenance), so a dependency of a dependency moves to its latest release within its range too, and merges on green like the rest.",
-    "The shared preset github>foreverworks/renovate-config groups the npm minors and patches into one PR, the 0.x packages into another and the Actions into a third; this file keeps those groups and replaces its weekly schedule, its three-day wait and its automerge of majors.",
+    "The shared preset github>foreverworks/renovate-config groups the npm minors and patches into one PR, the 0.x packages into another and the Actions into a third; this file keeps those groups and its release-age rule, and replaces its weekly schedule and its automerge of majors.",
     "Kept by hand on purpose: @porkbunllc/mcp-server and the majors of @types/node (the rules below say why), and the two release tools in .github/actions/prepare-release, npm and mcp-publisher, whose pin carries a SHA-256 that only a person can check."
   ],
   "extends": [
@@ -19,24 +19,15 @@
   "packageRules": [
     {
       "description": [
-        "Minor, patch and digest updates of everything: a PR once the release is a day old (internalChecksFilter strict keeps the branch from being made before), at any hour, merged by Renovate when every check on it has passed.",
-        "Renovate merges, never GitHub's auto-merge (platformAutomerge off), and only when no check is pending or red (ignoreTests false): a PR with no checks at all waits.",
-        "The base image is the one update without the day's wait: GitHub's container registry gives Renovate no release date, so timestamp-optional lets its digest and tag bumps through as the base-images preset intends (our own image, rebuilt for a Debian security fix)."
+        "Minor, patch and digest updates of everything: a PR at any hour once the shared preset's release age allows it, merged by Renovate when every check on it has passed.",
+        "Renovate merges, never GitHub's auto-merge (platformAutomerge off), and only when no check is pending or red (ignoreTests false): a PR with no checks at all waits."
       ],
       "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
-      "minimumReleaseAge": "1 day",
-      "minimumReleaseAgeBehaviour": "timestamp-optional",
-      "internalChecksFilter": "strict",
       "schedule": ["at any time"],
       "automerge": true,
       "automergeType": "pr",
       "platformAutomerge": false,
       "ignoreTests": false
-    },
-    {
-      "description": "Every other release date must be known: an npm or Action update that has none waits, rather than merging unaged.",
-      "matchManagers": ["npm", "github-actions"],
-      "minimumReleaseAgeBehaviour": "timestamp-required"
     },
     {
       "description": "A major can change behaviour that no test here covers, so it is a PR a person reviews and merges, never one Renovate merges.",
