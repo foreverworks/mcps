@@ -149,6 +149,13 @@ never published: build them from source as above.
 - [Privacy](https://foreverworks.github.io/mcps/privacy/): what the servers do
   with your data.
 
+## Listed on Glama
+
+Glama, a directory of MCP servers, lists this repository as one entry. Its
+badge shows the score Glama gives it and links to the listing.
+
+[![foreverworks/mcps MCP server](https://glama.ai/mcp/servers/foreverworks/mcps/badges/score.svg)](https://glama.ai/mcp/servers/foreverworks/mcps)
+
 ## Contributing
 
 Fixes, new tools and new servers are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
