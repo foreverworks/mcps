@@ -1,0 +1,52 @@
+{
+  "name": "@foreverworks/oauth-testbed",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Try an MCP server's OAuth sign-in end to end before you trust it with real users: a throwaway authorization server with one user, and a whoami server that shows who a token says is calling",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "oauth",
+    "authorization-server",
+    "testing"
+  ],
+  "license": "MIT",
+  "author": "Forever Works",
+  "homepage": "https://github.com/foreverworks/mcps/tree/main/packages/oauth-testbed#readme",
+  "bugs": "https://github.com/foreverworks/mcps/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foreverworks/mcps.git",
+    "directory": "packages/oauth-testbed"
+  },
+  "type": "module",
+  "bin": {
+    "oauth-testbed": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "!dist/**/*.map",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "prebuild": "node ../../scripts/clean-dist.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "dependencies": {
+    "@foreverworks/mcp-kit": "^0.4.0",
+    "oidc-provider": "^9.16.1"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/oidc-provider": "^9.16.0"
+  }
+}

@@ -75,6 +75,7 @@ These run from a clone of this repository and are not published to npm, the MCP 
 |---|---|
 | [mcp-kit](packages/mcp-kit) | Stdio and HTTP transports with per-client tokens, a guard that classifies, audits and can confirm every tool call, an HTTP and OAuth stack, exact decimals, and byte-exact file inputs |
 | [mcp-relay](packages/mcp-relay)<br><sub>Not published: a program to run from a clone or the container image</sub> | A local address and token for its clients, and the files its tools take from an inbox folder or hand back to an outbox folder, carried with each call |
+| [oauth-testbed](packages/oauth-testbed)<br><sub>Not published: a program to run from a clone or the container image</sub> | A throwaway authorization server with one user, and a whoami server that shows who a token says is calling |
 | [receipts](packages/receipts)<br><sub>Not published: only extras use it</sub> | Itemised receipts, the join from a bank card charge to the order it paid, item search and CSV exports |
 <!-- servers:end -->
 

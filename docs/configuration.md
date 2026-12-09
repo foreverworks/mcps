@@ -243,6 +243,28 @@ are not built yet ([auth.md](auth.md#directions)).
   request, and a failed read is tried again 30 seconds later. With
   introspection, an answer is reused for up to a minute (never past the token's
   expiry), so a burst of requests is not a burst at the authorization server.
+
+#### Trying it with the OAuth testbed
+
+[packages/oauth-testbed](../packages/oauth-testbed/README.md) is a throwaway
+authorization server with one user and a `whoami` server that shows who a
+token says is calling. Put both behind HTTPS, add the `whoami` server as a
+custom connector, sign in, and call the tool: if it answers with your test
+user, the client, the authorization server and this server agree. The
+`whoami` server reads the variables above; the authorization server reads
+these:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OAUTH_TESTBED_COMMAND` | | `issuer` or `whoami` (or `hash-password`), when the command line cannot say it, as in the container image (`MCP_SERVER=oauth-testbed`). |
+| `OAUTH_TESTBED_ISSUER` | required | The issuer's public address, exactly as clients reach it (`https://auth.example.com`). It is the `iss` of every token. |
+| `OAUTH_TESTBED_RESOURCES` | required | The MCP server addresses tokens may be for, separated by spaces or commas. A request for any other is refused (`invalid_target`); one that names none gets the first. |
+| `OAUTH_TESTBED_PASSWORD_SCRYPT` | required | The test user's password as `oauth-testbed hash-password` writes it (it reads the password on stdin). Only the hash is configured, never the password. |
+| `OAUTH_TESTBED_USER` | `tester` | The test user's name, which becomes the token's subject. |
+| `OAUTH_TESTBED_REDIRECT_URIS` | any | The only callback addresses a client may use. Set it on anything reachable from the internet: Claude's is `https://claude.ai/api/mcp/auth_callback`. |
+| `OAUTH_TESTBED_ACCESS_TOKEN_TTL` | `600` | Seconds an access token lasts, 30 to 86400. Short, so a refresh happens while you watch. |
+| `OAUTH_TESTBED_HOST` | `127.0.0.1` | The address the issuer listens on. |
+| `OAUTH_TESTBED_PORT` | `8080` | The port the issuer listens on. |
 - **Not with tokens, public hosts or the file endpoints**: a server signs
   callers in one way, and the file endpoints' downloads are keyed to a token
   file's client. The server refuses to start with any of them.

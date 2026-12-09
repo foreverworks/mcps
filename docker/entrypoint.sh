@@ -5,8 +5,10 @@
 # everywhere else. Whatever follows the name goes to the server, and so does
 # everything when the first argument starts with `-` (`--health`).
 #
-# `relay` is the one name that is not a server: the relay (packages/mcp-relay)
-# that stands in, on a client's machine, for a server that runs on another.
+# Two names are not servers: `relay`, the relay (packages/mcp-relay) that
+# stands in, on a client's machine, for a server that runs on another, and
+# `oauth-testbed`, a test authorization server and whoami server for trying
+# OAuth sign-in (packages/oauth-testbed; `oauth-testbed issuer` or `whoami`).
 #
 #   docker run --env MCP_SERVER=bnr <image>
 #   docker run <image> bnr
@@ -17,6 +19,7 @@ set -eu
 
 apps=/app/servers
 relay=/app/packages/mcp-relay
+testbed=/app/packages/oauth-testbed
 
 available() {
   {
@@ -24,6 +27,7 @@ available() {
       [ -f "${dir}dist/index.js" ] && basename "$dir"
     done
     [ -f "$relay/dist/index.js" ] && echo relay
+    [ -f "$testbed/dist/index.js" ] && echo oauth-testbed
   } | tr '\n' ' '
 }
 
@@ -49,6 +53,12 @@ case "$name" in
     if [ -f "$relay/dist/index.js" ]; then
       found=yes
       dir="$relay"
+    fi
+    ;;
+  oauth-testbed)
+    if [ -f "$testbed/dist/index.js" ]; then
+      found=yes
+      dir="$testbed"
     fi
     ;;
   *)

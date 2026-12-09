@@ -8,7 +8,9 @@
 #
 # docs/deploying.md, "In a container", has the rest: tokens, credentials, state.
 # MCP_SERVER=relay runs the relay (packages/mcp-relay), which is not a server: it
-# stands in, on a client's machine, for one that runs on another.
+# stands in, on a client's machine, for one that runs on another, and
+# MCP_SERVER=oauth-testbed with `issuer` or `whoami` runs the OAuth test pair
+# (packages/oauth-testbed).
 
 # The base image: Node 26 (the packages still accept >=22.19) on Debian 13, pinned by
 # the digest of its multi-platform index, so a build never moves under you.
