@@ -487,6 +487,69 @@ What changes from the server:
 `authorizationUrl` and `exchangeAuthorization` run the certificate holder's
 sign-in from your own web page.
 
+#### Write an invoice without a server or an ANAF account
+
+`buildInvoice` is the builder behind the `build_invoice` tool, importable on
+its own. Give it the fields of an invoice and it returns the CIUS-RO UBL 2.1
+file that e-Factura takes, along with the totals and what the file reads back
+as. It needs no grant, no `app.json`, no network and touches no file, so it
+fits anywhere you would otherwise hand-assemble UBL: an invoicing app, a
+batch job, a test that wants a realistic invoice.
+
+```ts
+import { asAppError, buildInvoice } from "@foreverworks/mcp-anaf-efactura/library";
+
+try {
+  const built = buildInvoice({
+    number: "EXS-2026-0101",
+    issue_date: "2026-10-01",
+    due_date: "2026-10-31",
+    seller: {
+      name: "Exemplu Software SRL",
+      vat_id: "RO92345672",
+      company_id: "J99/1234/2020",
+      address: { street: "Strada Exemplului 1", city: "Sector 1", county: "B" },
+    },
+    buyer: {
+      name: "Client Exemplu SRL",
+      vat_id: "RO87654329",
+      address: { street: "Strada Clientului 2", city: "Cluj-Napoca", county: "CJ" },
+    },
+    payment: { iban: "RO49AAAA1B31007593840000" },
+    lines: [{ name: "Software development", quantity: "16", unit_code: "HUR", price: "150.00", vat_percent: "21" }],
+  });
+  built.xml; // the invoice, as text: save it, or send it to validation and filing
+  built.totals; // { lines: "2400.00", vat: "504.00", payable: "2904.00", ... }
+} catch (thrown) {
+  console.error(asAppError(thrown)?.message); // every problem, named at once
+}
+```
+
+The fields are the tool's own (its input schema, which your MCP client
+shows): amounts and quantities are decimal strings
+(a JSON number has lost digits before the builder could see it), and the
+defaults (RON, a standard-rated 21% line, unit `H87`) apply when you leave a
+field out. The answer is:
+
+- `xml`, the invoice as text, with `bytes` (its size in UTF-8) and `sha256`
+  (of those bytes), so you can write the file and check what you wrote.
+- `invoice`, the file read back by the same reader `upload_invoice` uses to
+  confirm a filing, so what you built and what a filing will say it is cannot
+  differ.
+- `totals`: net lines, VAT, amount payable and the breakdown per rate, computed
+  by the EN 16931 rule, every amount exact text.
+- `extern: true` when the buyer is outside Romania. Pass it when you file the
+  invoice, or ANAF looks for a Romanian CUI and refuses it.
+
+Nothing is sent anywhere. If the invoice would be refused, `buildInvoice` throws
+an input error (`asAppError` reads it) that lists every problem at once: a
+CIF, CNP or IBAN whose check digit is wrong, a missing county, a VAT category
+without its exemption reason, a field past CIUS-RO's length. Those are the
+checks that can be made offline; ANAF's own validator stays the authority, so
+send the file to `validate_invoice` (or ANAF's validation service) before you
+file it. It writes invoices, not credit notes, with the limits listed under
+[Limitations](#limitations).
+
 ## Limitations
 
 - **`build_invoice` writes invoices, not credit notes** (a storno is an

@@ -20,17 +20,20 @@
  * wiring.
  */
 import { type BearerTokens, epochNow, type HttpOptions } from "@foreverworks/mcp-kit";
+import { ZodError } from "zod";
 
 import type { AnafPort, Clock, Deps } from "./app/ports.js";
+import { composeInvoice } from "./app/usecases/build.js";
 import { archiveContents, checkedArchive, fetchArchive } from "./app/usecases/archive.js";
 import { lookupCompanies } from "./app/usecases/companies.js";
 import { listEtransport } from "./app/usecases/etransport.js";
 import { listInvoices, listInvoicesWindow } from "./app/usecases/invoices.js";
 import { transportStatusOf } from "./app/usecases/transports.js";
 import { uploadStatus } from "./app/usecases/uploads.js";
-import { asAppError, authError, configError, fail } from "./domain/errors.js";
+import { asAppError, authError, configError, fail, inputError } from "./domain/errors.js";
 import { parseMessageId } from "./domain/ids.js";
 import { bundleFrom, isRefreshExpired, type TokenBundle } from "./domain/tokens.js";
+import { type BuildInvoiceInput, parseBuildArgs, toDraft } from "./mcp/buildArgs.js";
 import { ANAF, type AppConfig, type Endpoints } from "./infra/config.js";
 import { makeAnafApi } from "./infra/anafApi.js";
 import { authorizeUrl, fromRedirect } from "./infra/authorization.js";
@@ -58,6 +61,57 @@ export type { InvoiceView, InvoiceViewReading, LineView, PartyView, VatBreakdown
  * is a separate call. The same reading the `parse_invoice` tool returns.
  */
 export { viewInvoiceXml } from "./infra/xml.js";
+
+export type { BuildInvoiceInput } from "./mcp/buildArgs.js";
+export type { InvoiceFacts } from "./domain/invoiceXml.js";
+
+/** What `buildInvoice` answers. */
+export type BuiltInvoice = {
+  /** The CIUS-RO UBL invoice, as text. */
+  readonly xml: string;
+  /** The size of `xml` in UTF-8 bytes. */
+  readonly bytes: number;
+  /** SHA-256, in hex, of the UTF-8 bytes of `xml`: write them as they are and the file hashes to this. */
+  readonly sha256: string;
+  /** The invoice read back from the XML by the reader ANAF's upload step uses: what a filing will say the file is. */
+  readonly invoice: ReturnType<typeof composeInvoice>["answer"]["invoice"];
+  /** Present (true) when the buyer is outside Romania: pass it when filing, or ANAF looks for a Romanian CUI. */
+  readonly extern?: true;
+  /** What the invoice adds up to, every amount exact decimal text. */
+  readonly totals: ReturnType<typeof composeInvoice>["answer"]["totals"];
+};
+
+/**
+ * Writes a CIUS-RO invoice (UBL 2.1, the format e-Factura takes) from plain
+ * fields, in process: no server, no ANAF account, no grant, no file touched,
+ * nothing sent. It is the builder behind the `build_invoice` tool, so a file
+ * written here and one written by the server are the same bytes.
+ *
+ * The fields are the tool's own (snake_case, amounts as decimal strings, never
+ * numbers). Anything the invoice would be refused for is named at once in a
+ * thrown input error (`asAppError` reads it); a built invoice has passed the
+ * checks that can be made offline (control digits of CIFs and IBANs, VAT rules
+ * per category, CIUS-RO lengths, EN 16931 totals). ANAF's own validator stays
+ * the authority: send the XML to `validate_invoice` or ANAF's validation
+ * service before filing.
+ */
+export const buildInvoice = (input: BuildInvoiceInput): BuiltInvoice => {
+  const parsed = buildArgsOf(input);
+  const { xml, answer } = composeInvoice(readInvoiceXml, toDraft(parsed));
+  return { xml, ...answer };
+};
+
+const buildArgsOf = (input: BuildInvoiceInput) => {
+  try {
+    return parseBuildArgs(input);
+  } catch (thrown) {
+    if (thrown instanceof ZodError) {
+      const why = thrown.issues.map((i) => `${i.path.join(".") || "the invoice"}: ${i.message}`).join("; ");
+      return fail(inputError(`the invoice was not built: ${why}`));
+    }
+    throw thrown;
+  }
+};
 
 /** The OAuth app registered with ANAF: what app.json holds for the server. */
 export type EfacturaApp = {

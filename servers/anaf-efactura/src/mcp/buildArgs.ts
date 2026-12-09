@@ -103,6 +103,9 @@ export const buildInput = {
 
 const schema = z.object(buildInput);
 export type BuildArgs = z.infer<typeof schema>;
+/** What a caller writes: the fields of the tool, with the defaults (currency, unit codes, VAT category) left out. */
+export type BuildInvoiceInput = Readonly<DeepReadonly<Omit<z.input<typeof schema>, "file_name" | "save_dir">>>;
+type DeepReadonly<T> = T extends readonly (infer U)[] ? readonly DeepReadonly<U>[] : T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
 
 const toParty = (p: BuildArgs["buyer"] & { readonly legal_form?: string | undefined }): BuildParty => ({
   name: p.name,

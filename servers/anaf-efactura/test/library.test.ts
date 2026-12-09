@@ -3,10 +3,13 @@
  * is read from the environment or the disk, and two clients in one process do
  * not share a token. The network is a stubbed fetch.
  */
+import { readFileSync } from "node:fs";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { authorizationUrl, exchangeAuthorization, type InvoiceViewReading, makeEfacturaClient, refreshGrant, viewInvoiceXml } from "../src/library.js";
+import { asAppError, authorizationUrl, buildInvoice, type BuildInvoiceInput, exchangeAuthorization, type InvoiceViewReading, makeEfacturaClient, refreshGrant, viewInvoiceXml } from "../src/library.js";
 import { ANAF } from "../src/infra/config.js";
+import { BUILD_CASES } from "./buildCases.js";
 import { ARCHIVE, bundle, DAY, errorOf, json, jwt, NOW, rawCompany, UBL_INVOICE, withFetch } from "./fixtures.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -121,5 +124,68 @@ describe("the invoice reader", () => {
 
   it("says why a document is not an invoice it can read", () => {
     expect(viewInvoiceXml("<Order/>")).toMatchObject({ kind: "unreadable", why: expect.stringContaining("Order") });
+  });
+});
+
+describe("the invoice builder", () => {
+  const refused = (run: () => unknown) => {
+    try {
+      run();
+    } catch (thrown) {
+      return asAppError(thrown);
+    }
+    return undefined;
+  };
+  const recordedSha = (name: string): string => (JSON.parse(readFileSync(new URL(`./fixtures/validation/${name}.json`, import.meta.url), "utf8")) as { sha256: string }).sha256;
+
+  it("writes the bytes ANAF's validator accepted, with no grant, no files and no network", () => {
+    const spy = withFetch(async () => Promise.reject(new Error("building must not call out")));
+    const out = buildInvoice(BUILD_CASES["ron-standard"]);
+    expect(spy).not.toHaveBeenCalled();
+    expect(out.sha256).toBe(recordedSha("ron-standard"));
+    expect(out.bytes).toBe(Buffer.byteLength(out.xml, "utf8"));
+    expect(out.xml).toContain("<cbc:ID>EXS-2026-0101</cbc:ID>");
+    expect(out.invoice.document).toBe("invoice");
+    expect(out.totals.currency).toBe("RON");
+    expect(out.totals.breakdown.map((b) => b.percent)).toEqual(["21", "11"]);
+    expect(out.extern).toBeUndefined();
+  });
+
+  it("reads back through the library's own reader", () => {
+    const reading: InvoiceViewReading = viewInvoiceXml(buildInvoice(BUILD_CASES["ron-standard"]).xml);
+    expect(reading.kind).toBe("view");
+  });
+
+  it("takes the fields a person writes, with the defaults left out, and flags a foreign buyer", () => {
+    const input: BuildInvoiceInput = {
+      number: "EXS-2026-0200",
+      issue_date: "2026-10-05",
+      due_date: "2026-11-05",
+      seller: BUILD_CASES["ron-standard"].seller,
+      buyer: { name: "Kunde Beispiel GmbH", vat_id: "DE123456789", address: { street: "Beispielstrasse 1", city: "Berlin", postal_code: "10115", country: "DE" } },
+      lines: [{ name: "Consulting", quantity: "2", unit_code: "HUR", price: "100.00", vat_category: "AE", vat_percent: "0" }],
+      vat_exemptions: [{ category: "AE" }],
+      currency: "EUR",
+      vat_exchange_rate: "4.9700",
+    };
+    const out = buildInvoice(input);
+    expect(out.extern).toBe(true);
+    expect(out.totals.payable).toBe("200.00");
+    expect(out.totals.vatInRon).toBe("0.00");
+  });
+
+  it("names every problem at once in a tagged input error", () => {
+    const bad = { ...BUILD_CASES["ron-standard"], number: "NO-DIGIT-X", seller: { ...BUILD_CASES["ron-standard"].seller, vat_id: "RO92345673" } };
+    const error = refused(() => buildInvoice(bad));
+    expect(error?.kind).toBe("input");
+    expect(error?.message).toContain("the invoice was not built");
+    expect(error?.message).toContain("at least one digit");
+    expect(error?.message).toContain("the seller");
+  });
+
+  it("names a field the schema refuses, such as an amount typed as a number", () => {
+    const error = refused(() => buildInvoice({ ...BUILD_CASES["ron-standard"], lines: [{ name: "x", quantity: "1", price: 5 as unknown as string }] }));
+    expect(error?.kind).toBe("input");
+    expect(error?.message).toContain("lines.0.price");
   });
 });
