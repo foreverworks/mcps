@@ -338,6 +338,51 @@ number stays text (`"0051"`). An `api` failure leads with Oblio's own
 is read-only unless given `--write-proforma <series>`, which issues one 0.01
 proforma; nothing `money` is reachable from it.
 
+### Use it as a library
+
+If your app keeps the Oblio credentials of several companies, you do not need
+one server process per account. The client the tools use is importable, and
+takes the credentials per client:
+
+```ts
+import { makeOblio } from "@foreverworks/mcp-oblio/library";
+
+const oblio = makeOblio({ clientId: "<login email>", clientSecret: "<API secret>" });
+
+const [company] = await oblio.listCompanies();
+const invoices = await oblio.listInvoices({
+  cif: company.cif,
+  filter: { order: "newest", status: "unpaid" },
+  offset: 0,
+  limit: 50,
+});
+const clients = await oblio.listClients({ cif: company.cif, offset: 0 });
+const products = await oblio.listProducts({ cif: company.cif, offset: 0 });
+const series = await oblio.listSeries({ cif: company.cif });
+```
+
+- **One client per account.** Build one for each set of credentials and keep
+  it. Two clients in one process share nothing: not the token, not the
+  request throttles (Oblio counts requests per account).
+- **Nothing on disk.** The access token lives in memory and is minted again
+  after it expires or when Oblio refuses it. The library reads no environment
+  variable and no file, and starts no timer. The first call mints the token.
+- **For tests,** pass `fetch` and `apiBase` (the token URL follows it, or
+  set `tokenUrl`) and point them at a mock of the API. `nowEpoch`, `sleep` and
+  `clock` let a test move time on without waiting.
+- **Every call names its company** by `cif`, so one client reads any company
+  its account reaches. `listCompanies()` says which.
+- **Amounts stay text,** as Oblio wrote them: parse them as decimals, never as
+  floats.
+- **The client can also issue, cancel and delete documents** (`issueInvoice`,
+  `cancelInvoice`, `deleteInvoice` and the rest of the port, exported as
+  `OblioPort`). Those make real fiscal documents. A failure that leaves the
+  outcome unknown is never repeated for you: look the document up first.
+- **Errors are tagged objects.** `asAppError(thrown)?.kind` is `auth` for
+  refused credentials, `input` for an empty one, `api` for an answer from
+  Oblio, and `drift` (as an `api` reason) when the answer is not the
+  documented shape.
+
 ## Limitations
 
 - **One company per server**: the CIF in `app.json`. An account attached to

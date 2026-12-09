@@ -1,6 +1,7 @@
 import {
   bearer,
   type BearerTokens,
+  liveFetch,
   makeHttp,
   makeThrottle,
   NOT_JSON,
@@ -77,15 +78,17 @@ export type OblioHttp = {
 export type OblioHttpOptions = HttpOptions & {
   /** What the throttles pace by; the real clock by default. */
   readonly clock?: ThrottleClock;
+  /** The transport under the throttles; the kit's `liveFetch` (the global `fetch`, looked up per request) by default. */
+  readonly fetch?: typeof fetch;
 };
 
 const realClock: ThrottleClock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 
 export const makeOblioHttp = (
   tokens: BearerTokens,
-  { clock = realClock, ...options }: OblioHttpOptions = {},
+  { clock = realClock, fetch: transport, ...options }: OblioHttpOptions = {},
 ): OblioHttp => {
-  // One pair per process: over HTTP, every client's requests share them.
+  // One pair per account: over HTTP, every client of the server shares them, and a library client has its own.
   const general = makeThrottle(GENERAL, clock);
   const issuing = makeThrottle(ISSUING, clock);
   const paced = (throttle: Throttle) =>
@@ -98,7 +101,7 @@ export const makeOblioHttp = (
       timeoutMs: 30_000,
       headers: { Accept: "application/json" },
       // Each attempt, retries included, waits its turn: every attempt is a request Oblio counts.
-      fetch: (input, init) => throttle(() => fetch(input, init)),
+      fetch: (input, init) => throttle(() => (transport ?? liveFetch)(input, init)),
       ...options,
     });
   return { request: paced(general), issue: paced((run) => issuing(() => general(run))) };
