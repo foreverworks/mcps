@@ -51,7 +51,7 @@ Read by `@foreverworks/mcp-kit`, so by every server.
 | `MCP_HTTP_PUBLIC_HOSTS` | | Instead of tokens: serve anyone, with no sign-in, as these public host names (`rates.example.com`), separated by commas, each with `:<port>` if clients reach it on a port other than 443. Only for a server whose tools all read; [below](#a-public-server-with-no-sign-in). |
 | `MCP_HTTP_CLIENT_IP_HEADER` | unset: the connection's address | With `MCP_HTTP_PUBLIC_HOSTS`: the header your proxy puts each caller's address in (`cf-connecting-ip`, `x-forwarded-for`), so each address has its own rate limit. |
 | `MCP_HTTP_SHARED_EGRESS` | | With `MCP_HTTP_PUBLIC_HOSTS`: address ranges in CIDR form, separated by commas, that a platform calls from on behalf of all its users (Claude's: `160.79.104.0/21,153.61.208.0/20`). Each range has its own bucket. Every caller in one range counts under one limit, `MCP_HTTP_SHARED_RATE`, instead of one address's; [below](#a-public-server-with-no-sign-in). |
-| `MCP_HTTP_SHARED_RATE` | `MCP_HTTP_RATE`'s default, `20/200` | `<per second>/<burst>` for each range in `MCP_HTTP_SHARED_EGRESS`, for all its callers together. |
+| `MCP_HTTP_SHARED_RATE` | `MCP_HTTP_RATE`'s default, `20/2000` | `<per second>/<burst>` for each range in `MCP_HTTP_SHARED_EGRESS`, for all its callers together. |
 | `MCP_HTTP_OAUTH_ISSUER` | | Instead of tokens: people sign in through this OAuth authorization server (`https://auth.example.com/realms/mcp`), written exactly as its metadata's `issuer`. For Claude's and ChatGPT's connectors and any client that speaks MCP authorization; [below](#sign-in-with-oauth-for-remote-connectors). |
 | `MCP_HTTP_OAUTH_RESOURCE` | | With `MCP_HTTP_OAUTH_ISSUER`, required: this server's public URL, exactly as clients connect to it (`https://mcp.example.com/mcp`). It is the `resource` of the metadata, the audience tokens must carry, and a `Host` the listener answers. |
 | `MCP_HTTP_OAUTH_AUDIENCE` | the resource | What a token's `aud` must contain, for an authorization server that cannot put the resource's URL there (an API identifier such as `api://rates`). |
@@ -384,7 +384,7 @@ On the relay (it also reads the listener variables above: `MCP_HTTP_PORT`,
 |---|---|---|
 | `MCP_HTTP_MAX_BODY` | `4194304` (4 MiB) | The largest request body, in bytes; a larger one gets a 413. |
 | `MCP_HTTP_TIMEOUT_MS` | `900000` (15 min) | The longest a request may take before a 504. |
-| `MCP_HTTP_RATE` | `20/200` | `<per second>/<burst>` per client, or per caller's address on a public server, as a token bucket; a request over it gets a 429 with `Retry-After`. |
+| `MCP_HTTP_RATE` | `20/2000` | `<per second>/<burst>` per client, or per caller's address on a public server, as a token bucket; a request over it gets a 429 with `Retry-After`. The burst covers every session of one token reconnecting at once after a restart (about six requests each); set a public server's lower. |
 
 ### Network
 

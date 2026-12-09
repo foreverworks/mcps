@@ -22,11 +22,18 @@ export type Limits = {
 
 /**
  * Generous on purpose. Many sessions can share ONE client label (one token), so
- * the rate is all of theirs together, and many sessions starting at once each
- * list tools. The timeout leaves room for the slowest legitimate call, a first
- * export of a long order history, which can take several minutes.
+ * the rate is all of theirs together. The burst is what a crowd of them needs
+ * when they connect at once: a client connecting sends about six requests
+ * (initialize, its notification, and the lists of tools, prompts and
+ * resources), and when a server restarts every session using its token
+ * reconnects within seconds. A burst of 200 refused a few dozen sessions
+ * reconnecting together after a redeploy with 429s, and a client refused while it
+ * connects shows the server as failed until it is reconnected by hand. The
+ * sustained rate is what holds a runaway loop, so it stays at 20 a second. The
+ * timeout leaves room for the slowest legitimate call, a first export of a long
+ * order history, which can take several minutes.
  */
-export const DEFAULT_LIMITS: Limits = { maxBodyBytes: 4 * 1024 * 1024, timeoutMs: 900_000, ratePerSec: 20, burst: 200 };
+export const DEFAULT_LIMITS: Limits = { maxBodyBytes: 4 * 1024 * 1024, timeoutMs: 900_000, ratePerSec: 20, burst: 2000 };
 
 const positive = (raw: string | undefined, name: string): number | undefined => {
   const value = raw?.trim();
@@ -92,7 +99,7 @@ export const isFull = (bucket: Bucket, nowMs: number, { ratePerSec, burst }: Pic
  * The most callers whose buckets are kept at once. On a public server the
  * callers are addresses, which anyone can bring by the thousand. A bucket
  * keyed by an IPv6 /64 holds about 230 bytes of heap, so this is about 2.3 MB at worst; and at the
- * default rate a bucket is full again, and forgotten, 10 s after its caller's
+ * default rate a bucket is full again, and forgotten, 100 s after its caller's
  * last request.
  */
 export const MAX_CALLERS = 10_000;
