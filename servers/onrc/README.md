@@ -1,5 +1,7 @@
 # <img src="icons/icon.svg" width="36" height="36" alt="ONRC trade register icon"> ONRC trade register MCP server
 
+[![Verificat în Registrul MCP](https://www.registrulmcp.ro/insigna/fw-onrc-mic.svg)](https://www.registrulmcp.ro/tools/fw-onrc)
+
 Follow your filings at Romania's trade register from your AI assistant. The
 register is ONRC (Oficiul Național al Registrului Comerțului), and its customer
 portal is [myportal.onrc.ro](https://myportal.onrc.ro). You get each filing's
