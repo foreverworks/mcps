@@ -332,7 +332,7 @@ servers need nothing more; these start a program that is not in the image:
 | Server | Program | For |
 |---|---|---|
 | `printer` | `pdfinfo`, `pdftoppm` (Debian: `poppler-utils`); the image's `printer` build has them ([below](#the-printer-image)) | printing a PDF |
-| `rag` | `pdftotext` (`poppler-utils`), `ocrmypdf`, `tesseract` and the language packs you use, `pandoc` | reading PDFs, scans, images and documents; it also needs a PostgreSQL with pgvector and its embedding endpoints |
+| `rag` | `pdftotext` (`poppler-utils`), `ocrmypdf`, `tesseract` and the language packs you use, `pandoc`; the image's `rag` build has them, with English, Romanian and orientation data ([below](#the-rag-image)) | reading PDFs, scans, images and documents; it also needs a PostgreSQL with pgvector and its embedding endpoints |
 | `anaf-spv` | `java`, 8 or newer (`ANAF_SPV_JAVA`; the image's `anafspv` build has Java 21, [below](#the-anaf-spv-image)); and the command `ANAF_SPV_MAIL_MCP_COMMAND` names, if it is set | validating and filing declarations with ANAF's DUKIntegrator; reading a sign-in code through a mail server it starts over stdio |
 | `devices` | `ssh` (`openssh-client`); the program of a host's control command, for a host with no ssh target; the image's `devices` build has `ssh` and what a shell-script control command usually calls ([below](#the-devices-image)) | reaching the machines it leases devices on (it speaks adb's protocol itself, and needs no `adb` binary) |
 | `google` | `gcloud` and a browser opener | its interactive `setup` command only, which runs on a person's computer, not in a container |
@@ -343,7 +343,7 @@ dependencies and runs on the image's own Node. To add a program, build
 --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*`, run as
 root (`USER root`), then `USER 10001:10001` again. The Dockerfile says where a
 stage for one server belongs in it, to build with `--target`; `printer` is the
-first, `anafspv` the second, `devices` the third.
+first, `anafspv` the second, `devices` the third, `rag` the fourth.
 
 ### The printer image
 
@@ -463,6 +463,43 @@ packages so that nothing else comes along:
 The control command itself is not in the image, as it is the deployment's:
 mount it, and name its path in the host's `control` field of the catalog. To build it yourself,
 from a checkout: `docker build --target devices -t mcps-devices .`
+
+### The rag image
+
+The rag server reads a PDF, a scan, an image or an office document by running
+programs, and the plain image has none of them: in it, rag reads Markdown and
+plain text only. The Dockerfile has a stage called `rag` for it: the plain image
+with those programs added. Each push to `main` publishes it beside the plain
+image, in the same package, tagged `:<full sha>-rag` (the same commit as the
+plain image's `:<full sha>`), after each program has been run in it and
+tesseract has been asked for its languages. It is only that one image with more
+in it: everything above applies to it, and `MCP_SERVER=rag` runs the server,
+which still needs its PostgreSQL with pgvector and its embedding endpoints (the
+[rag README](../servers/rag/README.md) has them).
+
+```bash
+docker run --rm --name rag \
+  -e MCP_SERVER=rag \
+  -e MCP_HTTP_PORT=8080 -e MCP_HTTP_HOST=0.0.0.0 \
+  -e MCP_HTTP_ALLOWED_HOSTS=localhost -e MCP_HTTP_TOKENS_DIR=/run/tokens \
+  -v "$PWD/tokens:/run/tokens:ro" -p 127.0.0.1:8080:8080 \
+  ghcr.io/foreverworks/mcps:<full sha>-rag
+```
+
+What it adds, over the plain image, installed without Debian's recommended
+packages so that nothing else comes along:
+
+- **`poppler-utils`**, which holds `pdftotext`, for a PDF's text layer.
+- **`ocrmypdf`** and **`tesseract-ocr`**, which read a page that has no text
+  layer, and an image.
+- **`tesseract-ocr-eng`, `tesseract-ocr-ron` and `tesseract-ocr-osd`**, the
+  English and Romanian language data and the orientation and script data. A
+  document in another language needs its `tesseract-ocr-<lang>` package: build
+  `FROM` this image as described above.
+- **`pandoc`**, which reads Word, OpenDocument and other office and markup files.
+
+To build it yourself, from a checkout:
+`docker build --target rag -t mcps-rag .`
 
 ## A server on another machine
 

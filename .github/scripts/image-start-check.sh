@@ -5,14 +5,14 @@
 #
 #   .github/scripts/image-start-check.sh <target> <image>
 #
-# <target> is a stage of the Dockerfile: image, printer, anafspv or devices.
+# <target> is a stage of the Dockerfile: image, printer, anafspv, devices or rag.
 # Every target must start the server entrypoint (`docker run -i <image> bnr`,
 # over stdio) and answer MCP's `initialize` and `tools/list`, which every server
 # does with no credentials; the stages that add programs also run each of them.
 set -euo pipefail
 
-target="${1:?usage: image-start-check.sh <image|printer|anafspv|devices> <image>}"
-image="${2:?usage: image-start-check.sh <image|printer|anafspv|devices> <image>}"
+target="${1:?usage: image-start-check.sh <image|printer|anafspv|devices|rag> <image>}"
+image="${2:?usage: image-start-check.sh <image|printer|anafspv|devices|rag> <image>}"
 
 # Runs a program of the image in place of its entrypoint.
 run() {
@@ -67,6 +67,21 @@ case "$target" in
     run bash --version
     run setsid --version
     run awk -W version
+    ;;
+  rag)
+    run pdftotext -v
+    run ocrmypdf --version
+    run tesseract --version
+    run pandoc --version
+    # The language data the server asks for must be installed, not only the program.
+    langs="$(docker run --rm --entrypoint tesseract "$image" --list-langs)"
+    for lang in eng ron osd; do
+      grep -qx "$lang" <<<"$langs" || {
+        echo "tesseract has no $lang data. Languages were:" >&2
+        echo "$langs" >&2
+        exit 1
+      }
+    done
     ;;
   *)
     echo "Unknown target: $target" >&2

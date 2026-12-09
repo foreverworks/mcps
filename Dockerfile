@@ -148,6 +148,23 @@ RUN apt-get update \
 USER 10001:10001
 LABEL org.opencontainers.image.description="The MCP servers of foreverworks/mcps with an ssh client, bash, the Incus client, jq, awk and setsid added, for the devices server; MCP_SERVER chooses the one a container runs"
 
+FROM runtime AS rag
+# The rag server reads what it indexes with programs, not npm packages:
+# poppler-utils is `pdftotext`, which reads a PDF's text layer; ocrmypdf and
+# tesseract-ocr read a page with no text layer (a scan) and an image, with the
+# language data the server names: tesseract-ocr-eng and tesseract-ocr-ron, and
+# tesseract-ocr-osd, which tells a page's orientation and script; pandoc reads
+# Word, OpenDocument and other office and markup files. Markdown and plain text
+# need none of them. Installed without recommends, so no desktop or print stack
+# comes with them; ocrmypdf then pulls in what it needs to run (Ghostscript,
+# qpdf, Pillow and the rest of its Python dependencies).
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends poppler-utils ocrmypdf tesseract-ocr tesseract-ocr-eng tesseract-ocr-ron tesseract-ocr-osd pandoc \
+ && rm -rf /var/lib/apt/lists/*
+USER 10001:10001
+LABEL org.opencontainers.image.description="The MCP servers of foreverworks/mcps with poppler, ocrmypdf, tesseract (English, Romanian and orientation data) and pandoc added, for the rag server; MCP_SERVER chooses the one a container runs"
+
 # The last stage is the one a plain `docker build .` builds, and the image
 # workflow names it too (`target: image`): keep it last, and nothing above is
 # built unless a build asks for it.
