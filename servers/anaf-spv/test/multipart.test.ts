@@ -20,6 +20,31 @@ describe("a multipart body written as a browser writes it", () => {
     expect(typeof (await new Request("https://example.invalid/", { method: "POST", body: native }).formData()).get("docum")).toBe("string");
   });
 
+  it("writes the contact form, sent without an attachment, byte for byte as Chromium does", () => {
+    // Captured from Chromium submitting a local copy of the form (same fields, same order, file input left empty, a two-line message).
+    const chromium = [
+      `--${B}\r\nContent-Disposition: form-data; name="cif_ales"\r\n\r\n123\r\n`,
+      `--${B}\r\nContent-Disposition: form-data; name="categSolicit"\r\n\r\n3\r\n`,
+      `--${B}\r\nContent-Disposition: form-data; name="subcategSolicit"\r\n\r\n0\r\n`,
+      `--${B}\r\nContent-Disposition: form-data; name="textintrebare"\r\n\r\nLine one\r\nLine two, fara diacritice\r\n`,
+      `--${B}\r\nContent-Disposition: form-data; name="docum"; filename=""\r\nContent-Type: application/octet-stream\r\n\r\n\r\n`,
+      `--${B}\r\nContent-Disposition: form-data; name="submit"\r\n\r\nTrimite\r\n`,
+      `--${B}--\r\n`,
+    ].join("");
+    const made = multipartBody(
+      [
+        { name: "cif_ales", value: "123" },
+        { name: "categSolicit", value: "3" },
+        { name: "subcategSolicit", value: "0" },
+        { name: "textintrebare", value: "Line one\r\nLine two, fara diacritice" },
+        { name: "docum", file: { name: "", type: "application/octet-stream", bytes: new Uint8Array() } },
+        { name: "submit", value: "Trimite" },
+      ],
+      B,
+    );
+    expect(text(made.body)).toBe(chromium);
+  });
+
   it("keeps text, files and their order byte for byte", async () => {
     const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x0d, 0x0a]);
     const made = multipartBody(
