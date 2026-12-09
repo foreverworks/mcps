@@ -8,7 +8,8 @@
     "audience": "romania",
     "maturity": "beta",
     "tagline": "Find Romanian passenger trains of every operator, plan journeys with changes, and see live delays.",
-    "inputs": {}
+    "inputs": {},
+    "remote": "https://mcp.foreverworks.com/romania-trains"
   },
   "keywords": [
     "mcp",

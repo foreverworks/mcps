@@ -8,7 +8,8 @@
     "audience": "romania",
     "maturity": "beta",
     "tagline": "Plan Bucharest metro, bus and tram journeys with real departures, transfers, exits and fares.",
-    "inputs": {}
+    "inputs": {},
+    "remote": "https://mcp.foreverworks.com/bucharest-transit"
   },
   "keywords": [
     "mcp",

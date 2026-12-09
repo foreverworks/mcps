@@ -13,6 +13,37 @@ timetables Informatică Feroviară (Infofer) publishes as open data on
 [data.gov.ro](https://data.gov.ro/organization/sc-informatica-feroviara-sa),
 and the delays from Infofer's public live map.
 
+## Use it hosted
+
+Nothing to install: the Romanian trains server is also hosted for anyone, free, with no account and
+no key, at
+
+```
+https://mcp.foreverworks.com/romania-trains
+```
+
+- **In Claude**: Settings, Connectors, Add custom connector. Give it a name,
+  paste the address and add it.
+- **In Claude Code**: `claude mcp add --transport http romania-trains https://mcp.foreverworks.com/romania-trains`.
+- **In other clients** that take a remote MCP server: add the address as a
+  Streamable HTTP server, with no authentication.
+
+The hosted server has every tool below: `health`, `operators`, `find_station`, `station_board`, `journeys`, `train` and `live_trains`.
+
+Three things to ask it there:
+
+- "How do I get from București Nord to Sibiu on 15 December, leaving after 6 in the morning? I don't mind one change."
+- "What trains leave Brașov for anywhere this evening, and which company runs each?"
+- "How late is train 1663 right now, and where is it?"
+
+The hosted server is rate-limited for each caller, so it suits a person working
+with an assistant, not bulk lookups: a call over the limit is refused with a 429
+and the seconds to wait. What it sends where, and the rules it is used under, are on the
+[privacy](https://foreverworks.github.io/mcps/privacy/) and
+[terms](https://foreverworks.github.io/mcps/terms/) pages; for a problem, see
+[support](https://foreverworks.github.io/mcps/support/). To install it
+yourself, read on.
+
 ## What you can ask
 
 - "How do I get from București Nord to Sibiu on 15 December, leaving after 6

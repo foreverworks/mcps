@@ -16,6 +16,39 @@ free official open data. The register and the statements are downloaded from
 built, a first build of about half an hour), so searches answer in
 milliseconds and work without asking anyone's permission.
 
+## Use it hosted
+
+Nothing to install: the Romanian companies server is also hosted for anyone, free, with no account and
+no key, at
+
+```
+https://mcp.foreverworks.com/romania-companies
+```
+
+- **In Claude**: Settings, Connectors, Add custom connector. Give it a name,
+  paste the address and add it.
+- **In Claude Code**: `claude mcp add --transport http romania-companies https://mcp.foreverworks.com/romania-companies`.
+- **In other clients** that take a remote MCP server: add the address as a
+  Streamable HTTP server, with no authentication.
+
+The hosted server has every tool below: `health`, `company`, `search_companies`, `find_person`, `financials`, `vat_status` and `find_caen`.
+
+The hosted server builds its register and statements from data.gov.ro's files when it first starts, and again if that copy is lost, which takes an hour or so: meanwhile `company` and `vat_status` answer from ANAF and the other tools say the register is still being built.
+
+Three things to ask it there:
+
+- "Who are the administrators of the company with CUI 14399840, and is it still active?"
+- "Show me the turnover, net result and employees of J40/372/2002 for every year since 2008, with the change from year to year."
+- "What is the CAEN code for software development, in the old and the new classification?"
+
+The hosted server is rate-limited for each caller, so it suits a person working
+with an assistant, not bulk lookups: a call over the limit is refused with a 429
+and the seconds to wait. What it sends where, and the rules it is used under, are on the
+[privacy](https://foreverworks.github.io/mcps/privacy/) and
+[terms](https://foreverworks.github.io/mcps/terms/) pages; for a problem, see
+[support](https://foreverworks.github.io/mcps/support/). To install it
+yourself, read on.
+
 ## What you can ask
 
 - "Who are the administrators of the company with CUI 14399840, and is it

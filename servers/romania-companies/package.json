@@ -8,7 +8,8 @@
     "audience": "romania",
     "maturity": "beta",
     "tagline": "Look up Romanian companies, the people who run them and every balance sheet since 2008.",
-    "inputs": {}
+    "inputs": {},
+    "remote": "https://mcp.foreverworks.com/romania-companies"
   },
   "keywords": [
     "mcp",

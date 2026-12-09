@@ -4,6 +4,37 @@ Ask your assistant how to get across Bucharest and get a real answer: which metr
 
 **You need** nothing: no account and no key. On its first run the server downloads the timetable (about 9 MB) and keeps it on disk; after that every answer comes from that copy, and it checks for a new timetable about once a week. Only `alerts` goes online when you call it.
 
+## Use it hosted
+
+Nothing to install: the Bucharest transit server is also hosted for anyone, free, with no account and
+no key, at
+
+```
+https://mcp.foreverworks.com/bucharest-transit
+```
+
+- **In Claude**: Settings, Connectors, Add custom connector. Give it a name,
+  paste the address and add it.
+- **In Claude Code**: `claude mcp add --transport http bucharest-transit https://mcp.foreverworks.com/bucharest-transit`.
+- **In other clients** that take a remote MCP server: add the address as a
+  Streamable HTTP server, with no authentication.
+
+The hosted server has every tool below: `route`, `find_station`, `station`, `line`, `departures`, `alerts` and `health`.
+
+Three things to ask it there:
+
+- "How do I get from Pipera to Tudor Arghezi right now, and how much is the ticket?"
+- "When is the last metro from Piața Victoriei tonight?"
+- "Is anything disrupted on M4 today?"
+
+The hosted server is rate-limited for each caller, so it suits a person working
+with an assistant, not bulk lookups: a call over the limit is refused with a 429
+and the seconds to wait. What it sends where, and the rules it is used under, are on the
+[privacy](https://foreverworks.github.io/mcps/privacy/) and
+[terms](https://foreverworks.github.io/mcps/terms/) pages; for a problem, see
+[support](https://foreverworks.github.io/mcps/support/). To install it
+yourself, read on.
+
 ## What you can ask
 
 - "How do I get from Pipera to Tudor Arghezi right now, and how much is the ticket?"
