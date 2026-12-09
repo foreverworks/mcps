@@ -45,6 +45,10 @@
       "source": "enable-banking"
     },
     {
+      "name": "foreverworks-esanatateamea",
+      "source": "esanatateamea"
+    },
+    {
       "name": "foreverworks-etoll",
       "source": "etoll"
     },
@@ -53,8 +57,16 @@
       "source": "google"
     },
     {
+      "name": "foreverworks-granola",
+      "source": "granola"
+    },
+    {
       "name": "foreverworks-home-assistant",
       "source": "home-assistant"
+    },
+    {
+      "name": "foreverworks-mobbin",
+      "source": "mobbin"
     },
     {
       "name": "foreverworks-notion",
