@@ -345,6 +345,9 @@ proforma; nothing `money` is reachable from it.
 - **It does not send e-Factura.** Sending an invoice to ANAF is a separate act;
   the [`anaf-efactura`](../anaf-efactura) server does it.
 - **Delivery notes are out of scope**, and so is an invoice made from one.
+- **No webhooks.** An MCP server answers the calls a client makes; it has no
+  address for Oblio to notify when a document changes. Ask `list_invoices`
+  for the invoices issued since a date, each with its payments, instead.
 - **Some documented Oblio fields are left out on purpose**:
 
 | Oblio field | Why not |
