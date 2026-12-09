@@ -27,6 +27,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find a station",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -47,6 +48,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -114,6 +116,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Journeys between two stations",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -159,6 +162,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Live delays of trains running now",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -179,6 +183,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Train operators",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -239,6 +244,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Departures or arrivals at a station",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -272,6 +278,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "A train's route and calendar",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

@@ -20,6 +20,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Begin login",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -51,6 +52,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Complete login",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -80,6 +82,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Download medical document",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -106,6 +109,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Emergency summary",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -126,6 +130,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Insurance",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -155,6 +160,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Medical document",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -175,6 +181,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -219,6 +226,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Appointments",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -266,6 +274,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Medical documents",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -295,6 +304,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Prescriptions",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -337,6 +347,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Reimbursed services",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -357,6 +368,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Logout",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -383,6 +395,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Session status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

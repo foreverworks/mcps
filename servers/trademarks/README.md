@@ -31,6 +31,12 @@ https://mcp.foreverworks.com/trademarks
 
 The hosted server has the search side: `health`, `search_marks` and `get_mark`, for the US register. It does not search the EU register, which needs credentials of its own (every search says so), and it has no `mark_history`, `mark_documents` or `download_mark_documents`, which need a USPTO TSDR API key of your own: for those, install it yourself.
 
+Three things to ask it there:
+
+- "Is Turnip already a US trademark for software?"
+- "Search Blue Night in classes 9 and 42, dead marks included, and show me what sounds alike."
+- "Open the closest live match: who owns it, and what goods does it cover?"
+
 The hosted server is rate-limited for each caller, so it suits a person working
 with an assistant, not bulk lookups: a call over the limit is refused with a 429
 and the seconds to wait. Marks are searched at USPTO's own trademark search, one request per search. What it sends where, and the rules it is used under, are on the

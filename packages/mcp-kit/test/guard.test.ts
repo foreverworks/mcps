@@ -124,6 +124,20 @@ describe("guard", () => {
     expect(hints).toEqual({ label_it: [true, true], send_it: [false, true], local_it: [true, false] });
   });
 
+  it("says a tool's title in its annotations too, unless the tool wrote its own there", async () => {
+    const server = new McpServer({ name: "t", version: "0" });
+    const guarded = guard(server, { service: "svc", policy: { titled: { access: "read" }, own: { access: "read" }, bare: { access: "read" } }, log: () => {} });
+    guarded.registerTool("titled", { title: "Read a rate", description: "reads", inputSchema: {} }, handled(async () => "ok"));
+    guarded.registerTool("own", { title: "Top level", description: "reads", inputSchema: {}, annotations: { title: "Its own" } }, handled(async () => "ok"));
+    guarded.registerTool("bare", { description: "reads", inputSchema: {} }, handled(async () => "ok"));
+    const [x, y] = InMemoryTransport.createLinkedPair();
+    await server.connect(x as Transport);
+    const client = new Client({ name: "c", version: "0" });
+    await client.connect(y as Transport);
+    const titles = Object.fromEntries((await client.listTools()).tools.map((t) => [t.name, [t.title, t.annotations?.title]]));
+    expect(titles).toEqual({ titled: ["Read a rate", "Read a rate"], own: ["Top level", "Its own"], bare: [undefined, undefined] });
+  });
+
   it("names the writes a policy declares idempotent, for the test each one needs", () => {
     expect(idempotentWrites({ b: { access: "write", idempotent: true }, a: { access: "write", idempotent: true }, c: { access: "write" }, d: { access: "read" } })).toEqual(["a", "b"]);
   });

@@ -66,6 +66,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Add a chart",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -116,6 +117,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Comment on a file",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -198,6 +200,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Agenda",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -286,6 +289,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Append rows",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -336,6 +340,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Append to a Google Doc",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -423,6 +428,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Append rows after a table",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -509,6 +515,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Apply Docs API requests",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -590,6 +597,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Apply Slides API requests",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -639,6 +647,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Apply Sheets API requests",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -688,6 +697,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Begin a Google consent",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -746,6 +756,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Clear cell values",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -775,6 +786,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Complete a Google consent",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -820,6 +832,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Complete task",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -861,6 +874,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Copy a file",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -906,6 +920,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Copy a sheet to another spreadsheet",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1003,6 +1018,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create a deck from an outline",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1052,6 +1068,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create a Google Doc",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1146,6 +1163,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create draft",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1276,6 +1294,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create event",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1349,6 +1368,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create filter",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1377,6 +1397,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create a folder",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1435,6 +1456,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create label",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1479,6 +1501,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create a blank deck",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1547,6 +1570,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create a spreadsheet",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1602,6 +1626,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create task",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1636,6 +1661,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create task list",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1681,6 +1707,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Delete a comment or reply",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1714,6 +1741,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Delete draft",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1773,6 +1801,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Delete event",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1806,6 +1835,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Delete filter",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1840,6 +1870,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Delete label",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1871,6 +1902,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Describe one file",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1951,6 +1983,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Download a file from Drive",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2026,6 +2059,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Save an old revision",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2060,6 +2094,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "What changed since the cursor",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2148,6 +2183,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Search the text of Drive files in the replica",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2223,6 +2259,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Pack Drive files from the replica into one archive",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2302,6 +2339,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read the text of many Drive files at once",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2322,6 +2360,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "How fresh the Drive replica is",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2372,6 +2411,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Size, checksums and state of Drive files",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2438,6 +2478,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List a whole folder tree from the Drive replica",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2489,6 +2530,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Edit a comment or reply",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -2556,6 +2598,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Replace a section of a Google Doc",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -2600,6 +2643,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Docs, Sheets and Slides API reference",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2654,6 +2698,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Fill {{tags}} in a deck",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -2709,6 +2754,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Search Drive",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2780,6 +2826,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find text in a Google Doc",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -2839,6 +2886,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find people",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3010,6 +3058,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find time",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3166,6 +3215,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Format a range",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -3275,6 +3325,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Forward",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -3349,6 +3400,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Free/busy",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3395,6 +3447,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Download attachment",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3496,6 +3549,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read a Google Doc's structure",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3538,6 +3592,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get draft",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3577,6 +3632,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get event",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3619,6 +3675,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get message",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3668,6 +3725,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get messages",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3738,6 +3796,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read a deck's structure",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3819,6 +3878,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read a spreadsheet's structure",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3861,6 +3921,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get thread",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3905,6 +3966,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Slide thumbnails",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -3949,6 +4011,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get transcript",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4038,6 +4101,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read cell values",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4096,6 +4160,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Harvest attachments for a query",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4122,6 +4187,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4197,6 +4263,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Link existing text cells",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -4217,6 +4284,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List accounts",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4243,6 +4311,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List calendars",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4296,6 +4365,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List a file's comments",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4337,6 +4407,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List drafts",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4363,6 +4434,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List filters",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4404,6 +4476,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List a folder",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4446,6 +4519,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List history",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4472,6 +4546,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List labels",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4506,6 +4581,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List a deck's layouts",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4559,6 +4635,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List meetings",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4593,6 +4670,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Who has access to a file",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4627,6 +4705,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List a file's revisions",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4661,6 +4740,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List a spreadsheet's sheets",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4687,6 +4767,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List task lists",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4739,6 +4820,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List tasks",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -4787,6 +4869,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Mark as spam",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -4849,6 +4932,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Modify labels",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -4912,6 +4996,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Modify labels on every match",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -4962,6 +5047,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Move files",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5015,6 +5101,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Move task",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5043,6 +5130,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Path of an id",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5077,6 +5165,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read a deck",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5121,6 +5210,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read a Google Doc",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5171,6 +5261,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read a Google Doc",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5229,6 +5320,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read rows",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5280,6 +5372,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read formulas and linked cells",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5321,6 +5414,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Remove someone's access",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5358,6 +5452,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Rename a file",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5472,6 +5567,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Reply",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5526,6 +5622,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Reply to, resolve or reopen a comment",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5554,6 +5651,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Resolve a path to an id",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5613,6 +5711,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Respond to invite",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5665,6 +5764,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find developer metadata",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5708,6 +5808,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Search threads",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5741,6 +5842,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Send draft",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5835,6 +5937,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Send message",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5880,6 +5983,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Sender breakdown",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -5971,6 +6075,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Share a file",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -5991,6 +6096,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Mint a change cursor",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -6039,6 +6145,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Trash",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -6070,6 +6177,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Move to trash",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6118,6 +6226,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Not spam",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -6166,6 +6275,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Untrash",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -6197,6 +6307,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Restore from trash",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6295,6 +6406,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Update draft",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6430,6 +6542,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Update event",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6493,6 +6606,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Update label",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6559,6 +6673,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Change someone's access",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6612,6 +6727,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Keep or publish a revision",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6664,6 +6780,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Update task",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -6765,6 +6882,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Write cell values",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6833,6 +6951,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Upload a file to Drive",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6927,6 +7046,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Upsert rows by key",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -6985,6 +7105,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Write a range",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,

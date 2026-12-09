@@ -78,8 +78,15 @@ const accountOf = (args: ToolArgs): string | null => {
  * default out loud. Directories check for them (OpenAI's asks for
  * `readOnlyHint`, `destructiveHint` and `openWorldHint` on every tool), and a
  * client that reads a missing hint differently from the spec cannot guess.
+ *
+ * The tool's `title` is said here too, as `annotations.title`, unless the tool
+ * wrote one of its own there. The spec has carried a title in both places since
+ * 2025-06-18, clients read one or the other, and Anthropic's connector review
+ * asks for a title on every tool, so a tool written with the top-level one
+ * alone still shows a person a name instead of its identifier.
  */
-export const annotationsFor = (rule: ToolRule, own: Readonly<Record<string, unknown>> | undefined): Readonly<Record<string, unknown>> => ({
+export const annotationsFor = (rule: ToolRule, own: Readonly<Record<string, unknown>> | undefined, title?: unknown): Readonly<Record<string, unknown>> => ({
+  ...(typeof title === "string" && title.length > 0 ? { title } : {}),
   openWorldHint: true,
   ...own,
   readOnlyHint: rule.access === "read",
@@ -508,7 +515,7 @@ export const guard = (server: McpServer, options: GuardOptions): McpServer => {
         const outputSchema = strictInput(config.outputSchema);
         const guardedConfig = {
           ...config,
-          annotations: annotationsFor(rule, config.annotations),
+          annotations: annotationsFor(rule, config.annotations, config["title"]),
           _meta: metaFor(rule, settled.settings, config._meta),
           description: `${config.description ?? ""}${noteFor(rule, settled.settings)}`,
           inputSchema: strictInput(config.inputSchema),

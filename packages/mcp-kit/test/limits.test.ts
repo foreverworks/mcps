@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { admit, DEFAULT_LIMITS, egressFrom, hostAllowed, isFull, limitsFrom, take, type Bucket } from "../src/serve/limits.js";
+import { admit, DEFAULT_LIMITS, egressFrom, hostAllowed, isFull, limitsFrom, sharedRateFrom, take, type Bucket } from "../src/serve/limits.js";
 import { mergePolicies } from "../src/policy.js";
 
 describe("take", () => {
@@ -69,6 +69,12 @@ describe("limitsFrom", () => {
       ratePerSec: 5,
       burst: 20,
     });
+  });
+
+  it("reads a shared range's rate, the default rate when unset", () => {
+    expect(sharedRateFrom({})).toEqual({ ratePerSec: DEFAULT_LIMITS.ratePerSec, burst: DEFAULT_LIMITS.burst });
+    expect(sharedRateFrom({ MCP_HTTP_SHARED_RATE: "50/500" })).toEqual({ ratePerSec: 50, burst: 500 });
+    expect(() => sharedRateFrom({ MCP_HTTP_SHARED_RATE: "0/10" })).toThrow(/MCP_HTTP_SHARED_RATE/);
   });
 
   it("refuses nonsense rather than running unlimited", () => {

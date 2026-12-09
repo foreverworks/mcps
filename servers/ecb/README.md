@@ -31,6 +31,12 @@ https://mcp.foreverworks.com/ecb
 
 The hosted server has every tool below: `health`, `rate`, `convert` and `rates`.
 
+Three things to ask it there:
+
+- "What was the ECB's euro to dollar rate on 14 March 2025?"
+- "Convert 1,250.50 GBP to US dollars at the ECB's rates for 3 October 2025, and show me the rates you used."
+- "Give me the ECB's USD and JPY rates for every working day of September 2025."
+
 The hosted server is rate-limited for each caller, so it suits a person working
 with an assistant, not bulk lookups: a call over the limit is refused with a 429
 and the seconds to wait. What it sends where, and the rules it is used under, are on the

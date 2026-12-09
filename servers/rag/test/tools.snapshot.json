@@ -37,6 +37,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create a collection",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -67,6 +68,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Drop a collection",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -116,6 +118,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read around a hit",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -136,6 +139,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -203,6 +207,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Index a file or folder",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -223,6 +228,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List collections",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -269,6 +275,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List indexed sources",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -318,6 +325,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read an indexed document",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -354,6 +362,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Remove a source",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -455,6 +464,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Search",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -512,6 +522,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find similar documents",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -563,6 +574,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Freeze collections for comparison",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,

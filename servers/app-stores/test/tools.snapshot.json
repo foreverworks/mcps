@@ -32,6 +32,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get a TestFlight crash log",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -52,6 +53,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -121,6 +123,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List App Store reviews",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -165,6 +168,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List Google Play reviews",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -212,6 +216,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List TestFlight feedback",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -254,6 +259,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Reply to an App Store review",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -302,6 +308,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Reply to a Google Play review",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,

@@ -1,4 +1,4 @@
-import { isIPv4, isIPv6 } from "node:net";
+import { isIP, isIPv4, isIPv6 } from "node:net";
 
 import type { ToolPolicy } from "../policy.js";
 import { ceilingRefusing, type GuardSettings } from "./confirm.js";
@@ -154,9 +154,79 @@ const addressKey = (text: string): string | undefined => {
  * (`CF-Connecting-IP`) reads the same. A value that is not an address falls
  * back to the connection's.
  */
-export const callerKey = (header: string | readonly string[] | undefined, socketAddress: string | undefined): string => {
+export const callerKey = (header: string | readonly string[] | undefined, socketAddress: string | undefined): string =>
+  addressKey(callerAddress(header, socketAddress) ?? "") ?? "unknown";
+
+/** The caller's address as callerKey reads it (the header's last one, else the connection's), bare; undefined when neither is an address. */
+const callerAddress = (header: string | readonly string[] | undefined, socketAddress: string | undefined): string | undefined => {
   const value = typeof header === "string" ? header : (header ?? []).join(",");
-  return addressKey(value.split(",").at(-1) ?? "") ?? addressKey(socketAddress ?? "") ?? "unknown";
+  return [value.split(",").at(-1) ?? "", socketAddress ?? ""].map((text) => bare(text.trim())).find((address) => isIP(address) !== 0);
+};
+
+/**
+ * A range of addresses that many people's requests come from together: a
+ * platform that calls MCP servers from its own machines on behalf of its
+ * users. Claude is one (claude.ai, Claude Desktop and the mobile apps reach a
+ * remote connector from Anthropic's published outbound ranges,
+ * 160.79.104.0/21 and 153.61.208.0/20 in December 2026), ChatGPT another. Counted by address, every user of such a platform
+ * would share one caller's small limit, and one busy afternoon would refuse
+ * them all; so a caller in a shared range counts under the range, at a rate
+ * set for everyone behind it (MCP_HTTP_SHARED_RATE).
+ *
+ * `first` and `prefix` are over 128 bits, an IPv4 range as the IPv4-mapped
+ * IPv6 one, so one comparison serves both families.
+ */
+export type SharedRange = { readonly text: string; readonly first: bigint; readonly prefix: number };
+
+/** An address as 128 bits; an IPv4 one as its IPv4-mapped IPv6 form (::ffff:a.b.c.d). Undefined for anything that is not an address. */
+const addressBits = (text: string): bigint | undefined => {
+  const address = bare(text.trim());
+  if (isIPv4(address)) return (0xffffn << 32n) | address.split(".").reduce((acc, octet) => (acc << 8n) | BigInt(Number(octet)), 0n);
+  if (!isIPv6(address)) return undefined;
+  return hextets(address).reduce((acc, group) => (acc << 16n) | BigInt(group), 0n);
+};
+
+/** The bits of an address a range compares: the first `prefix` of 128. */
+const network = (bits: bigint, prefix: number): bigint => (prefix === 0 ? 0n : bits >> BigInt(128 - prefix));
+
+/**
+ * MCP_HTTP_SHARED_EGRESS: ranges in CIDR form (`160.79.104.0/21`,
+ * `2001:db8::/32`), separated by commas. An entry that is not one, or whose
+ * address has bits set past its prefix (a typo for another range, most often),
+ * is a process that must not start. An IPv4 caller is compared as its
+ * IPv4-mapped address, so `::/0` takes every caller, of either family.
+ */
+export const sharedRangesFrom = (raw: string): readonly SharedRange[] => {
+  const entries = raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  if (entries.length === 0) throw new Error(`MCP_HTTP_SHARED_EGRESS "${raw}" names no range`);
+  return entries.map((entry) => {
+    const [address = "", length = "", ...rest] = entry.split("/");
+    // The address exactly as written: no brackets, port, zone or space, which a caller's address may carry and a range may not.
+    const bits = isIP(address) === 0 || address.includes("%") ? undefined : addressBits(address);
+    const v4 = isIPv4(address);
+    const max = v4 ? 32 : 128;
+    if (bits === undefined || rest.length > 0 || !/^\d{1,3}$/.test(length) || Number(length) > max) {
+      throw new Error(`MCP_HTTP_SHARED_EGRESS entry "${entry}" is not a range: write it as an address and a prefix length, 192.0.2.0/24 or 2001:db8::/32`);
+    }
+    const prefix = Number(length) + (v4 ? 96 : 0);
+    if ((prefix === 0 ? 0n : network(bits, prefix) << BigInt(128 - prefix)) !== bits) {
+      throw new Error(`MCP_HTTP_SHARED_EGRESS entry "${entry}" has bits set past its /${length}: write the range's first address`);
+    }
+    return { text: entry, first: bits, prefix };
+  });
+};
+
+/** The shared range a caller's address is in (read as callerKey reads it), if any. */
+export const sharedRangeOf = (
+  header: string | readonly string[] | undefined,
+  socketAddress: string | undefined,
+  ranges: readonly SharedRange[],
+): SharedRange | undefined => {
+  const bits = addressBits(callerAddress(header, socketAddress) ?? "");
+  return bits === undefined ? undefined : ranges.find((range) => network(bits, range.prefix) === network(range.first, range.prefix));
 };
 
 /**

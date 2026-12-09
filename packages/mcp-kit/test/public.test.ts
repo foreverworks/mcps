@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_SETTINGS } from "../src/serve/confirm.js";
 import { allowedHostsFrom } from "../src/serve/bind.js";
-import { beyondRead, callerKey, checkPublic, clientIpHeaderFrom, hostAccepted, publicHostsFrom } from "../src/serve/public.js";
+import { beyondRead, callerKey, checkPublic, clientIpHeaderFrom, hostAccepted, publicHostsFrom, sharedRangeOf, sharedRangesFrom } from "../src/serve/public.js";
 import type { ToolPolicy } from "../src/policy.js";
 
 describe("publicHostsFrom", () => {
@@ -142,5 +142,47 @@ describe("a public server's tools", () => {
     expect(beyondRead(mixed, { ...DEFAULT_SETTINGS, maxAccess: "read" })).toEqual([]);
     expect(beyondRead(mixed, { ...DEFAULT_SETTINGS, clientMaxAccess: { public: "read" } })).toEqual([]);
     expect(beyondRead(mixed, { ...DEFAULT_SETTINGS, clientMaxAccess: { someone: "read" } })).toEqual(["label (write)", "pay (money)"]);
+  });
+});
+
+describe("sharedRangesFrom and sharedRangeOf", () => {
+  // One of Anthropic's published outbound ranges for Claude's remote connectors, the case this exists for.
+  const ranges = sharedRangesFrom("160.79.104.0/21, 2001:db8:a0::/48");
+
+  it("finds the range an IPv4 caller is in, at either end of it, and nothing just outside", () => {
+    expect(sharedRangeOf("160.79.104.0", undefined, ranges)?.text).toBe("160.79.104.0/21");
+    expect(sharedRangeOf("160.79.111.255", undefined, ranges)?.text).toBe("160.79.104.0/21");
+    expect(sharedRangeOf("160.79.112.0", undefined, ranges)).toBeUndefined();
+    expect(sharedRangeOf("160.79.103.255", undefined, ranges)).toBeUndefined();
+  });
+
+  it("reads the caller's address as callerKey does: the header's last one, a mapped IPv4 one, else the connection's", () => {
+    expect(sharedRangeOf("160.79.105.4, 198.51.100.7", "127.0.0.1", ranges)).toBeUndefined();
+    expect(sharedRangeOf("198.51.100.7, 160.79.105.4", "127.0.0.1", ranges)?.text).toBe("160.79.104.0/21");
+    expect(sharedRangeOf("::ffff:160.79.105.4", undefined, ranges)?.text).toBe("160.79.104.0/21");
+    expect(sharedRangeOf("not an address", "160.79.105.4", ranges)?.text).toBe("160.79.104.0/21");
+    expect(sharedRangeOf("[2001:db8:a0:7::1]:443", undefined, ranges)?.text).toBe("2001:db8:a0::/48");
+    expect(sharedRangeOf("2001:db8:a1::1", undefined, ranges)).toBeUndefined();
+  });
+
+  it("refuses an entry that is not a range, or that names an address inside one instead of its first", () => {
+    expect(() => sharedRangesFrom(" , ")).toThrow(/names no range/);
+    expect(() => sharedRangesFrom("160.79.104.0")).toThrow(/is not a range/);
+    expect(() => sharedRangesFrom("160.79.104.0/33")).toThrow(/is not a range/);
+    expect(() => sharedRangesFrom("anthropic.com/21")).toThrow(/is not a range/);
+    expect(() => sharedRangesFrom("160.79.105.0/21")).toThrow(/bits set past its \/21/);
+    expect(() => sharedRangesFrom("160.79.104.0 /21")).toThrow(/is not a range/);
+    expect(() => sharedRangesFrom("1.2.3.0:80/24")).toThrow(/is not a range/);
+    expect(() => sharedRangesFrom("[2001:db8::]/32")).toThrow(/is not a range/);
+    expect(() => sharedRangesFrom("2001:db8::%eth0/32")).toThrow(/is not a range/);
+    expect(sharedRangesFrom("0.0.0.0/0, ::/0").map((r) => r.text)).toEqual(["0.0.0.0/0", "::/0"]);
+  });
+
+  it("matches the edges: a /0 of either family, and an IPv4-mapped IPv6 range", () => {
+    expect(sharedRangeOf("203.0.113.5", undefined, sharedRangesFrom("0.0.0.0/0"))?.text).toBe("0.0.0.0/0");
+    expect(sharedRangeOf("2001:db8::1", undefined, sharedRangesFrom("0.0.0.0/0"))).toBeUndefined();
+    expect(sharedRangeOf("203.0.113.5", undefined, sharedRangesFrom("::/0"))?.text).toBe("::/0");
+    expect(sharedRangeOf("192.0.2.77", undefined, sharedRangesFrom("::ffff:192.0.2.0/120"))?.text).toBe("::ffff:192.0.2.0/120");
+    expect(sharedRangeOf("192.0.3.1", undefined, sharedRangesFrom("::ffff:192.0.2.0/120"))).toBeUndefined();
   });
 });

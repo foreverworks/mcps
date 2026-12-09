@@ -97,6 +97,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Save a mark's documents as a PDF",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -252,6 +253,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "One trade mark's details",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -613,6 +615,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -722,6 +725,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "A mark's documents",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -874,6 +878,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "A mark's status history",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1248,6 +1253,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Search trademark registers for a name",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

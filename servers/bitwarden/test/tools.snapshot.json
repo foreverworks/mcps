@@ -47,6 +47,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Sign in with a passkey",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -119,6 +120,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Check a password against breaches",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -209,6 +211,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create login",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -299,6 +302,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create secure note",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -408,6 +412,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Create passkey",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -442,6 +447,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Delete passkey",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -481,6 +487,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find logins",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -516,6 +523,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get field",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -544,6 +552,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get login",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -577,6 +586,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get password",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -597,6 +607,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -649,6 +660,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Import passkeys",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
@@ -688,6 +700,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List passkeys",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -769,6 +782,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Move item",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -789,6 +803,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Sync",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -817,6 +832,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Current 2FA code",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -920,6 +936,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Update login or secure note",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,

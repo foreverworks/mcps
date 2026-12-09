@@ -266,6 +266,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Ask Jev",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -752,6 +753,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Ask Jev over many states",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -772,6 +774,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

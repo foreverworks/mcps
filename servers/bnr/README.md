@@ -28,6 +28,12 @@ https://mcp.foreverworks.com/bnr
 
 The hosted server has every tool below: `health`, `rate`, `convert`, `rates` and `annual_average`.
 
+Three things to ask it there:
+
+- "What was BNR's euro rate on 14 March 2025?"
+- "Convert an invoice of 1,250.50 EUR dated 3 October 2026 to lei, at the last rate BNR published before that date."
+- "Which annual average USD rate goes into my D212 for 2025?"
+
 The hosted server is rate-limited for each caller, so it suits a person working
 with an assistant, not bulk lookups: a call over the limit is refused with a 429
 and the seconds to wait. What it sends where, and the rules it is used under, are on the

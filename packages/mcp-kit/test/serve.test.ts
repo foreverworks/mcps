@@ -94,6 +94,9 @@ describe("listenFrom", () => {
 
   it("refuses a client address header on a server with tokens, where the token tells callers apart", () => {
     expect(() => listenFrom({ MCP_HTTP_PORT: "3000", MCP_HTTP_TOKEN_FILE: "/t", MCP_HTTP_CLIENT_IP_HEADER: "x-forwarded-for" })).toThrow(/without MCP_HTTP_PUBLIC_HOSTS/);
+    expect(() => listenFrom({ MCP_HTTP_PORT: "3000", MCP_HTTP_TOKEN_FILE: "/t", MCP_HTTP_SHARED_EGRESS: "160.79.104.0/21" })).toThrow(/MCP_HTTP_SHARED_EGRESS is set without MCP_HTTP_PUBLIC_HOSTS/);
+    expect(() => listenFrom({ MCP_HTTP_PORT: "3000", MCP_HTTP_PUBLIC_HOSTS: "rates.example.com", MCP_HTTP_SHARED_RATE: "50/500" })).toThrow(/without MCP_HTTP_SHARED_EGRESS/);
+    expect(() => listenFrom({ MCP_HTTP_PORT: "3000", MCP_HTTP_PUBLIC_HOSTS: "rates.example.com", MCP_HTTP_SHARED_EGRESS: "160.79.105.0/21" })).toThrow(/bits set past/);
   });
 
   it("takes an empty public host list as unset, as every variable", () => {
@@ -481,7 +484,15 @@ describe("serve over http, public", () => {
       content: [{ type: "text" as const, text: "pong" }],
     }));
   };
-  const env = { MCP_HTTP_PORT: "0", MCP_HTTP_PUBLIC_HOSTS: "rates.example.com", MCP_HTTP_CLIENT_IP_HEADER: "x-forwarded-for", MCP_HTTP_RATE: "1/8" };
+  const env = {
+    MCP_HTTP_PORT: "0",
+    MCP_HTTP_PUBLIC_HOSTS: "rates.example.com",
+    MCP_HTTP_CLIENT_IP_HEADER: "x-forwarded-for",
+    MCP_HTTP_RATE: "1/8",
+    MCP_HTTP_SHARED_EGRESS: "160.79.104.0/21",
+    // A burst of 30 that barely refills, so the test reads an empty bucket however slow the machine.
+    MCP_HTTP_SHARED_RATE: "0.01/30",
+  };
   let served: Served;
   let url: URL;
   const audit: string[] = [];
@@ -541,6 +552,18 @@ describe("serve over http, public", () => {
     // The proxy appended 198.51.100.7 to what the caller sent: the same caller, whatever it wrote before.
     expect(await post("203.0.113.99, 198.51.100.7")).toBe(429);
     expect(await post("198.51.100.8")).toBe(200);
+  });
+
+  it("counts every caller in a shared range together, at the range's rate, apart from other callers", async () => {
+    // Claude's users all call from Anthropic's range: 20 of them at once, more than one address's burst of 8, all pass.
+    const claudeUsers = await Promise.all(Array.from({ length: 20 }, (_, i) => post(`160.79.${104 + (i % 8)}.${10 + i}`)));
+    expect(claudeUsers.every((status) => status === 200)).toBe(true);
+    // The range is one bucket: its burst of 30 spent, the next caller anywhere in it waits.
+    const more = await Promise.all(Array.from({ length: 15 }, () => post("160.79.111.200")));
+    expect(more).toContain(429);
+    expect(await post("160.79.106.1")).toBe(429);
+    // An address outside the range keeps its own limit, untouched by the range's.
+    expect(await post("198.51.100.40")).toBe(200);
   });
 
   it("refuses a GET and a CORS preflight, with no CORS headers", async () => {

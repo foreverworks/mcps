@@ -35,6 +35,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Disruptions on the network now",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -94,6 +95,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Next departures from a stop",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -139,6 +141,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find a station or stop",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -159,6 +162,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -193,6 +197,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "A line's stops and how often it runs",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -267,6 +272,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Plan a journey across Bucharest",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -301,6 +307,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "A station's lines, exits and first and last trains",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

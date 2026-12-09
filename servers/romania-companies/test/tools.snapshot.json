@@ -25,6 +25,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Look up a company",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -65,6 +66,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Financial history",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -102,6 +104,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Find a CAEN class",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -158,6 +161,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Companies run by a person",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -178,6 +182,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -256,6 +261,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Search companies",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -295,6 +301,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "VAT status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

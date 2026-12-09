@@ -147,6 +147,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Run an action",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -304,6 +305,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Run an action, with the user's approval",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -345,6 +347,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get states",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -365,6 +368,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -430,6 +434,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "State history",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -457,6 +462,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List actions",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -488,6 +494,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List areas",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -532,6 +539,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List entities",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -584,6 +592,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Logbook",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -622,6 +631,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Render a template",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

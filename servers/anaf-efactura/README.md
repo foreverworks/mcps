@@ -36,6 +36,12 @@ https://mcp.foreverworks.com/anaf-efactura
 
 The hosted server has only what needs no ANAF account: `health`, `lookup_company` (ANAF's VAT registry), `build_invoice`, `validate_invoice`, `invoice_pdf`, `parse_invoice` and `verify_signature`. It files nothing and cannot read any company's invoices: for those, install it yourself with your own ANAF grant. A hosted server cannot read files from your computer, so `build_invoice` and `invoice_pdf` give the file back attached to the answer, and the tools that take an invoice (`validate_invoice`, `invoice_pdf`, `parse_invoice`) take its XML as text: `xml` is the document itself, up to 1,048,576 characters. `verify_signature` takes the invoice and ANAF's seal the same way, as the XML text of `xml` and `signature`. Because the server hashes the text it receives, it cannot tell you the text was retyped wrongly: every answer gives the `sha256` and size of what arrived (`file`, or `source` for a seal), so compare them with your source file. A seal covers the invoice's exact bytes, so check that hash before you trust a failed `verify_signature`. A path or base64 is not taken here.
 
+Three things to ask it there:
+
+- "Is RO87654329 a VAT payer, and does it apply VAT on collection?"
+- "Here is an e-Factura XML: have ANAF validate it and tell me what is wrong."
+- "Build an invoice from Furnizor SRL to Client SRL for 10 hours of consulting at 500 RON an hour plus 21% VAT, and give me its PDF."
+
 The hosted server is rate-limited for each caller, so it suits a person working
 with an assistant, not bulk lookups: a call over the limit is refused with a 429
 and the seconds to wait. The CIFs and invoice XML you send go to ANAF's public services. What it sends where, and the rules it is used under, are on the

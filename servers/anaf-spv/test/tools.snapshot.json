@@ -36,6 +36,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Wait for a request's reply",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -66,6 +67,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Complete sign-in",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -110,6 +112,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "A filing's status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -144,6 +147,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Download a message",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -164,6 +168,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -190,6 +195,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Document types",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -246,6 +252,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List messages",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -277,6 +284,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Sign in",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -297,6 +305,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Sign out",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -338,6 +347,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "When SPV posted documents",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -406,6 +416,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Request a document",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -432,6 +443,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Session status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -501,6 +513,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Write to ANAF (contact form)",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -557,6 +570,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "File a declaration",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -609,6 +623,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Save every new message",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -676,6 +691,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Validate a declaration",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

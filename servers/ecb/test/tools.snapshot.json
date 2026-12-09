@@ -147,6 +147,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Convert between currencies at the ECB rate",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -203,6 +204,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -284,6 +286,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "ECB rate on a day",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -414,6 +417,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "ECB rates: every currency on a day, or a window",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

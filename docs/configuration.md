@@ -50,6 +50,8 @@ Read by `@foreverworks/mcp-kit`, so by every server.
 | `MCP_HTTP_TOKEN_CLIENT` | `default` | The client name for `MCP_HTTP_TOKEN_FILE`. |
 | `MCP_HTTP_PUBLIC_HOSTS` | | Instead of tokens: serve anyone, with no sign-in, as these public host names (`rates.example.com`), separated by commas, each with `:<port>` if clients reach it on a port other than 443. Only for a server whose tools all read; [below](#a-public-server-with-no-sign-in). |
 | `MCP_HTTP_CLIENT_IP_HEADER` | unset: the connection's address | With `MCP_HTTP_PUBLIC_HOSTS`: the header your proxy puts each caller's address in (`cf-connecting-ip`, `x-forwarded-for`), so each address has its own rate limit. |
+| `MCP_HTTP_SHARED_EGRESS` | | With `MCP_HTTP_PUBLIC_HOSTS`: address ranges in CIDR form, separated by commas, that a platform calls from on behalf of all its users (Claude's: `160.79.104.0/21,153.61.208.0/20`). Each range has its own bucket. Every caller in one range counts under one limit, `MCP_HTTP_SHARED_RATE`, instead of one address's; [below](#a-public-server-with-no-sign-in). |
+| `MCP_HTTP_SHARED_RATE` | `MCP_HTTP_RATE`'s default, `20/200` | `<per second>/<burst>` for each range in `MCP_HTTP_SHARED_EGRESS`, for all its callers together. |
 
 Over HTTP one of the two token settings, or `MCP_HTTP_PUBLIC_HOSTS`, is
 required, and the directory wins when both token settings are set. Without
@@ -125,9 +127,23 @@ MCP_HTTP_CLIENT_IP_HEADER=cf-connecting-ip npx -y @foreverworks/mcp-bnr
   header your proxy sets in `MCP_HTTP_CLIENT_IP_HEADER`: its last address is
   taken, the one the proxy added, so `x-forwarded-for` works when the proxy
   appends to it. Without it every request seems to come from the proxy, and
-  all callers share one limit. An IPv6 caller counts as its /64. ChatGPT and
-  Claude call from their own servers, so many of their users share a few
-  addresses: keep the rate generous.
+  all callers share one limit. An IPv6 caller counts as its /64.
+- **A platform's users count together, not as one address.** Claude calls a
+  remote connector from Anthropic's servers, from its published outbound
+  ranges (`160.79.104.0/21` and `153.61.208.0/20` in December 2026, listed at
+  https://platform.claude.com/docs/en/api/ip-addresses), for every one of its users (claude.ai, Desktop and the
+  mobile apps alike), so a per-address limit would hold them all to one
+  person's share. Name such ranges in `MCP_HTTP_SHARED_EGRESS`: every caller
+  in one range then has the range's limit, `MCP_HTTP_SHARED_RATE` (by default
+  the rate a token shared by many sessions gets), and callers outside keep
+  their own. It is one cap for the whole range, not a rate per address in
+  it: raise `MCP_HTTP_SHARED_RATE` if the platform's users outgrow it. Being
+  in a range is read from the same header as the address, so a caller who can
+  write that header can spend a platform's allowance: the proxy must set it
+  (or append to it) on every request, and nothing but the proxy may reach the
+  server. An IPv4 caller is compared as its IPv4-mapped IPv6 address, so
+  `::/0` would take every caller. Check the platform's documentation for its current ranges;
+  ChatGPT's change more often than Claude's.
 - **Nothing identifies a caller in the log.** Every audit line names the
   client `public`, never an address.
 - **Not with tokens, and not with `MCP_FILE_ROOTS`**: with no sign-in, anyone

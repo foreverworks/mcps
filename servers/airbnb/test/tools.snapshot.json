@@ -106,6 +106,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -678,6 +679,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Read an Airbnb listing",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1089,6 +1091,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Search Airbnb stays",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

@@ -10,6 +10,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Begin login",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -40,6 +41,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Cancel order",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -69,6 +71,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Complete login",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -99,6 +102,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Download invoice",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -129,6 +133,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get order",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -149,6 +154,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -195,6 +201,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List invoices",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -244,6 +251,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List tolls",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -264,6 +272,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List vehicles",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -284,6 +293,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Logout",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -304,6 +314,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Notifications",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -340,6 +351,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Place order",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -376,6 +388,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Quote vignette",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -396,6 +409,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Service status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -422,6 +436,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Session status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

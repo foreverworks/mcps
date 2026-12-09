@@ -10,6 +10,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Begin login",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -39,6 +40,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Complete login",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -68,6 +70,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get filing",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -88,6 +91,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -130,6 +134,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List calculation notes",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -172,6 +177,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List invoices",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -214,6 +220,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List filings",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -234,6 +241,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Logout",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -260,6 +268,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Session status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

@@ -28,6 +28,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Audit credentials",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -57,6 +58,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Cancel build",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -86,6 +88,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Cancel workflow run",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -134,6 +137,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Dispatch workflow",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -176,6 +180,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get build",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -217,6 +222,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get job logs",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -258,6 +264,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get submission",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -294,6 +301,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Get workflow run",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -314,6 +322,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -515,6 +524,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List builds",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -667,6 +677,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List fingerprints",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -756,6 +767,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List projects",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -952,6 +964,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List submissions",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1098,6 +1111,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List updates",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1257,6 +1271,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List workflow runs",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1323,6 +1338,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "List workflows",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1382,6 +1398,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Republish update",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1424,6 +1441,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Revert rollout",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1473,6 +1491,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Set rollout",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -1517,6 +1536,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Set submit key",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1596,6 +1616,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Submit build",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -1773,6 +1794,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Validate workflow",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1818,6 +1840,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Wait for a run or a build",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

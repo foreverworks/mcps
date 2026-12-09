@@ -16,6 +16,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Print calibration",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -47,6 +48,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Print a calibration sheet",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -78,6 +80,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Cancel a print job",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -98,6 +101,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -132,6 +136,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Print job",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -177,6 +182,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Load a calibration",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -241,6 +247,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Measure a calibration sheet",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -311,6 +318,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Print a document",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -371,6 +379,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Scan from the glass",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -392,6 +401,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Printer and scanner status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

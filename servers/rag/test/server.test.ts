@@ -142,7 +142,7 @@ describe("the tool surface", () => {
     expect(() => checkPolicy("rag", (s) => registerAll(s, buildDeps({})), POLICY)).not.toThrow();
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual(["expand", "health", "list_collections", "list_sources", "read_document", "search", "similar"]);
     // It reads this server's own index and nothing outside it, which the other readers (health, search) do not claim.
-    expect(tools.find((t) => t.name === "similar")?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(tools.find((t) => t.name === "similar")?.annotations).toEqual({ title: "Find similar documents", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
   });
 
   it("answers a tool that needs the database with a config error naming the variable, from an empty environment", async () => {

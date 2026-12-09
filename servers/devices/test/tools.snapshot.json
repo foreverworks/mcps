@@ -78,6 +78,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Lease a device or a build slot",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -121,6 +122,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Return a quarantined device to service",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -141,6 +143,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -202,6 +205,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Hand a device to a person",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -265,6 +269,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Give a device back",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -318,6 +323,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Keep a lease",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -361,6 +367,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Report a broken device",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -409,6 +416,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Take a device back",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
@@ -436,6 +444,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Devices and leases",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -478,6 +487,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Wait in the queue",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,

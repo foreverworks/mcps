@@ -10,6 +10,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Devices and buttons",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -30,6 +31,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -68,6 +70,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Learn a remote's button",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -120,6 +123,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Press a button",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -172,6 +176,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Press a button, with the user's approval",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -233,6 +238,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Send an NEC code",
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": false,
@@ -260,6 +266,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Blaster status",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

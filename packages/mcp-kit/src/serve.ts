@@ -16,9 +16,9 @@ import { startSweeping } from "./serve/filesSweep.js";
 import { makeOwnFiles, type OwnFiles } from "./serve/ownFiles.js";
 import { guard, registeredNames, requestContext, type ServerVocabulary } from "./serve/guard.js";
 import { toolIconsOf, type Product } from "./serve/icons.js";
-import { admit, limitsFrom, type Bucket, type Limits } from "./serve/limits.js";
+import { admit, limitsFrom, sharedRateFrom, type Bucket, type Limits } from "./serve/limits.js";
 import { allowedHostsFrom, allowedHostText, bindHostFrom, isLoopbackAddress, LOOPBACK_ADDRESS, urlHost } from "./serve/bind.js";
-import { type AllowedHost, callerKey, checkPublic, clientIpHeaderFrom, hostAccepted, PUBLIC_CLIENT, publicHostsFrom, type PublicHost } from "./serve/public.js";
+import { type AllowedHost, callerKey, checkPublic, clientIpHeaderFrom, hostAccepted, PUBLIC_CLIENT, publicHostsFrom, type PublicHost, type SharedRange, sharedRangeOf, sharedRangesFrom } from "./serve/public.js";
 import { shareClientRoots, shareRootsOf } from "./clientRoots.js";
 import type { HandedBack } from "./handedBack.js";
 import { unclassified, type ToolPolicy } from "./policy.js";
@@ -84,7 +84,14 @@ export type Listen =
   | { readonly kind: "stdio" }
   | ({ readonly kind: "http"; readonly port: number; readonly tokens: ClientTokenFiles } & Where & Route & Files)
   /** Anyone may call, with no sign-in, through a proxy that forwards these hosts; callers told apart by `clientIpHeader`, else the connection. */
-  | ({ readonly kind: "public"; readonly port: number; readonly hosts: readonly PublicHost[]; readonly clientIpHeader?: string } & Where & Route);
+  | ({
+      readonly kind: "public";
+      readonly port: number;
+      readonly hosts: readonly PublicHost[];
+      readonly clientIpHeader?: string;
+      /** Ranges whose callers count together, at MCP_HTTP_SHARED_RATE (serve/public.ts, SharedRange). */
+      readonly sharedRanges?: readonly SharedRange[];
+    } & Where & Route);
 
 /**
  * The transport, read from the environment: MCP_HTTP_PORT switches to HTTP, and
@@ -94,7 +101,9 @@ export type Listen =
  * MCP_HTTP_TOKEN_CLIENT, default `default`); or MCP_HTTP_PUBLIC_HOSTS, the
  * public names a proxy forwards, for a server anyone may call
  * (serve/public.ts), with MCP_HTTP_CLIENT_IP_HEADER naming the header that
- * carries each caller's address. Tokens and public hosts together are a
+ * carries each caller's address and MCP_HTTP_SHARED_EGRESS the ranges a
+ * platform calls from for all its users (counted together, at
+ * MCP_HTTP_SHARED_RATE). Tokens and public hosts together are a
  * contradiction, and so are public hosts and file roots: with no sign-in,
  * anyone could read the files there through a tool that takes a path. The same
  * goes for the file endpoints (MCP_HTTP_FILES_OUTBOX, MCP_HTTP_FILES_INBOX),
@@ -125,6 +134,8 @@ export const listenFrom = (env: NodeJS.ProcessEnv): Listen => {
   }
   const where = { ...whereFrom(env, Boolean(publicHosts)), path: mcpPathFrom(env) };
   const ipHeader = env["MCP_HTTP_CLIENT_IP_HEADER"]?.trim();
+  const sharedEgress = env["MCP_HTTP_SHARED_EGRESS"]?.trim();
+  if (env["MCP_HTTP_SHARED_RATE"]?.trim() && !sharedEgress) throw new Error("MCP_HTTP_SHARED_RATE is set without MCP_HTTP_SHARED_EGRESS: name the ranges it is the rate of");
   const tokenSettings = ["MCP_HTTP_TOKENS_DIR", "MCP_HTTP_TOKEN_FILE"].filter((name) => env[name]?.trim());
   if (publicHosts) {
     if (tokenSettings.length > 0) {
@@ -137,9 +148,17 @@ export const listenFrom = (env: NodeJS.ProcessEnv): Listen => {
     if (fileSettings.length > 0) {
       throw new Error(`MCP_HTTP_PUBLIC_HOSTS and ${fileSettings.join(" and ")} are both set: with no sign-in, anyone could read and write the files there`);
     }
-    return { kind: "public", port: parsed, hosts: publicHostsFrom(publicHosts), ...(ipHeader ? { clientIpHeader: clientIpHeaderFrom(ipHeader) } : {}), ...where };
+    return {
+      kind: "public",
+      port: parsed,
+      hosts: publicHostsFrom(publicHosts),
+      ...(ipHeader ? { clientIpHeader: clientIpHeaderFrom(ipHeader) } : {}),
+      ...(sharedEgress ? { sharedRanges: sharedRangesFrom(sharedEgress) } : {}),
+      ...where,
+    };
   }
   if (ipHeader) throw new Error("MCP_HTTP_CLIENT_IP_HEADER is set without MCP_HTTP_PUBLIC_HOSTS: a caller with a token is told apart by its token");
+  if (sharedEgress) throw new Error("MCP_HTTP_SHARED_EGRESS is set without MCP_HTTP_PUBLIC_HOSTS: a caller with a token counts under its token, wherever it calls from");
   const files = filesFrom(env);
   const dir = env["MCP_HTTP_TOKENS_DIR"]?.trim();
   if (dir) return { kind: "http", port: parsed, tokens: { kind: "dir", dir }, ...where, ...(files === undefined ? {} : { files }) };
@@ -433,7 +452,7 @@ export const asksProgress = (body: unknown): boolean =>
  */
 type Door = {
   /** The caller's client name, for the guard and the audit line, and the key its rate limit counts under. */
-  readonly callerOf: (req: IncomingMessage) => { readonly client: string; readonly bucket: string } | undefined;
+  readonly callerOf: (req: IncomingMessage) => { readonly client: string; readonly bucket: string; readonly shared?: true } | undefined;
   readonly publicHosts: readonly PublicHost[];
   readonly describe: string;
 };
@@ -448,18 +467,23 @@ const tokenDoor = (tokens: ClientTokens): Door => ({
   describe: `for ${[...tokens.keys()].join(", ")}`,
 });
 
-/** Anyone comes in, all as the one client `public`; each address has its own bucket. */
-const publicDoor = (hosts: readonly PublicHost[], clientIpHeader: string | undefined): Door => ({
-  callerOf: (req) => ({
-    client: PUBLIC_CLIENT,
-    bucket: callerKey(clientIpHeader === undefined ? undefined : req.headers[clientIpHeader], req.socket.remoteAddress),
-  }),
+/**
+ * Anyone comes in, all as the one client `public`; each address has its own
+ * bucket, except that every caller in one shared range has the range's.
+ */
+const publicDoor = (hosts: readonly PublicHost[], clientIpHeader: string | undefined, sharedRanges: readonly SharedRange[]): Door => ({
+  callerOf: (req) => {
+    const header = clientIpHeader === undefined ? undefined : req.headers[clientIpHeader];
+    const range = sharedRangeOf(header, req.socket.remoteAddress, sharedRanges);
+    return range === undefined ? { client: PUBLIC_CLIENT, bucket: callerKey(header, req.socket.remoteAddress) } : { client: PUBLIC_CLIENT, bucket: range.text, shared: true };
+  },
   publicHosts: hosts,
   describe:
     `for anyone, with no sign-in, as ${hosts.map((h) => (h.port === 443 ? h.name : `${h.name}:${h.port}`)).join(", ")}; ` +
     (clientIpHeader === undefined
       ? "callers told apart by the connection's address (behind a proxy that is the proxy's: set MCP_HTTP_CLIENT_IP_HEADER)"
-      : `callers told apart by ${clientIpHeader}`),
+      : `callers told apart by ${clientIpHeader}`) +
+    (sharedRanges.length === 0 ? "" : `, those from ${sharedRanges.map((r) => r.text).join(", ")} counted together`),
 });
 
 /**
@@ -486,11 +510,23 @@ const ownFilesFor = (files: FileEndpoints | undefined, settings: GuardSettings):
  * with a stream for a call that asks for progress (asksProgress). Plain
  * clients (a script with curl) read one JSON answer.
  */
-const serveHttp = async (runtime: Runtime, port: number, door: Door, limits: Limits, where: Where & Route, files?: FileEndpoints): Promise<Served> => {
+const serveHttp = async (
+  runtime: Runtime,
+  port: number,
+  door: Door,
+  limits: Limits,
+  where: Where & Route,
+  files?: FileEndpoints,
+  sharedLimits: Pick<Limits, "ratePerSec" | "burst"> = limits,
+): Promise<Served> => {
   const { options } = runtime;
   const bindAddress = where.host ?? LOOPBACK_ADDRESS;
   const allowedHosts = where.allowedHosts ?? [];
   const buckets = new Map<string, Bucket>();
+  // A shared range's bucket runs at its own rate, so it is kept apart: admit forgets a bucket by the rate of its map.
+  const sharedBuckets = new Map<string, Bucket>();
+  const admitted = (caller: { readonly bucket: string; readonly shared?: true }): ReturnType<typeof admit> =>
+    caller.shared === true ? admit(sharedBuckets, caller.bucket, Date.now(), sharedLimits) : admit(buckets, caller.bucket, Date.now(), limits);
   const state = { bound: 0 };
   const onerror = (error: Error): void => console.error(`${options.name}: request failed:`, error);
   const ownFiles = ownFilesFor(files, runtime.settings);
@@ -513,7 +549,7 @@ const serveHttp = async (runtime: Runtime, port: number, door: Door, limits: Lim
     // The file endpoints, when switched on, are checked before the one route; with none on this is never reached.
     const fileRoute = files === undefined ? undefined : fileRouteOf(req.url, files);
     if (files !== undefined && fileRoute !== undefined) {
-      const turn = admit(buckets, caller.bucket, Date.now(), limits);
+      const turn = admitted(caller);
       if (!turn.allowed) return reply(res, 429, "too many requests", { ...early, "retry-after": String(turn.retryAfterSec) });
       const limited = hasClientCeiling(runtime.settings, client);
       return serveFile({ files, service: options.name, client, limited, ...(ownFiles === undefined ? {} : { ownFiles }), log: runtime.log, reply, timeoutMs: limits.timeoutMs }, fileRoute, req, res);
@@ -522,7 +558,7 @@ const serveHttp = async (runtime: Runtime, port: number, door: Door, limits: Lim
     // Also a CORS preflight, answered with no CORS headers: ChatGPT and Claude call from their servers, never from a page.
     if (req.method !== "POST") return reply(res, 405, "stateless server: POST only", early);
 
-    const step = admit(buckets, caller.bucket, Date.now(), limits);
+    const step = admitted(caller);
     if (!step.allowed) return reply(res, 429, "too many requests", { ...early, "retry-after": String(step.retryAfterSec) });
 
     const read = await readBody(req, limits.maxBodyBytes, bodyTimeoutMs);
@@ -625,6 +661,6 @@ export const serve = async (options: ServeOptions): Promise<Served> => {
     case "http":
       return serveHttp(runtime, listen.port, tokenDoor(await loadTokens(listen.tokens)), limitsFrom(env), listen, listen.files);
     case "public":
-      return serveHttp(runtime, listen.port, publicDoor(listen.hosts, listen.clientIpHeader), limitsFrom(env), listen);
+      return serveHttp(runtime, listen.port, publicDoor(listen.hosts, listen.clientIpHeader, listen.sharedRanges ?? []), limitsFrom(env), listen, undefined, sharedRateFrom(env));
   }
 };

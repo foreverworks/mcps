@@ -110,6 +110,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "BNR annual average",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -272,6 +273,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Convert to or from RON",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -328,6 +330,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "Health",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -414,6 +417,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "BNR rate on a day",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -554,6 +558,7 @@
       "additionalProperties": false
     },
     "annotations": {
+      "title": "BNR rates: several currencies, or a window",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,

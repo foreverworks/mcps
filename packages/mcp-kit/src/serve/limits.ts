@@ -47,6 +47,21 @@ export const limitsFrom = (env: NodeJS.ProcessEnv): Limits => {
   };
 };
 
+/**
+ * MCP_HTTP_SHARED_RATE ("<per second>/<burst>"): the rate of each shared range
+ * on a public server, for all its callers together (MCP_HTTP_SHARED_EGRESS,
+ * serve/public.ts). Unset, it is the default rate: a platform's users are many
+ * people, so they get what a token shared by many sessions gets, not one
+ * address's share.
+ */
+export const sharedRateFrom = (env: NodeJS.ProcessEnv): Pick<Limits, "ratePerSec" | "burst"> => {
+  const [rate, burst] = (env["MCP_HTTP_SHARED_RATE"] ?? "").split("/");
+  return {
+    ratePerSec: positive(rate, "MCP_HTTP_SHARED_RATE") ?? DEFAULT_LIMITS.ratePerSec,
+    burst: positive(burst, "MCP_HTTP_SHARED_RATE burst") ?? DEFAULT_LIMITS.burst,
+  };
+};
+
 export type Bucket = { readonly tokens: number; readonly at: number };
 
 /**
