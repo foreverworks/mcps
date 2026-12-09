@@ -29,7 +29,11 @@ export const registerBuild: Registrar = (server, deps) => {
             "to ANAF: next, validate_invoice with xml: { path }, then upload_invoice with the same path to file it. "
           : "The XML is attached to the answer as a file, with its sha256 and the totals in the answer; this server keeps no copy. " +
             "Nothing is sent to ANAF. ") +
-        "An invoice in another currency needs vat_exchange_rate (RON per unit), so its VAT is stated in RON too.",
+        "An invoice in another currency needs vat_exchange_rate (RON per unit), so its VAT is stated in RON too. " +
+        "Goods sold to a VAT-registered buyer in another EU country are category K: give both VAT ids, delivery_address " +
+        "(its country, and the street, city and county CIUS-RO asks for) and the delivery_date or invoice_period; the " +
+        "exemption defaults to VATEX-EU-IC. A final invoice that deducts several advances names each in " +
+        "preceding_invoices, one reference per item, in order (preceding_invoice stays for a single one; not both).",
       inputSchema: outbox ? buildInput : withoutFolder,
       outputSchema: BUILD_OUTPUT,
     },

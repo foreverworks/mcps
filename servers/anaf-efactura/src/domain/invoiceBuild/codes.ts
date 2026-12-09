@@ -13,11 +13,11 @@ export const INVOICE_TYPE_CODES = ["380", "384", "389", "751"] as const;
 
 /**
  * The VAT categories this builder writes (UNTDID 5305): S standard, Z zero
- * rated, E exempt, AE reverse charge, G export outside the EU, O outside the
- * scope of VAT. K (an intra-EU supply of goods) needs a delivery country and
- * date the builder does not take yet.
+ * rated, E exempt, AE reverse charge, K intra-community supply of goods, G
+ * export outside the EU, O outside the scope of VAT. K also needs the
+ * delivery's country and its date or the invoice period (BR-IC-11, BR-IC-12).
  */
-export const VAT_CATEGORIES = ["S", "Z", "E", "AE", "G", "O"] as const;
+export const VAT_CATEGORIES = ["S", "Z", "E", "AE", "K", "G", "O"] as const;
 export type VatCategory = (typeof VAT_CATEGORIES)[number];
 
 /**
@@ -26,12 +26,13 @@ export type VatCategory = (typeof VAT_CATEGORIES)[number];
  */
 export const DEFAULT_EXEMPTION: Readonly<Partial<Record<VatCategory, string>>> = {
   AE: "VATEX-EU-AE",
+  K: "VATEX-EU-IC",
   G: "VATEX-EU-G",
   O: "VATEX-EU-O",
 };
 
-/** Categories whose breakdown must say why there is no VAT (BR-E-10, BR-AE-10, BR-G-10, BR-O-10). */
-export const NEEDS_EXEMPTION: readonly VatCategory[] = ["E", "AE", "G", "O"];
+/** Categories whose breakdown must say why there is no VAT (BR-E-10, BR-AE-10, BR-IC-10, BR-G-10, BR-O-10). */
+export const NEEDS_EXEMPTION: readonly VatCategory[] = ["E", "AE", "K", "G", "O"];
 
 /** ISO 3166-2:RO county codes, the CountrySubentity of a Romanian address (BR-RO-110). */
 export const RO_COUNTIES = [

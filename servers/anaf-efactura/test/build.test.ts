@@ -4,7 +4,7 @@
  * scripts/record-validation.ts, test/fixtures/validation), its totals to the
  * kit's EN 16931 rule, and its reading to the line upload_invoice confirms.
  */
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { connectInMemory, documentTotal, guard, inputFilesWith, lineAmount, McpServer, sha256Of } from "@foreverworks/mcp-kit";
@@ -20,7 +20,7 @@ import { readInvoiceXml, viewInvoiceXml } from "../src/infra/xml.js";
 import { type BuildArgs, parseBuildArgs, toDraft } from "../src/mcp/buildArgs.js";
 import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
-import { BUILD_CASES, type BuildCase, FOREIGN_BUYER_CASES, identifiedVariant } from "./buildCases.js";
+import { BUILD_CASES, type BuildCase, FOREIGN_BUYER_CASES, identifiedVariant, PENDING_RECORDING } from "./buildCases.js";
 import { anafStub, errorOf, fakeDeps, tempDir } from "./fixtures.js";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -33,10 +33,18 @@ const recording = (name: string): Recording =>
   JSON.parse(readFileSync(new URL(`./fixtures/validation/${name}.json`, import.meta.url), "utf8")) as Recording;
 
 const names = Object.keys(BUILD_CASES) as BuildCase[];
+const pending = (name: BuildCase): boolean => (PENDING_RECORDING as readonly string[]).includes(name);
+const recordingFile = (name: string) => new URL(`./fixtures/validation/${name}.json`, import.meta.url);
 const foreign = (name: BuildCase): name is (typeof FOREIGN_BUYER_CASES)[number] => (FOREIGN_BUYER_CASES as readonly string[]).includes(name);
 
 describe("every built file, against ANAF's recorded verdict on its exact bytes", () => {
-  it.each(names)("%s", (name) => {
+  it.each(names.filter(pending))("%s: still to be sent to ANAF's validator (scripts/record-validation.ts --send)", (name) => {
+    // Recording needs a call to ANAF. Once the file exists the case is held to it like the rest: drop it from PENDING_RECORDING.
+    expect(existsSync(recordingFile(name))).toBe(false);
+    expect(built(BUILD_CASES[name]).xml).toContain("<cbc:CustomizationID>");
+  });
+
+  it.each(names.filter((n) => !pending(n)))("%s", (name) => {
     const { xml } = built(BUILD_CASES[name]);
     const recorded = recording(name);
     expect(recorded.endpoint).toBe("https://webservicesp.anaf.ro/prod/FCTEL/rest/validare/FACT1");
@@ -158,6 +166,131 @@ describe("the draft, held to what ANAF would refuse", () => {
 
   it("names every problem at once", () => {
     expect(problems({ number: "X", currency: "EUR", ...withSeller({ vat_id: "RO1" }) }).length).toBe(3);
+  });
+});
+
+describe("intra-community supply of goods (K)", () => {
+  const base = BUILD_CASES["k-intra-community"];
+  const problems = (over: Record<string, unknown>) => draftProblems(draftOf({ ...base, ...over }));
+
+  it("writes the delivery as cac:Delivery with its date and a cac:DeliveryLocation address, VAT 0 and VATEX-EU-IC", () => {
+    const { xml, totals } = built(base);
+    expect(totals).toMatchObject({ net: "7500.00", vat: "0.00", gross: "7500.00", vatInRon: "0.00" });
+    expect(xml).toContain(
+      [
+        "  <cac:Delivery>",
+        "    <cbc:ActualDeliveryDate>2026-10-07</cbc:ActualDeliveryDate>",
+        "    <cac:DeliveryLocation>",
+        "      <cac:Address>",
+        "        <cbc:StreetName>Lagerweg 12</cbc:StreetName>",
+        "        <cbc:CityName>Berlin</cbc:CityName>",
+        "        <cbc:PostalZone>12099</cbc:PostalZone>",
+        "        <cbc:CountrySubentity>DE-BE</cbc:CountrySubentity>",
+        "        <cac:Country>",
+        "          <cbc:IdentificationCode>DE</cbc:IdentificationCode>",
+        "        </cac:Country>",
+        "      </cac:Address>",
+        "    </cac:DeliveryLocation>",
+        "  </cac:Delivery>",
+      ].join("\n"),
+    );
+    expect(xml).toContain("<cbc:TaxExemptionReasonCode>VATEX-EU-IC</cbc:TaxExemptionReasonCode>");
+    expect(xml).toContain("<cbc:ID>K</cbc:ID>");
+    expect(problems({})).toEqual([]);
+  });
+
+  it("is read back by the same reading upload_invoice confirms, delivery included", () => {
+    const reading = viewInvoiceXml(built(base).xml);
+    if (reading.kind !== "view") throw new Error(reading.why);
+    expect(reading.view.delivery).toMatchObject({ date: "2026-10-07", address: { city: "Berlin", country: "DE" } });
+    expect(reading.view.vat?.breakdown?.map((b) => [b.category, b.tax, b.exemptionReasonCode])).toEqual([["K", "0.00", "VATEX-EU-IC"]]);
+  });
+
+  it("takes the invoice period for the delivery date (BR-IC-11)", () => {
+    const { delivery_date: _date, ...without } = base;
+    expect(problems({ delivery_date: undefined })).toEqual([expect.stringContaining("BR-IC-11")]);
+    expect(draftProblems(draftOf({ ...without, invoice_period: { start: "2026-09-01", end: "2026-09-30" } }))).toEqual([]);
+    expect(draftProblems(draftOf({ ...without, invoice_period: {} }))).toEqual([expect.stringContaining("BR-IC-11")]);
+    const xml = buildInvoiceXml(draftOf({ ...without, invoice_period: { end: "2026-09-30" } })).xml;
+    expect(xml).not.toContain("ActualDeliveryDate");
+  });
+
+  it("needs the deliver-to country (BR-IC-12) and, with an address, CIUS-RO's street, city and county", () => {
+    expect(problems({ delivery_address: undefined })).toEqual([expect.stringContaining("BR-IC-12")]);
+    expect(problems({ delivery_address: { country: "DE" } })).toEqual([
+      expect.stringContaining("BR-RO-180"),
+      expect.stringContaining("BR-RO-201"),
+      expect.stringContaining("BR-RO-211"),
+    ]);
+    // The tool's schema refuses a missing or malformed country and an over-long street first; the draft's own rules hold for any other caller.
+    expect(() => draftOf({ ...base, delivery_address: { street: "Lagerweg 12" } })).toThrow();
+    expect(() => draftOf({ ...base, delivery_address: { ...base.delivery_address, country: "DEU" } })).toThrow();
+    const draft = draftOf(base);
+    const address = (over: Record<string, unknown>) => ({ ...draft, deliveryAddress: { ...draft.deliveryAddress!, ...over } });
+    expect(draftProblems(address({ country: "DEU" }))).toEqual([expect.stringContaining("two-letter")]);
+    expect(draftProblems(address({ street: "x".repeat(151) }))).toEqual([expect.stringContaining("at most 150")]);
+  });
+
+  it("holds a delivery in Romania to its county and Bucharest's sector (BR-RO-202, BR-RO-212)", () => {
+    const ro = { street: "Strada Depozitului 9", postal_code: "012345", country: "RO" };
+    expect(problems({ delivery_address: { ...ro, city: "Cluj-Napoca", county: "cj" } })).toEqual([]);
+    expect(draftOf({ ...base, delivery_address: { ...ro, city: "sector 2", county: "b" } }).deliveryAddress).toMatchObject({ city: "SECTOR2", county: "RO-B" });
+    expect(problems({ delivery_address: { ...ro, city: "Bucuresti", county: "B" } })).toEqual([expect.stringContaining("SECTOR1 to SECTOR6")]);
+    expect(problems({ delivery_address: { ...ro, city: "Cluj-Napoca", county: "XX" } })).toEqual([expect.stringContaining("not a Romanian county")]);
+  });
+
+  it("needs both VAT ids (BR-IC-02), a rate of 0 (BR-IC-05) and the exemption in the file (BR-IC-10)", () => {
+    const buyer = (over: Record<string, unknown>) => ({ buyer: { ...base.buyer, ...over } });
+    expect(problems(buyer({ vat_id: undefined, company_id: "91122338" }))).toEqual([expect.stringContaining("BR-IC-02")]);
+    expect(problems({ seller: { ...base.seller, vat_id: undefined } })).toEqual([expect.stringContaining("the seller's VAT id")]);
+    expect(problems({ lines: [{ name: "x", quantity: "1", price: "10", vat_category: "K", vat_percent: "21" }] })).toEqual([expect.stringContaining("K has a rate of 0")]);
+    // A caller's own reason replaces the default code.
+    const own = built({ ...base, vat_exemptions: [{ category: "K", reason: "Scutit de TVA, livrare intracomunitara" }] }).xml;
+    expect(own).toContain("<cbc:TaxExemptionReason>Scutit de TVA, livrare intracomunitara</cbc:TaxExemptionReason>");
+    expect(own).not.toContain("VATEX-EU-IC");
+  });
+
+  it("does not mix amounts with a float: a fractional quantity stays an exact decimal", () => {
+    const { totals } = built({ ...base, lines: [{ name: "Cable", quantity: "0.1", price: "0.2", vat_category: "K" }, { name: "Cable", quantity: "3", price: "0.1", vat_category: "K" }] });
+    expect(totals).toMatchObject({ net: "0.32", vat: "0.00", gross: "0.32" });
+  });
+});
+
+describe("several preceding invoices (BG-3)", () => {
+  const base = BUILD_CASES["final-three-advances"];
+  const problems = (over: Record<string, unknown>) => draftProblems(draftOf({ ...base, ...over }));
+
+  it("writes one cac:BillingReference per invoice, in the order given", () => {
+    const { xml } = built(base);
+    const refs = [...xml.matchAll(/<cac:BillingReference>[\s\S]*?<\/cac:BillingReference>/g)].map((m) => m[0]);
+    expect(refs).toHaveLength(3);
+    expect(refs.map((r) => [/<cbc:ID>([^<]*)/.exec(r)?.[1], /<cbc:IssueDate>([^<]*)/.exec(r)?.[1]])).toEqual([
+      ["EXS-2026-0201", "2026-07-01"],
+      ["EXS-2026-0202", "2026-08-03"],
+      ["EXS-2026-0203", "2026-09-01"],
+    ]);
+    const reading = viewInvoiceXml(xml);
+    if (reading.kind !== "view") throw new Error(reading.why);
+    expect(reading.view.precedingInvoices?.map((p) => p.number)).toEqual(["EXS-2026-0201", "EXS-2026-0202", "EXS-2026-0203"]);
+    expect(built(base).totals).toMatchObject({ net: "10000.00", vat: "2100.00", gross: "12100.00" });
+  });
+
+  it("keeps the single preceding_invoice working, byte for byte as a list of one", () => {
+    const single = { ...BUILD_CASES["storno"] };
+    const listed = { ...single, preceding_invoice: undefined, preceding_invoices: [single.preceding_invoice] };
+    expect(built(single).xml).toBe(built(listed).xml);
+    expect(built(single).xml.match(/<cac:BillingReference>/g)).toHaveLength(1);
+  });
+
+  it("refuses both fields at once, an empty list and an invalid entry", () => {
+    expect(problems({ preceding_invoice: { number: "EXS-2026-0200" } })).toEqual([expect.stringContaining("not both")]);
+    expect(() => draftOf({ ...base, preceding_invoices: [] })).toThrow();
+    expect(() => draftOf({ ...base, preceding_invoices: [{ issue_date: "2026-07-01" }] })).toThrow();
+    expect(() => draftOf({ ...base, preceding_invoices: [{ number: "x".repeat(201) }] })).toThrow();
+    // A calendar date that does not exist is not an xs:date (BR-RO-DT004): the schema's pattern lets it by, the draft does not.
+    expect(problems({ preceding_invoices: [{ number: "EXS-2026-0201", issue_date: "2026-02-30" }] })).toEqual([expect.stringContaining("YYYY-MM-DD")]);
+    const draft = draftOf(base);
+    expect(draftProblems({ ...draft, precedingInvoices: [{ number: "x".repeat(201) }] })).toEqual([expect.stringContaining("at most 200")]);
   });
 });
 

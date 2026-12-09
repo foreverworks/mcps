@@ -53,6 +53,24 @@ export type BuildAddress = {
   readonly country: string;
 };
 
+/**
+ * Where goods were delivered to (BG-15). Only the country is needed to say it,
+ * but CIUS-RO asks for the whole address once there is one (BR-RO-180, -201,
+ * -211: street, city and county), so `draftProblems` does too.
+ */
+export type BuildDeliveryAddress = {
+  readonly street?: string | undefined;
+  readonly additionalStreet?: string | undefined;
+  readonly city?: string | undefined;
+  readonly postalCode?: string | undefined;
+  /** BT-79, the country subdivision: `CJ` or `RO-CJ` in Romania, the region's own code abroad. */
+  readonly county?: string | undefined;
+  /** BT-80, ISO 3166-1 alpha-2. */
+  readonly country: string;
+};
+
+export type PrecedingInvoice = { readonly number: string; readonly issueDate?: string | undefined };
+
 export type BuildParty = {
   readonly name: string;
   readonly tradingName?: string | undefined;
@@ -108,9 +126,15 @@ export type InvoiceDraft = {
   readonly buyerReference?: string | undefined;
   readonly orderReference?: string | undefined;
   readonly contractReference?: string | undefined;
-  readonly precedingInvoice?: { readonly number: string; readonly issueDate?: string | undefined } | undefined;
+  /** One preceding invoice (BG-3); kept for callers that give one. Not together with `precedingInvoices`. */
+  readonly precedingInvoice?: PrecedingInvoice | undefined;
+  /** Every preceding invoice (BG-3), in order: a final invoice deducting several advances names each. */
+  readonly precedingInvoices?: readonly PrecedingInvoice[] | undefined;
   readonly invoicePeriod?: { readonly start?: string | undefined; readonly end?: string | undefined } | undefined;
+  /** BT-72, the actual delivery date. */
   readonly deliveryDate?: string | undefined;
+  /** BG-15, the deliver-to address. */
+  readonly deliveryAddress?: BuildDeliveryAddress | undefined;
   readonly seller: BuildParty;
   readonly buyer: BuildParty;
   readonly payment?: BuildPayment | undefined;
@@ -141,6 +165,13 @@ const normalAddress = (a: BuildAddress): BuildAddress => {
   return { ...a, country, county, city: county === "RO-B" ? bucharestCity(a.city) : a.city.trim(), street: a.street.trim() };
 };
 
+const normalDeliveryAddress = (a: BuildDeliveryAddress): BuildDeliveryAddress => {
+  const country = a.country.trim().toUpperCase();
+  const county = country === "RO" ? countyCode(a.county) : a.county?.trim();
+  const city = a.city?.trim();
+  return { ...a, country, county, city: county === "RO-B" && city !== undefined ? bucharestCity(city) : city, street: a.street?.trim() };
+};
+
 const normalParty = (p: BuildParty): BuildParty => ({
   ...p,
   vatId: p.vatId?.replace(/\s+/g, "").toUpperCase(),
@@ -153,6 +184,7 @@ export const normalDraft = (d: InvoiceDraft): InvoiceDraft => ({
   ...d,
   number: d.number.trim(),
   currency: d.currency.trim().toUpperCase(),
+  deliveryAddress: d.deliveryAddress === undefined ? undefined : normalDeliveryAddress(d.deliveryAddress),
   seller: normalParty(d.seller),
   buyer: normalParty(d.buyer),
   lines: d.lines.map((l) => ({ ...l, unitCode: l.unitCode.trim().toUpperCase() })),
@@ -212,7 +244,13 @@ const partyProblems = (who: string, p: BuildParty): readonly string[] => [
   ...addressProblems(who, p.address),
 ];
 
-const isDate = (v: string | undefined): boolean => v === undefined || /^\d{4}-\d{2}-\d{2}$/.test(v);
+/** YYYY-MM-DD and a day that exists: ANAF reads dates as xs:date (BR-RO-DT004, -DT005). */
+const isDate = (v: string | undefined): boolean => {
+  if (v === undefined) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const day = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(v);
+};
 
 const lineProblems = (line: BuildLine, index: number): readonly string[] => {
   const at = `line ${index + 1}`;
@@ -227,10 +265,43 @@ const lineProblems = (line: BuildLine, index: number): readonly string[] => {
     ...(zeroRated && compare(toDecimal(line.vatPercent), ZERO) !== 0
       ? [`${at}: VAT category ${line.vatCategory} has a rate of 0, not ${line.vatPercent}`]
       : !zeroRated && compare(toDecimal(line.vatPercent), ZERO) <= 0
-        ? [`${at}: VAT category S needs a rate above 0 (21, 11); a line without VAT is Z, E, AE, G or O`]
+        ? [`${at}: VAT category S needs a rate above 0 (21, 11); a line without VAT is Z, E, AE, K, G or O`]
         : []),
   ];
 };
+
+/** The deliver-to address: the country alone says it (BR-IC-12), CIUS-RO asks for the rest once it is there. */
+const deliveryAddressProblems = (a: BuildDeliveryAddress | undefined): readonly string[] => {
+  if (a === undefined) return [];
+  const missing = [
+    ["street", "BR-RO-180", "street (line 1)"],
+    ["city", "BR-RO-201", "city"],
+    ["county", "BR-RO-211", "county or country subdivision"],
+  ] as const;
+  const absent = missing.filter(([key]) => a[key] === undefined || a[key] === "");
+  // Complete: the same address rules as a party's (country code, lengths, Romanian county, Bucharest's sector).
+  if (absent.length === 0 && a.street !== undefined && a.city !== undefined) return addressProblems("the delivery address", { ...a, street: a.street, city: a.city });
+  return [
+    ...absent.map(([, rule, what]) => `a delivery address needs its ${what} (${rule})`),
+    ...(/^[A-Z]{2}$/.test(a.country) ? [] : [`the delivery address's country must be a two-letter ISO code (RO, DE), got "${a.country}"`]),
+    ...tooLong("the delivery address's street", a.street, MAX.street),
+    ...tooLong("the delivery address's additional street", a.additionalStreet, MAX.additionalStreet),
+    ...tooLong("the delivery address's city", a.city, MAX.city),
+    ...tooLong("the delivery address's postal code", a.postalCode, MAX.postalCode),
+  ];
+};
+
+/** The preceding invoices, whichever field they came in. */
+export const precedingOf = (d: InvoiceDraft): readonly PrecedingInvoice[] => d.precedingInvoices ?? (d.precedingInvoice === undefined ? [] : [d.precedingInvoice]);
+
+const precedingProblems = (d: InvoiceDraft): readonly string[] => [
+  ...(d.precedingInvoice !== undefined && d.precedingInvoices !== undefined ? ["give preceding_invoice or preceding_invoices, not both: the list holds every preceding invoice"] : []),
+  ...precedingOf(d).flatMap((p, i) => [
+    ...(p.number.trim() === "" ? [`preceding invoice ${i + 1} needs its number (BR-55)`] : []),
+    ...tooLong(`preceding invoice ${i + 1}'s number`, p.number, MAX.reference),
+    ...(isDate(p.issueDate) ? [] : [`preceding invoice ${i + 1}'s issue date must be YYYY-MM-DD`]),
+  ]),
+];
 
 /** The categories the lines use, in the order they first appear. */
 const categoriesOf = (lines: readonly BuildLine[]): readonly VatCategory[] => [...new Set(lines.map((l) => l.vatCategory))];
@@ -239,6 +310,13 @@ const vatProblems = (d: InvoiceDraft): readonly string[] => {
   const used = categoriesOf(d.lines);
   const exemptionFor = (c: VatCategory) => d.exemptions.find((e) => e.category === c);
   return [
+    ...(used.includes("K") && d.buyer.vatId === undefined ? ["intra-community supply (K) needs the buyer's VAT id, not only a company_id (BR-IC-02)"] : []),
+    ...(used.includes("K") && d.deliveryDate === undefined && d.invoicePeriod?.start === undefined && d.invoicePeriod?.end === undefined
+      ? ["intra-community supply (K) needs the actual delivery date (delivery_date) or the invoice_period (BR-IC-11)"]
+      : []),
+    ...(used.includes("K") && d.deliveryAddress === undefined
+      ? ["intra-community supply (K) needs delivery_address with at least its country, the country the goods go to (BR-IC-12)"]
+      : []),
     ...(used.includes("O") && used.length > 1 ? ["an invoice outside the scope of VAT (O) has no lines in another category (BR-O-11)"] : []),
     ...(used.includes("O") && (d.seller.vatId !== undefined || d.buyer.vatId !== undefined)
       ? ["an invoice outside the scope of VAT (O) names neither party's VAT id (BR-O-02)"]
@@ -281,6 +359,8 @@ export const draftProblems = (d: InvoiceDraft): readonly string[] => {
     ...(d.number === "" || !/[0-9]/.test(d.number) ? ["the invoice number must contain at least one digit (BR-RO-010)"] : []),
     ...tooLong("the invoice number", d.number, MAX.number),
     ...(["issueDate", "dueDate", "deliveryDate"] as const).flatMap((k) => (isDate(d[k]) ? [] : [`${k} must be YYYY-MM-DD`])),
+    ...precedingProblems(d),
+    ...deliveryAddressProblems(d.deliveryAddress),
     ...(d.dueDate !== undefined && d.dueDate < d.issueDate ? [`the due date ${d.dueDate} is before the issue date ${d.issueDate}`] : []),
     ...(/^[A-Z]{3}$/.test(d.currency) ? [] : [`currency must be an ISO 4217 code (RON, EUR), got "${d.currency}"`]),
     ...(d.currency !== "RON" && d.vatExchangeRate === undefined
@@ -330,6 +410,17 @@ const VAT_SCHEME = cac("TaxScheme", [cbc("ID", "VAT")]);
 
 const address = (a: BuildAddress) =>
   cac("PostalAddress", [
+    cbc("StreetName", a.street),
+    cbc("AdditionalStreetName", a.additionalStreet),
+    cbc("CityName", a.city),
+    cbc("PostalZone", a.postalCode),
+    cbc("CountrySubentity", a.county),
+    cac("Country", [cbc("IdentificationCode", a.country)]),
+  ]);
+
+/** BG-15 is a `cac:Address` under `cac:DeliveryLocation`, not a PostalAddress. */
+const deliveryAddress = (a: BuildDeliveryAddress) =>
+  cac("Address", [
     cbc("StreetName", a.street),
     cbc("AdditionalStreetName", a.additionalStreet),
     cbc("CityName", a.city),
@@ -389,13 +480,11 @@ export const buildInvoiceXml = (draft: InvoiceDraft): { readonly xml: string; re
       cbc("BuyerReference", d.buyerReference),
       d.invoicePeriod === undefined ? undefined : cac("InvoicePeriod", [cbc("StartDate", d.invoicePeriod.start), cbc("EndDate", d.invoicePeriod.end)]),
       d.orderReference === undefined ? undefined : cac("OrderReference", [cbc("ID", d.orderReference)]),
-      d.precedingInvoice === undefined
-        ? undefined
-        : cac("BillingReference", [cac("InvoiceDocumentReference", [cbc("ID", d.precedingInvoice.number), cbc("IssueDate", d.precedingInvoice.issueDate)])]),
+      ...precedingOf(d).map((p) => cac("BillingReference", [cac("InvoiceDocumentReference", [cbc("ID", p.number), cbc("IssueDate", p.issueDate)])])),
       d.contractReference === undefined ? undefined : cac("ContractDocumentReference", [cbc("ID", d.contractReference)]),
       cac("AccountingSupplierParty", [party(d.seller, true)]),
       cac("AccountingCustomerParty", [party(d.buyer, false)]),
-      d.deliveryDate === undefined ? undefined : cac("Delivery", [cbc("ActualDeliveryDate", d.deliveryDate)]),
+      cac("Delivery", [cbc("ActualDeliveryDate", d.deliveryDate), d.deliveryAddress === undefined ? undefined : cac("DeliveryLocation", [deliveryAddress(d.deliveryAddress)])]),
       p?.meansCode === undefined
         ? undefined
         : cac("PaymentMeans", [

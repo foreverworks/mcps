@@ -405,17 +405,31 @@ ANAF would refuse:
 - check digits: the CIF in a Romanian VAT id or CUI, a person's CNP, the IBAN;
 - the address: a Romanian one needs its county (`CJ` or `RO-CJ`), and in
   Bucharest the city is the sector (`Sector 3` is written `SECTOR3`);
-- VAT: S needs a rate and the others have none; E needs a reason (AE, G and O
+- VAT: S needs a rate and the others have none; E needs a reason (AE, K, G and O
   default to their VATEX code); reverse charge needs the buyer's id; O names
   no VAT id and mixes with no other category;
+- an intra-community supply of goods (K): both parties' VAT ids (BR-IC-02), the
+  actual delivery date or an invoice period (BR-IC-11), and the deliver-to
+  country (BR-IC-12). CIUS-RO asks for a whole address once there is one, so
+  the `delivery_address` carries its street, city and county too (BR-RO-180,
+  -201, -211). VAT is 0 (BR-IC-05, BR-IC-09) and the exemption defaults to
+  `VATEX-EU-IC` (BR-IC-10); give a `vat_exemptions` reason to say it in words;
+- earlier invoices: `preceding_invoice` names one, `preceding_invoices` several
+  (a final invoice that deducts three advances names all three), one
+  `cac:BillingReference` each, in the order given. Give one field or the other;
 - money: an amount due needs a due date or payment terms, a credit transfer
   the IBAN, and an invoice in another currency `vat_exchange_rate` (RON per
   unit, from the [bnr](../bnr) server), because CIUS-RO states VAT in RON too;
 - CIUS-RO's lengths and counts, and a number with at least one digit.
 
 The tests hold every built file to ANAF's own verdict on its exact bytes,
-recorded by `scripts/record-validation.ts --send` from seven invented invoices
-(`test/fixtures/validation`).
+recorded by `scripts/record-validation.ts --send` from invented invoices
+(`test/fixtures/validation`). The intra-community supply and the three-advance
+final invoice are built and tested but wait for their recording: sending a
+file to ANAF's validator is a call to ANAF, which the tests never make. Run the
+script for them (`--send k-intra-community final-three-advances`, then again
+with `--identified` for the foreign buyer's variant) and drop them from
+`PENDING_RECORDING` in `test/buildCases.ts`.
 
 **Reading an invoice.** `parse_invoice` spends none of ANAF's downloads, and
 `400.0000` stays `400.0000`: a faithful view, not a verdict, which is
@@ -550,12 +564,46 @@ send the file to `validate_invoice` (or ANAF's validation service) before you
 file it. It writes invoices, not credit notes, with the limits listed under
 [Limitations](#limitations).
 
+Two cases a real invoicing app meets, as fields:
+
+```ts
+// Goods sold to a VAT-registered company in another EU country (category K).
+buildInvoice({
+  // ...number, dates, seller (with its VAT id) and payment as above, then:
+  currency: "EUR",
+  vat_exchange_rate: "4.9763", // RON per EUR, so the VAT (0) is stated in RON too
+  buyer: { name: "Beispiel GmbH", vat_id: "DE123456749", address: { street: "Musterstrasse 5", city: "Berlin", country: "DE" } },
+  delivery_date: "2026-10-07", // or invoice_period: { start, end }
+  delivery_address: { street: "Lagerweg 12", city: "Berlin", county: "DE-BE", country: "DE" },
+  lines: [{ name: "Hardware appliance", quantity: "6", price: "1250.00", vat_category: "K" }],
+});
+
+// A final invoice that deducts three advances, each named as a preceding invoice.
+buildInvoice({
+  // ...
+  preceding_invoices: [
+    { number: "EXS-2026-0201", issue_date: "2026-07-01" },
+    { number: "EXS-2026-0202", issue_date: "2026-08-03" },
+    { number: "EXS-2026-0203", issue_date: "2026-09-01" },
+  ],
+  lines: [
+    { name: "Custom software project", quantity: "1", price: "30000.00", vat_percent: "21" },
+    { name: "Deduction of advance invoice EXS-2026-0201", quantity: "-1", price: "5000.00", vat_percent: "21" },
+    // ...one negative line per advance
+  ],
+});
+```
+
+A K invoice that lacks the buyer's VAT id, the delivery date or period, or the
+deliver-to country is refused with the rule's name (BR-IC-02, -11, -12). The
+single `preceding_invoice` of earlier versions still works and writes the same
+bytes as a list of one; giving both fields is refused.
+
 ## Limitations
 
 - **`build_invoice` writes invoices, not credit notes** (a storno is an
   invoice with negative quantities), with no document-level allowances or
-  charges, no attachments, and no intra-EU supply of goods (VAT category K,
-  which needs a delivery country).
+  charges and no attachments.
 - **e-Transport files a declaration you wrote.** It does not build one from
   fields, nor read `/info` (what others declared with you as the transport
   organiser).

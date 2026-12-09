@@ -122,6 +122,44 @@ export const BUILD_CASES = {
     payment: pay,
     lines: [{ name: "Hardware appliance", quantity: "4", unit_code: "H87", price: "1250.00", vat_category: "G" }],
   },
+  /** Goods to a VAT-registered EU buyer (K): the delivery's address and date, both VAT ids, VATEX-EU-IC by default, the VAT stated in RON. */
+  "k-intra-community": {
+    number: "EXS-2026-0107",
+    issue_date: "2026-10-08",
+    due_date: "2026-11-07",
+    currency: "EUR",
+    vat_exchange_rate: "4.9763",
+    seller,
+    buyer: {
+      name: "Beispiel GmbH",
+      vat_id: "DE123456749",
+      address: { street: "Musterstrasse 5", city: "Berlin", postal_code: "10115", country: "DE" },
+    },
+    delivery_date: "2026-10-07",
+    delivery_address: { street: "Lagerweg 12", city: "Berlin", postal_code: "12099", county: "DE-BE", country: "DE" },
+    payment: pay,
+    lines: [{ name: "Hardware appliance", quantity: "6", unit_code: "H87", price: "1250.00", vat_category: "K" }],
+  },
+  /** A final invoice that deducts three advances (BG-3 three times, in order), each as a negative line. */
+  "final-three-advances": {
+    number: "EXS-2026-0204",
+    issue_date: "2026-10-09",
+    due_date: "2026-11-08",
+    preceding_invoices: [
+      { number: "EXS-2026-0201", issue_date: "2026-07-01" },
+      { number: "EXS-2026-0202", issue_date: "2026-08-03" },
+      { number: "EXS-2026-0203", issue_date: "2026-09-01" },
+    ],
+    seller,
+    buyer: romanianBuyer,
+    payment: pay,
+    lines: [
+      { name: "Custom software project", quantity: "1", price: "30000.00", vat_percent: "21" },
+      { name: "Deduction of advance invoice EXS-2026-0201", quantity: "-1", price: "5000.00", vat_percent: "21" },
+      { name: "Deduction of advance invoice EXS-2026-0202", quantity: "-1", price: "5000.00", vat_percent: "21" },
+      { name: "Deduction of advance invoice EXS-2026-0203", quantity: "-1", price: "10000.00", vat_percent: "21" },
+    ],
+  },
   /** A seller outside the scope of VAT (O): no VAT ids on either side. */
   "outside-scope": {
     number: "EXO-2026-0001",
@@ -148,9 +186,19 @@ export type BuildCase = keyof typeof BUILD_CASES;
  * variant is the same invoice with an invented Romanian CUI added as the
  * buyer's legal id, recorded once to show nothing else in the file is refused.
  */
-export const FOREIGN_BUYER_CASES = ["eur-reverse-charge", "usd-export"] as const satisfies readonly BuildCase[];
+export const FOREIGN_BUYER_CASES = ["eur-reverse-charge", "usd-export", "k-intra-community"] as const satisfies readonly BuildCase[];
 
 export const identifiedVariant = (name: (typeof FOREIGN_BUYER_CASES)[number]) => {
   const base = BUILD_CASES[name];
   return { ...base, buyer: { ...base.buyer, company_id: "93141590" } };
 };
+
+/**
+ * Cases built and tested but not yet sent to ANAF's validator: its answer is
+ * recorded by `npx tsx scripts/record-validation.ts --send <case>` (and with
+ * `--identified` for a foreign buyer's variant), which needs a call to ANAF.
+ * test/build.test.ts skips the recorded-verdict check for exactly these and
+ * fails once a recording exists, so the entry is then removed and the verdict
+ * enforced like the others'.
+ */
+export const PENDING_RECORDING = ["k-intra-community", "final-three-advances"] as const satisfies readonly BuildCase[];

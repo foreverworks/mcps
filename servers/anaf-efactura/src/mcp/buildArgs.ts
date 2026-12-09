@@ -27,6 +27,19 @@ const address = z
   })
   .describe("The party's postal address.");
 
+const precedingInvoice = z.object({ number: words(200).describe("The earlier invoice's number."), issue_date: date.optional() });
+
+const deliveryAddress = z
+  .object({
+    country: z.string().trim().length(2).describe("ISO 3166-1 alpha-2 country the goods were delivered to (BR-IC-12): DE, FR."),
+    street: words(150).optional().describe("Street and number. CIUS-RO asks for it, the city and the county once there is an address (BR-RO-180, -201, -211)."),
+    additional_street: words(100).optional(),
+    city: words(50).optional().describe("In Bucharest, the sector: \"Sector 3\" is written SECTOR3."),
+    postal_code: words(20).optional(),
+    county: z.string().optional().describe("The country subdivision (BT-79): the county code for Romania (CJ, B), the region's own code abroad."),
+  })
+  .describe("Where the goods were delivered (BG-15). Required for VAT category K, whose rule asks for its country.");
+
 const party = (companyId: string) =>
   z.object({
     name: words(200).describe("The registered name."),
@@ -55,7 +68,7 @@ const line = z.object({
   vat_category: z
     .enum(VAT_CATEGORIES)
     .default("S")
-    .describe("S standard (default), Z zero rated, E exempt, AE reverse charge, G export outside the EU, O outside the scope of VAT."),
+    .describe("S standard (default), Z zero rated, E exempt, AE reverse charge, K intra-community supply of goods (needs delivery_address, a delivery_date or invoice_period, and both VAT ids), G export outside the EU, O outside the scope of VAT."),
   vat_percent: unsigned.default("0").describe("The VAT rate for S (21, 11); 0 for every other category."),
   seller_item_id: words(100).optional(),
   note: words(300).optional(),
@@ -74,12 +87,15 @@ export const buildInput = {
   buyer_reference: words(200).optional(),
   order_reference: words(200).optional(),
   contract_reference: words(200).optional(),
-  preceding_invoice: z
-    .object({ number: words(200), issue_date: date.optional() })
+  preceding_invoice: precedingInvoice.optional().describe("The one invoice this one corrects, reverses or finalises. Several: use preceding_invoices instead, not both."),
+  preceding_invoices: z
+    .array(precedingInvoice)
+    .min(1)
     .optional()
-    .describe("The invoice this one corrects or reverses."),
+    .describe("Every invoice this one refers to, written in this order: a final invoice deducting several advances names each of them. Not together with preceding_invoice."),
   invoice_period: z.object({ start: date.optional(), end: date.optional() }).optional(),
-  delivery_date: date.optional(),
+  delivery_date: date.optional().describe("The actual delivery date. Intra-community supply (K) needs this or invoice_period."),
+  delivery_address: deliveryAddress.optional(),
   seller,
   buyer,
   payment: z
@@ -96,7 +112,7 @@ export const buildInput = {
   vat_exemptions: z
     .array(z.object({ category: z.enum(VAT_CATEGORIES), code: words(30).optional(), reason: words(300).optional() }))
     .default([])
-    .describe("Why a category carries no VAT: required for E (a VATEX-EU code or the law's words); AE, G and O default to VATEX-EU-AE, -G, -O."),
+    .describe("Why a category carries no VAT: required for E (a VATEX-EU code or the law's words); AE, K, G and O default to VATEX-EU-AE, -IC, -G, -O."),
   file_name: z.string().default("").describe("The file's name, in the outbox or as attached to the answer; by default the invoice number's."),
   save_dir: z.string().default("").describe("A folder INSIDE the outbox (e.g. \"2026-10\"); empty means the outbox itself."),
 };
@@ -124,6 +140,8 @@ const toParty = (p: BuildArgs["buyer"] & { readonly legal_form?: string | undefi
   contact: p.contact,
 });
 
+const toPreceding = (p: { readonly number: string; readonly issue_date?: string | undefined }) => ({ number: p.number, issueDate: p.issue_date });
+
 export const toDraft = (a: Omit<BuildArgs, "save_dir">): InvoiceDraft => ({
   number: a.number,
   issueDate: a.issue_date,
@@ -135,9 +153,21 @@ export const toDraft = (a: Omit<BuildArgs, "save_dir">): InvoiceDraft => ({
   buyerReference: a.buyer_reference,
   orderReference: a.order_reference,
   contractReference: a.contract_reference,
-  precedingInvoice: a.preceding_invoice === undefined ? undefined : { number: a.preceding_invoice.number, issueDate: a.preceding_invoice.issue_date },
+  precedingInvoice: a.preceding_invoice === undefined ? undefined : toPreceding(a.preceding_invoice),
+  precedingInvoices: a.preceding_invoices?.map(toPreceding),
   invoicePeriod: a.invoice_period,
   deliveryDate: a.delivery_date,
+  deliveryAddress:
+    a.delivery_address === undefined
+      ? undefined
+      : {
+          street: a.delivery_address.street,
+          additionalStreet: a.delivery_address.additional_street,
+          city: a.delivery_address.city,
+          postalCode: a.delivery_address.postal_code,
+          county: a.delivery_address.county,
+          country: a.delivery_address.country,
+        },
   seller: toParty(a.seller),
   buyer: toParty(a.buyer),
   payment:
