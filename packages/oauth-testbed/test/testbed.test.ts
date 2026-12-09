@@ -157,6 +157,8 @@ describe("a sign-in with the MCP SDK's OAuth client", () => {
     const b = browser();
     const login = await follow(b, authorizationUrl!.href);
     expect(await login.page?.text()).toContain("testbed test");
+    // A browser applies form-action to the redirects after the form too, and they end at the client's origin.
+    expect(login.page?.headers.get("content-security-policy")).not.toContain("form-action");
     const form = (password: string) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ username: "tester", password }).toString() });
     const action = `${login.at}/login`;
 

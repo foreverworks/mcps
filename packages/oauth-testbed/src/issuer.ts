@@ -97,8 +97,15 @@ const readForm = (req: IncomingMessage): Promise<URLSearchParams> =>
     req.on("error", reject);
   });
 
+/**
+ * No `form-action`: Chrome holds every redirect that follows a form to it, and
+ * this form's redirects end at the client's callback, on the client's origin.
+ * With `form-action 'self'` the browser drops the sign-in without a word.
+ */
+const PAGE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+
 const sendHtml = (res: ServerResponse, status: number, html: string): void => {
-  res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" });
+  res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "content-security-policy": PAGE_POLICY });
   res.end(html);
 };
 
