@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import { type NodeIncomingMessageLike, NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
-import { createMcpHandler, type Icon, isLegacyRequest, McpServer, type ProtocolEra } from "@modelcontextprotocol/server";
+import { type AuthInfo, bearerAuthChallengeResponse, createMcpHandler, type Icon, isLegacyRequest, McpServer, type OAuthTokenVerifier, type ProtocolEra, verifyBearerToken } from "@modelcontextprotocol/server";
 import { serveStdio as serveStdioEntry } from "@modelcontextprotocol/server/stdio";
 
 import { describeSettings, type GuardSettings, guardSettingsFrom, hasClientCeiling } from "./serve/confirm.js";
@@ -15,6 +15,7 @@ import { serveFile } from "./serve/filesServe.js";
 import { startSweeping } from "./serve/filesSweep.js";
 import { makeOwnFiles, type OwnFiles } from "./serve/ownFiles.js";
 import { guard, registeredNames, requestContext, type ServerVocabulary } from "./serve/guard.js";
+import { type CallerIdentity, makeVerifier, metadataPathsFor, type OAuthResource, oauthResourceFrom, resourceHostOf, resourceMetadataOf, resourceMetadataUrlFor } from "./serve/oauthResource.js";
 import { toolIconsOf, type Product } from "./serve/icons.js";
 import { admit, limitsFrom, sharedRateFrom, type Bucket, type Limits } from "./serve/limits.js";
 import { allowedHostsFrom, allowedHostText, bindHostFrom, isLoopbackAddress, LOOPBACK_ADDRESS, urlHost } from "./serve/bind.js";
@@ -30,8 +31,9 @@ import { unclassified, type ToolPolicy } from "./policy.js";
  * same server run once on one machine, as a service every client session connects to.
  * What a server registers does not change with the transport; only how it is
  * reached, and, over HTTP, who may reach it and how often: a client with a
- * bearer token, or, for a server that only reads public data, anyone
- * (serve/public.ts).
+ * bearer token, a person an OAuth authorization server signed in
+ * (serve/oauthResource.ts), or, for a server that only reads public data,
+ * anyone (serve/public.ts).
  */
 
 /** How long a request may take to arrive: Node's request timeout, and with an inbox on the limit of the one route's body. */
@@ -91,7 +93,9 @@ export type Listen =
       readonly clientIpHeader?: string;
       /** Ranges whose callers count together, at MCP_HTTP_SHARED_RATE (serve/public.ts, SharedRange). */
       readonly sharedRanges?: readonly SharedRange[];
-    } & Where & Route);
+    } & Where & Route)
+  /** Whoever the authorization server of MCP_HTTP_OAUTH_ISSUER signs in, with a token issued for this server (serve/oauthResource.ts). */
+  | ({ readonly kind: "oauth"; readonly port: number; readonly oauth: OAuthResource } & Where & Route);
 
 /**
  * The transport, read from the environment: MCP_HTTP_PORT switches to HTTP, and
@@ -109,6 +113,12 @@ export type Listen =
  * goes for the file endpoints (MCP_HTTP_FILES_OUTBOX, MCP_HTTP_FILES_INBOX),
  * which exist only behind tokens.
  *
+ * Or MCP_HTTP_OAUTH_ISSUER and MCP_HTTP_OAUTH_RESOURCE: sign-in through an
+ * OAuth authorization server, for clients such as Claude's and ChatGPT's
+ * connectors, which reach a server from their own cloud and sign people in
+ * (serve/oauthResource.ts). It excludes the other two the same way, and the
+ * file endpoints, whose downloads are keyed to a token's client.
+ *
  * The listener binds 127.0.0.1 and answers the loopback Host names only, until
  * MCP_HTTP_HOST names another address to bind and MCP_HTTP_ALLOWED_HOSTS the
  * Host names clients reach it by (serve/bind.ts), for a server in a container.
@@ -121,7 +131,9 @@ export type Listen =
 export const listenFrom = (env: NodeJS.ProcessEnv): Listen => {
   const port = env["MCP_HTTP_PORT"]?.trim();
   const publicHosts = env["MCP_HTTP_PUBLIC_HOSTS"]?.trim();
+  const oauth = oauthResourceFrom(env);
   if (!port) {
+    if (oauth !== undefined) throw new Error("MCP_HTTP_OAUTH_ISSUER is set without MCP_HTTP_PORT: OAuth sign-in is for an HTTP listener (over stdio the client that spawned the server is the caller)");
     if (publicHosts) throw new Error("MCP_HTTP_PUBLIC_HOSTS is set without MCP_HTTP_PORT: there is no HTTP listener to make public");
     for (const name of ["MCP_HTTP_HOST", "MCP_HTTP_ALLOWED_HOSTS", "MCP_HTTP_PATH", ...FILES_VARIABLES]) {
       if (env[name]?.trim()) throw new Error(`${name} is set without MCP_HTTP_PORT: there is no HTTP listener for it to configure`);
@@ -132,11 +144,20 @@ export const listenFrom = (env: NodeJS.ProcessEnv): Listen => {
   if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
     throw new Error(`MCP_HTTP_PORT "${port}" is not a port`);
   }
-  const where = { ...whereFrom(env, Boolean(publicHosts)), path: mcpPathFrom(env) };
+  const where = { ...whereFrom(env, Boolean(publicHosts) || oauth !== undefined), path: mcpPathFrom(env) };
   const ipHeader = env["MCP_HTTP_CLIENT_IP_HEADER"]?.trim();
   const sharedEgress = env["MCP_HTTP_SHARED_EGRESS"]?.trim();
   if (env["MCP_HTTP_SHARED_RATE"]?.trim() && !sharedEgress) throw new Error("MCP_HTTP_SHARED_RATE is set without MCP_HTTP_SHARED_EGRESS: name the ranges it is the rate of");
   const tokenSettings = ["MCP_HTTP_TOKENS_DIR", "MCP_HTTP_TOKEN_FILE"].filter((name) => env[name]?.trim());
+  if (oauth !== undefined) {
+    const others = [...(publicHosts ? ["MCP_HTTP_PUBLIC_HOSTS"] : []), ...tokenSettings];
+    if (others.length > 0) throw new Error(`MCP_HTTP_OAUTH_ISSUER and ${others.join(" and ")} are both set: a server signs callers in one way`);
+    if (ipHeader) throw new Error("MCP_HTTP_CLIENT_IP_HEADER is set with MCP_HTTP_OAUTH_ISSUER: a signed-in caller is told apart by its token's subject");
+    if (sharedEgress) throw new Error("MCP_HTTP_SHARED_EGRESS is set with MCP_HTTP_OAUTH_ISSUER: a signed-in caller counts under its own subject, wherever it calls from");
+    const fileSettings = FILES_VARIABLES.filter((name) => env[name]?.trim());
+    if (fileSettings.length > 0) throw new Error(`MCP_HTTP_OAUTH_ISSUER and ${fileSettings.join(" and ")} are both set: the file endpoints sign in with the static tokens only`);
+    return { kind: "oauth", port: parsed, oauth, ...where };
+  }
   if (publicHosts) {
     if (tokenSettings.length > 0) {
       throw new Error(`MCP_HTTP_PUBLIC_HOSTS and ${tokenSettings.join(" and ")} are both set: a server is either open to anyone or behind tokens, not both`);
@@ -450,18 +471,35 @@ export const asksProgress = (body: unknown): boolean =>
  * away (undefined: a 401), which public Host headers it may carry besides the
  * loopback ones, and how the startup line says so.
  */
+type Caller = {
+  /** The caller's client name, for the guard and the audit line. */
+  readonly client: string;
+  /** The key its rate limit counts under. */
+  readonly bucket: string;
+  readonly shared?: true;
+  /** Who signed in, with OAuth: for tools (`callerIdentity()`) and, as `ctx.http.authInfo`, for the SDK. */
+  readonly identity?: CallerIdentity;
+  readonly authInfo?: AuthInfo;
+};
+
+/** A request turned away at the door, with the headers that say how to come in (OAuth's `WWW-Authenticate`). */
+type Refusal = { readonly refused: number; readonly headers: Readonly<Record<string, string>>; readonly body: string };
+
 type Door = {
-  /** The caller's client name, for the guard and the audit line, and the key its rate limit counts under. */
-  readonly callerOf: (req: IncomingMessage) => { readonly client: string; readonly bucket: string; readonly shared?: true } | undefined;
+  readonly callerOf: (req: IncomingMessage) => Promise<Caller | Refusal>;
   readonly publicHosts: readonly PublicHost[];
   readonly describe: string;
+  /** A document the door publishes to anyone, before any sign-in (OAuth's metadata): its body for a GET on that path, else undefined. */
+  readonly published?: (path: string) => string | undefined;
 };
+
+const UNAUTHORIZED: Refusal = { refused: 401, headers: {}, body: "unauthorized\n" };
 
 /** A client presents its bearer token; its name is its identity and its bucket. */
 const tokenDoor = (tokens: ClientTokens): Door => ({
-  callerOf: (req) => {
+  callerOf: async (req) => {
     const client = clientFor(req.headers.authorization, tokens);
-    return client === undefined ? undefined : { client, bucket: client };
+    return client === undefined ? UNAUTHORIZED : { client, bucket: client };
   },
   publicHosts: [],
   describe: `for ${[...tokens.keys()].join(", ")}`,
@@ -472,7 +510,7 @@ const tokenDoor = (tokens: ClientTokens): Door => ({
  * bucket, except that every caller in one shared range has the range's.
  */
 const publicDoor = (hosts: readonly PublicHost[], clientIpHeader: string | undefined, sharedRanges: readonly SharedRange[]): Door => ({
-  callerOf: (req) => {
+  callerOf: async (req) => {
     const header = clientIpHeader === undefined ? undefined : req.headers[clientIpHeader];
     const range = sharedRangeOf(header, req.socket.remoteAddress, sharedRanges);
     return range === undefined ? { client: PUBLIC_CLIENT, bucket: callerKey(header, req.socket.remoteAddress) } : { client: PUBLIC_CLIENT, bucket: range.text, shared: true };
@@ -485,6 +523,40 @@ const publicDoor = (hosts: readonly PublicHost[], clientIpHeader: string | undef
       : `callers told apart by ${clientIpHeader}`) +
     (sharedRanges.length === 0 ? "" : `, those from ${sharedRanges.map((r) => r.text).join(", ")} counted together`),
 });
+
+/**
+ * Whoever the authorization server signs in, with a token for this server; the
+ * token's subject is its name and its bucket. A missing or failed token gets the
+ * SDK's challenge: 401 (or 403 for a missing scope) with `WWW-Authenticate`
+ * naming the metadata, which this door publishes.
+ */
+const oauthDoor = (oauth: OAuthResource, verifier: OAuthTokenVerifier, name: string, path: string): Door => {
+  const resourceMetadataUrl = resourceMetadataUrlFor(oauth);
+  const requiredScopes = oauth.scopes.length === 0 ? undefined : [...oauth.scopes];
+  const options = { verifier, resourceMetadataUrl, ...(requiredScopes === undefined ? {} : { requiredScopes }) };
+  const metadata = JSON.stringify(resourceMetadataOf(oauth, name));
+  const metadataPaths = new Set(metadataPathsFor(oauth, path));
+  const host = resourceHostOf(oauth);
+  return {
+    callerOf: async (req) => {
+      try {
+        const authInfo = await verifyBearerToken(req.headers.authorization, options);
+        const identity = authInfo.extra?.["identity"] as CallerIdentity;
+        return { client: identity.subject, bucket: identity.subject, identity, authInfo };
+      } catch (error: unknown) {
+        const answer = bearerAuthChallengeResponse(error, { resourceMetadataUrl, ...(requiredScopes === undefined ? {} : { requiredScopes }) });
+        const headers: Record<string, string> = {};
+        answer.headers.forEach((value, key) => {
+          if (key === "www-authenticate" || key === "content-type") headers[key] = value;
+        });
+        return { refused: answer.status, headers, body: await answer.text() };
+      }
+    },
+    publicHosts: host === undefined ? [] : [host],
+    describe: `for whoever ${oauth.issuer} signs in, as ${oauth.resource}${oauth.scopes.length === 0 ? "" : ` with ${oauth.scopes.join(" ")}`}`,
+    published: (asked) => (metadataPaths.has(asked) ? metadata : undefined),
+  };
+};
 
 /**
  * The record of the outbox files each held client's calls handed back, which
@@ -541,9 +613,20 @@ const serveHttp = async (
   const bodyTimeoutMs = files?.inbox === undefined ? undefined : Math.min(REQUEST_TIMEOUT_MS, limits.timeoutMs);
 
   const answer = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const caller = door.callerOf(req);
-    if (caller === undefined) return reply(res, 401, "unauthorized", early);
-    const { client } = caller;
+    const document = door.published === undefined || req.method !== "GET" ? undefined : door.published(pathnameOf(req.url) ?? "");
+    if (document !== undefined) {
+      if (!hostAccepted(req.headers.host, state.bound, door.publicHosts, allowedHosts)) return reply(res, 421, "wrong host", early);
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "max-age=3600", "access-control-allow-origin": "*", ...early });
+      res.end(document);
+      return;
+    }
+    const caller = await door.callerOf(req);
+    if ("refused" in caller) {
+      res.writeHead(caller.refused, { "content-type": "text/plain; charset=utf-8", ...caller.headers, ...early });
+      res.end(caller.body);
+      return;
+    }
+    const { client, identity } = caller;
     // A DNS-rebinding page cannot present a token anyway; this refuses a stray Host too, and on a public server it is the only check.
     if (!hostAccepted(req.headers.host, state.bound, door.publicHosts, allowedHosts)) return reply(res, 421, "wrong host", early);
     // The file endpoints, when switched on, are checked before the one route; with none on this is never reached.
@@ -569,6 +652,7 @@ const serveHttp = async (
 
     // Node's request types a method as optional; the SDK's adapter wants it, and a request always has one.
     const incoming = req as NodeIncomingMessageLike;
+    if (caller.authInfo !== undefined) incoming.auth = caller.authInfo;
     const legacy = await isLegacyRequest(await toWebRequest(incoming, read.body), read.body);
     const server = legacy ? fresh(runtime, "legacy", "http", ownFiles) : undefined;
     res.on("close", () => void server?.close());
@@ -578,13 +662,13 @@ const serveHttp = async (
     }, limits.timeoutMs);
     try {
       if (server === undefined) {
-        await requestContext.run({ client }, () => serveModern(incoming, res, read.body));
+        await requestContext.run({ client, ...(identity === undefined ? {} : { identity }) }, () => serveModern(incoming, res, read.body));
         return;
       }
       // No session id generator is what makes the transport stateless.
       const transport = new NodeStreamableHTTPServerTransport({ enableJsonResponse: !asksProgress(read.body) });
       await server.connect(transport);
-      await requestContext.run({ client }, () => transport.handleRequest(req, res, read.body));
+      await requestContext.run({ client, ...(identity === undefined ? {} : { identity }) }, () => transport.handleRequest(incoming as IncomingMessage & { auth?: AuthInfo }, res, read.body));
     } catch (error: unknown) {
       console.error(`${options.name}: request failed:`, error);
       if (!res.headersSent) reply(res, 500, "internal error");
@@ -660,6 +744,10 @@ export const serve = async (options: ServeOptions): Promise<Served> => {
       return serveStdio(runtime);
     case "http":
       return serveHttp(runtime, listen.port, tokenDoor(await loadTokens(listen.tokens)), limitsFrom(env), listen, listen.files);
+    case "oauth": {
+      const verifier = await makeVerifier(listen.oauth, { env, log: runtime.log });
+      return serveHttp(runtime, listen.port, oauthDoor(listen.oauth, verifier, options.title ?? options.name, listen.path), limitsFrom(env), listen);
+    }
     case "public":
       return serveHttp(runtime, listen.port, publicDoor(listen.hosts, listen.clientIpHeader, listen.sharedRanges ?? []), limitsFrom(env), listen, undefined, sharedRateFrom(env));
   }

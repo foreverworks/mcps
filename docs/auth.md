@@ -49,8 +49,16 @@ asks; every caller is named `stdio`. Over HTTP (`MCP_HTTP_PORT` set,
   limit (`MCP_HTTP_RATE`), the per-client ceiling (`MCP_CLIENT_MAX_ACCESS`),
   the binding of a question asked mid-call, and the tenant in
   `servers/devices` (never an argument).
-- **No OAuth**, no Protected Resource Metadata, no `WWW-Authenticate`
-  challenge: nothing off the machine reaches the listener, by design.
+- **Or OAuth sign-in** (A3 below, `MCP_HTTP_OAUTH_ISSUER`,
+  [`serve/oauthResource.ts`](../packages/mcp-kit/src/serve/oauthResource.ts)):
+  the server is a resource server behind a proxy, for clients that reach it
+  from their own cloud. A request without a valid token gets 401 with a
+  `WWW-Authenticate` challenge naming the Protected Resource Metadata, which
+  the server publishes; tokens are JWTs checked against the issuer's keys, or
+  opaque ones checked at its introspection endpoint, for issuer, audience,
+  expiry and scopes. The token's subject is the identity, and tools read it
+  with `callerIdentity()`
+  ([configuration.md](configuration.md#sign-in-with-oauth-for-remote-connectors)).
 - **Or no sign-in at all, on purpose**: `MCP_HTTP_PUBLIC_HOSTS` opens a
   server whose tools all read public data to anyone a reverse proxy forwards,
   as the client `public`, with a rate limit per caller's address. It refuses
@@ -204,7 +212,7 @@ trusts an identity header must be reachable only through the proxy.
 | [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy/issues/3167) | no | v7.15.5 answers 403 without `WWW-Authenticate`; [PR #3488](https://github.com/oauth2-proxy/oauth2-proxy/pull/3488) (RFC 9728, DCR) open |
 | Others | yes | [Docker MCP Gateway](https://github.com/docker/mcp-gateway), [Microsoft MCP Gateway](https://github.com/microsoft/mcp-gateway) (Entra ID roles), [Agent Router](https://theagentrouter.ai/docs/capabilities/mcp/) (formerly Envoy AI Gateway: JWT validation, tool rules) |
 
-**A3. A resource server here, an external AS.** The server checks JWTs (the
+**A3. A resource server here, an external AS (built: `MCP_HTTP_OAUTH_ISSUER`).** The server checks JWTs (the
 issuer's JWKS signature, `iss`, `aud` or `resource` equal to its URL, `exp`,
 scopes per tool class) and serves the metadata. For: the specification's
 model; `sub` names a real user for audit, rate limits and grants; no passwords
@@ -515,18 +523,19 @@ heaviest option.
 
 ## Directions
 
-None is built. Each would widen a design made for one person or team on one
-machine; roughly in this order:
+The first is built; the rest would each widen a design made for one person
+or team on one machine, roughly in this order:
 
-1. **An OAuth resource-server mode** (A3): `MCP_AUTH=oauth` beside the static
-   tokens, given an issuer URL, the canonical resource URL and optional scopes
-   per class (`mcp:read`, `mcp:write`, `mcp:money`). It would serve
-   `/.well-known/oauth-protected-resource/mcp`, check JWTs with SDK v2's
-   helpers (or a signed gateway assertion: `X-Pomerium-Assertion`,
-   `Cf-Access-Jwt-Assertion`), and make `sub` (else `client_id`) the identity
-   for the guard, the audit line, the rate limit and tenancy. The AS stays
-   outside, as the SDK froze its own; tested recipes (a self-hosted AS, a
-   hosted AS with CIMD, a private-network gateway) would do more than code.
+1. **An OAuth resource-server mode** (A3), built in December 2026:
+   `MCP_HTTP_OAUTH_ISSUER` beside the static tokens, with the canonical
+   resource URL and the scopes every token needs. The server publishes
+   `/.well-known/oauth-protected-resource/<path>`, checks JWTs or introspects
+   opaque tokens, answers the SDK's challenges, and makes `sub` (else the
+   client id) the identity for the guard, the audit line, the rate limit and
+   `callerIdentity()`. The AS stays outside, as the SDK froze its own. Still
+   open: scopes per tool class (`mcp:read`, `mcp:write`, `mcp:money`), a
+   signed gateway assertion (`X-Pomerium-Assertion`, `Cf-Access-Jwt-Assertion`)
+   in place of a token, and tested recipes for named authorization servers.
 2. **Multi-user grants** (B5), keyed by (issuer, `sub`, account label), with a
    consent URL per user. They make B4 with a redirect, and C3, worth building.
 3. **An out-of-band approval proxy** (C1) for agents with shells and tokens,

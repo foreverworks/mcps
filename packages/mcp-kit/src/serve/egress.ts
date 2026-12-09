@@ -48,7 +48,7 @@ export const installEgress = (patterns: readonly string[]): void => {
  */
 export const guardEgress = (env: NodeJS.ProcessEnv): void => {
   const patterns = egressFrom(env);
-  if (patterns !== undefined) installEgress([...patterns, ...approvalsHost(env)]);
+  if (patterns !== undefined) installEgress([...patterns, ...approvalsHost(env), ...issuerHost(env)]);
 };
 
 /**
@@ -60,6 +60,20 @@ const approvalsHost = (env: NodeJS.ProcessEnv): readonly string[] => {
   if (env["MCP_CONFIRM"]?.trim() !== "approvals") return [];
   try {
     return [new URL(env["MCP_APPROVALS_URL"]?.trim() ?? "").hostname];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * The authorization server's host, when MCP_HTTP_OAUTH_ISSUER names one, for
+ * the same reason: its metadata and keys are how a token is checked
+ * (serve/oauthResource.ts). Keys or an introspection endpoint on another host
+ * still go in MCP_EGRESS_ALLOW.
+ */
+const issuerHost = (env: NodeJS.ProcessEnv): readonly string[] => {
+  try {
+    return [new URL(env["MCP_HTTP_OAUTH_ISSUER"]?.trim() ?? "").hostname];
   } catch {
     return [];
   }

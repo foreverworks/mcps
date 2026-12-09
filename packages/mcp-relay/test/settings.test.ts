@@ -64,6 +64,7 @@ describe("settingsFrom", () => {
     ["no tokens", { MCP_HTTP_TOKENS_DIR: "" }, /MCP_HTTP_TOKENS_DIR or MCP_HTTP_TOKEN_FILE/],
     ["a path of its own", { MCP_HTTP_PATH: "/relay" }, /MCP_HTTP_PATH is set/],
     ["public hosts", { MCP_HTTP_TOKENS_DIR: "", MCP_HTTP_PUBLIC_HOSTS: "relay.example.com" }, /MCP_HTTP_PUBLIC_HOSTS is set/],
+    ["OAuth sign-in", { MCP_HTTP_TOKENS_DIR: "", MCP_HTTP_OAUTH_ISSUER: "https://auth.example.com", MCP_HTTP_OAUTH_RESOURCE: "https://relay.example.com/mcp" }, /MCP_HTTP_OAUTH_ISSUER is set/],
     ["a server's own file endpoints", { MCP_HTTP_FILES_INBOX: "/srv/in" }, /configure a server's own file endpoints/],
     ["no upstream", { MCP_RELAY_UPSTREAM: "" }, /MCP_RELAY_UPSTREAM is not set/],
     ["an upstream that is not a URL", { MCP_RELAY_UPSTREAM: "mcp.example.com" }, /is not a URL/],

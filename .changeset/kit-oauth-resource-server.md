@@ -1,0 +1,7 @@
+---
+"@foreverworks/mcp-kit": minor
+---
+
+A server can now be offered as a remote connector to clients that sign people in with OAuth, such as Claude's custom connectors and ChatGPT's apps. Set `MCP_HTTP_OAUTH_ISSUER` to an authorization server you run or rent (Keycloak, Auth0, WorkOS and the like) and `MCP_HTTP_OAUTH_RESOURCE` to the server's public URL. A request without a valid token then gets 401 with a `WWW-Authenticate` challenge, the server publishes its Protected Resource Metadata (RFC 9728) at `/.well-known/oauth-protected-resource/<path>`, and every token is checked for issuer, audience, expiry and the scopes in `MCP_HTTP_OAUTH_SCOPES`: a JWT against the issuer's published keys, or an opaque token at its introspection endpoint (`MCP_HTTP_OAUTH_INTROSPECTION_CLIENT_ID` and its secret). A token issued for another API is refused. The token's subject becomes the caller's name in the audit line, the rate limit and `MCP_CLIENT_MAX_ACCESS`, and tools read the full identity with `callerIdentity()`; the SDK's `ctx.http.authInfo` carries it too. With `MCP_EGRESS_ALLOW` set, the issuer's host is allowed without being listed.
+
+The mode excludes static tokens, public hosts and the file endpoints, and the server refuses to start with a mix. Nothing changes for a server that does not set `MCP_HTTP_OAUTH_ISSUER`. docs/configuration.md, "Sign-in with OAuth, for remote connectors", says what the authorization server must do.

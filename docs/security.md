@@ -30,7 +30,10 @@ report a vulnerability, see [SECURITY.md](../SECURITY.md).
   context, and so its provider. Give each client the lowest ceiling it needs.
 - **Bearer tokens are static.** They do not expire and are not scoped: whoever
   reads a token file is that client until the token is replaced and the server
-  restarted. There is no OAuth; [auth.md](auth.md) compares the options.
+  restarted. A server that must know who calls, or serve clients that sign
+  people in, can use OAuth instead
+  ([configuration.md](configuration.md#sign-in-with-oauth-for-remote-connectors));
+  [auth.md](auth.md) compares the options.
 - **The egress list covers `fetch` only, and only the address a request starts
   at.** Raw sockets and child processes are for the OS sandbox to contain. So
   is a redirect: `fetch` follows one inside undici without calling the global

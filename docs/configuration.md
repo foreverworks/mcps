@@ -52,9 +52,15 @@ Read by `@foreverworks/mcp-kit`, so by every server.
 | `MCP_HTTP_CLIENT_IP_HEADER` | unset: the connection's address | With `MCP_HTTP_PUBLIC_HOSTS`: the header your proxy puts each caller's address in (`cf-connecting-ip`, `x-forwarded-for`), so each address has its own rate limit. |
 | `MCP_HTTP_SHARED_EGRESS` | | With `MCP_HTTP_PUBLIC_HOSTS`: address ranges in CIDR form, separated by commas, that a platform calls from on behalf of all its users (Claude's: `160.79.104.0/21,153.61.208.0/20`). Each range has its own bucket. Every caller in one range counts under one limit, `MCP_HTTP_SHARED_RATE`, instead of one address's; [below](#a-public-server-with-no-sign-in). |
 | `MCP_HTTP_SHARED_RATE` | `MCP_HTTP_RATE`'s default, `20/200` | `<per second>/<burst>` for each range in `MCP_HTTP_SHARED_EGRESS`, for all its callers together. |
+| `MCP_HTTP_OAUTH_ISSUER` | | Instead of tokens: people sign in through this OAuth authorization server (`https://auth.example.com/realms/mcp`), written exactly as its metadata's `issuer`. For Claude's and ChatGPT's connectors and any client that speaks MCP authorization; [below](#sign-in-with-oauth-for-remote-connectors). |
+| `MCP_HTTP_OAUTH_RESOURCE` | | With `MCP_HTTP_OAUTH_ISSUER`, required: this server's public URL, exactly as clients connect to it (`https://mcp.example.com/mcp`). It is the `resource` of the metadata, the audience tokens must carry, and a `Host` the listener answers. |
+| `MCP_HTTP_OAUTH_AUDIENCE` | the resource | What a token's `aud` must contain, for an authorization server that cannot put the resource's URL there (an API identifier such as `api://rates`). |
+| `MCP_HTTP_OAUTH_SCOPES` | none | Scopes every token must carry, separated by spaces or commas, also published as `scopes_supported`. A token without one gets 403 `insufficient_scope`. |
+| `MCP_HTTP_OAUTH_INTROSPECTION_CLIENT_ID` | unset: tokens are JWTs | For an authorization server that issues opaque tokens: this server's client id at its introspection endpoint (RFC 7662). Each request's token is then checked there instead of against the issuer's keys. |
+| `MCP_HTTP_OAUTH_INTROSPECTION_SECRET_FILE` | | That client's secret, from a file (`MCP_HTTP_OAUTH_INTROSPECTION_SECRET` for a local run). |
 
-Over HTTP one of the two token settings, or `MCP_HTTP_PUBLIC_HOSTS`, is
-required, and the directory wins when both token settings are set. Without
+Over HTTP one of the two token settings, or `MCP_HTTP_OAUTH_ISSUER`, or
+`MCP_HTTP_PUBLIC_HOSTS`, is required, and the directory wins when both token settings are set. Without
 any the server refuses to start, because loopback is open to every process and
 browser on the machine; it also refuses a token shorter than 16 characters,
 and a directory whose token files are all empty. Tokens are read once, at
@@ -149,6 +155,97 @@ MCP_HTTP_CLIENT_IP_HEADER=cf-connecting-ip npx -y @foreverworks/mcp-bnr
 - **Not with tokens, and not with `MCP_FILE_ROOTS`**: with no sign-in, anyone
   could read the files in a root through a tool that takes a path. The server
   refuses to start with either.
+
+#### Sign-in with OAuth, for remote connectors
+
+Claude's custom connectors (claude.ai, Desktop, mobile), ChatGPT's apps and
+most IDE clients add a remote server by its URL alone and sign the person in
+with OAuth, as the MCP specification describes: they cannot be handed a static
+token. With `MCP_HTTP_OAUTH_ISSUER` the server becomes an OAuth resource
+server, and an authorization server you already run or rent does the signing
+in. The server never sees a password and registers no clients itself.
+
+```bash
+MCP_HTTP_PORT=8750 \
+MCP_HTTP_OAUTH_ISSUER=https://auth.example.com/realms/mcp \
+MCP_HTTP_OAUTH_RESOURCE=https://mcp.example.com/mcp \
+npx -y @foreverworks/mcp-bnr
+```
+
+What a client meets, step by step:
+
+1. Its first request has no token and gets `401` with
+   `WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"`.
+2. That document (RFC 9728) names the resource and its one authorization
+   server. The server publishes it at that path, at the same path for its own
+   route (`MCP_HTTP_PATH`), and at the bare `/.well-known/oauth-protected-resource`,
+   so the proxy forwards `GET /.well-known/oauth-protected-resource*` too.
+3. The client registers with the authorization server (a Client ID Metadata
+   Document, or dynamic client registration), signs the person in with PKCE
+   and asks for a token for the resource (RFC 8707).
+4. Every request then carries that token, and the server checks it: a JWT
+   against the issuer's keys (found through its RFC 8414 or OpenID metadata),
+   or an opaque token at its introspection endpoint. The issuer, the audience
+   (this server and no other: a token for another API is refused), the expiry
+   and `MCP_HTTP_OAUTH_SCOPES` must hold, else `401 invalid_token` (or `403
+   insufficient_scope`) with the reason in `error_description`.
+5. The token's `sub` (else its client id) is the caller's name, in place of a
+   token file's client: in the audit line, the rate limit and
+   `MCP_CLIENT_MAX_ACCESS`. A tool reads the whole identity (issuer, subject,
+   client, scopes, expiry) with the kit's `callerIdentity()`.
+
+**What the authorization server must do.** Any that follows OAuth 2.1 and the
+MCP profile works; [auth.md](auth.md#options) compares Keycloak, Auth0,
+WorkOS, Stytch, Descope and others. Check these before you connect a client:
+
+- **Publish its metadata** at `/.well-known/oauth-authorization-server` or
+  `/.well-known/openid-configuration`, with `jwks_uri` (or
+  `introspection_endpoint` for opaque tokens).
+- **Let clients register.** Claude and ChatGPT prefer a Client ID Metadata
+  Document (the server fetches the client's own JSON from its HTTPS
+  `client_id`) and fall back to dynamic client registration (RFC 7591). With
+  neither, register the client by hand and give its id to the connector's
+  advanced settings.
+- **Accept the callback** of each client you use. Claude's apps (claude.ai,
+  Desktop, mobile) use `https://claude.ai/api/mcp/auth_callback`, and Claude
+  Code a loopback address on any port. ChatGPT uses
+  `https://chatgpt.com/connector_platform_oauth_redirect` with an
+  authorization server that identifies itself in its answers (RFC 9207), else
+  `https://chatgpt.com/connector/oauth/{callback_id}`; its management page
+  shows the exact one. (Read in each vendor's documentation in December 2026.)
+- **Require S256 PKCE**, and **put the resource in `aud`**: a token for this
+  server must name `MCP_HTTP_OAUTH_RESOURCE` (or `MCP_HTTP_OAUTH_AUDIENCE`)
+  in its audience, and carry `exp`. Many servers do this from the RFC 8707
+  `resource` parameter the client sends; others need an audience mapper or an
+  API whose identifier is the resource's URL.
+- **Sign with a key pair** (RS256, PS256, ES256, EdDSA and their larger
+  variants). A token signed with a shared secret (HS256) is refused: checking
+  it would mean this server holds the key that makes tokens.
+
+**Who gets in is the authorization server's decision.** Everyone it signs in
+with a token for this resource may call the tools, and they share this
+server's own grants upstream (one Google account, one ANAF certificate): keep
+sign-in to the people who may act with them, and use `MCP_MAX_ACCESS` or
+`MCP_CLIENT_MAX_ACCESS` (by subject) for the rest. Grants of each person's own
+are not built yet ([auth.md](auth.md#directions)).
+
+- **The proxy and the network.** As for a public server: the proxy owns TLS,
+  forwards `POST` on the route and the `GET`s of step 2 with the public
+  `Host`, and the listener stays on `127.0.0.1` unless `MCP_HTTP_HOST` says
+  otherwise. The resource's host is a `Host` it answers; it needs no
+  `MCP_HTTP_ALLOWED_HOSTS`.
+- **Egress.** With `MCP_EGRESS_ALLOW` set, the issuer's host is allowed
+  without being listed; keys or an introspection endpoint on another host must
+  be listed.
+- **When the authorization server is down**, requests get `500
+  server_error` (a token is never refused because the server could not check
+  it) and the startup line still appears: the metadata is read on the first
+  request, and a failed read is tried again 30 seconds later. With
+  introspection, an answer is reused for up to a minute (never past the token's
+  expiry), so a burst of requests is not a burst at the authorization server.
+- **Not with tokens, public hosts or the file endpoints**: a server signs
+  callers in one way, and the file endpoints' downloads are keyed to a token
+  file's client. The server refuses to start with any of them.
 
 ### Files to and from another machine
 

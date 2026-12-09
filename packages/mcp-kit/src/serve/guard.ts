@@ -13,6 +13,7 @@ import { ceilingRefusing, DEFAULT_SETTINGS, type GuardSettings, within } from ".
 import { askApproval } from "./approvals.js";
 import { answering, answerTo, canOpenLink, canShowForm, clientCapabilities, digestOf, stateFor } from "./asking.js";
 import { answeredResult } from "./link.js";
+import type { CallerIdentity } from "./oauthResource.js";
 
 /**
  * Every tool call passes through here, on every transport: the policy says what
@@ -25,8 +26,16 @@ import { answeredResult } from "./link.js";
  * server's own code does not change and cannot opt out.
  */
 
-/** Who is calling: the client label of the bearer token, set by the HTTP layer. */
-export const requestContext = new AsyncLocalStorage<{ readonly client: string }>();
+/** Who is calling: the client label of the bearer token, or with OAuth the token's subject and the identity behind it, set by the HTTP layer. */
+export const requestContext = new AsyncLocalStorage<{ readonly client: string; readonly identity?: CallerIdentity }>();
+
+/**
+ * The signed-in caller of the call in progress, as the authorization server
+ * vouched for it (serve/oauthResource.ts), or undefined over stdio and with
+ * static tokens. A tool that keeps anything per person keys it by
+ * `issuer` and `subject` together, never by an argument the model passes.
+ */
+export const callerIdentity = (): CallerIdentity | undefined => requestContext.getStore()?.identity;
 
 export type AuditLine = {
   readonly svc: string;

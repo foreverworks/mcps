@@ -72,7 +72,12 @@ their icons. `servers/oblio` is a complete example.
   `MCP_HTTP_ALLOWED_HOSTS`), with a bearer token and a rate limit per client and
   limits on a request's size and time. A server whose tools only read public
   data can instead be open to anyone behind a reverse proxy
-  (`MCP_HTTP_PUBLIC_HOSTS`), with a rate limit per caller's address. Protocols 2025-11-25 and 2026-07-28 are
+  (`MCP_HTTP_PUBLIC_HOSTS`), with a rate limit per caller's address. For
+  Claude's and ChatGPT's connectors, which sign people in with OAuth, a
+  server can be an OAuth resource server (`MCP_HTTP_OAUTH_ISSUER`): an
+  authorization server you run or rent signs people in, each request's token
+  is checked for issuer, audience, expiry and scopes, and tools read who
+  called with `callerIdentity()`. Protocols 2025-11-25 and 2026-07-28 are
   served alike on both; `MCP_EGRESS_ALLOW` can narrow the hosts the process
   may reach. For a server that runs on another machine than its clients,
   `MCP_HTTP_FILES_OUTBOX` and `MCP_HTTP_FILES_INBOX` switch on routes that
