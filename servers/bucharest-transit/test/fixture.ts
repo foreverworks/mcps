@@ -206,3 +206,64 @@ export const alertsMessage = (alerts: readonly FixtureAlert[], timestamp: number
       ),
     ),
   ]);
+
+/** A protobuf int32 field: a negative value is written as ten bytes, its 64-bit two's complement. */
+const int32Field = (number: number, value: number): Buffer => {
+  if (value >= 0) return field(number, value);
+  const out: number[] = [];
+  let v = BigInt(value) + (1n << 64n);
+  while (v >= 128n) {
+    out.push(Number(v % 128n) | 128);
+    v /= 128n;
+  }
+  out.push(Number(v));
+  return Buffer.concat([varint(number * 8), Buffer.from(out)]);
+};
+
+export type FixtureEvent = { time?: number; delay?: number };
+export type FixtureStopUpdate = { stop: string; sequence?: number; arrival?: FixtureEvent; departure?: FixtureEvent; relationship?: number };
+export type FixtureTripUpdate = { trip: string; route?: string; startDate?: string; relationship?: number; delay?: number; stops: readonly FixtureStopUpdate[] };
+
+const eventOf = (e: FixtureEvent): Buffer => Buffer.concat([...(e.delay === undefined ? [] : [int32Field(1, e.delay)]), ...(e.time === undefined ? [] : [field(2, e.time)])]);
+
+/** A GTFS-Realtime FeedMessage of trip updates, laid out as the reference defines it. */
+export const tripUpdatesMessage = (updates: readonly FixtureTripUpdate[], timestamp: number): Buffer =>
+  Buffer.concat([
+    field(1, Buffer.concat([field(1, "2.0"), field(2, 0), field(3, timestamp)])),
+    ...updates.map((u, k) =>
+      field(
+        2,
+        Buffer.concat([
+          field(1, `tu-${k}`),
+          field(
+            3,
+            Buffer.concat([
+              field(
+                1,
+                Buffer.concat([
+                  field(1, u.trip),
+                  ...(u.startDate === undefined ? [] : [field(3, u.startDate)]),
+                  ...(u.relationship === undefined ? [] : [field(4, u.relationship)]),
+                  ...(u.route === undefined ? [] : [field(5, u.route)]),
+                ]),
+              ),
+              ...u.stops.map((s) =>
+                field(
+                  2,
+                  Buffer.concat([
+                    ...(s.sequence === undefined ? [] : [field(1, s.sequence)]),
+                    ...(s.arrival === undefined ? [] : [field(2, eventOf(s.arrival))]),
+                    ...(s.departure === undefined ? [] : [field(3, eventOf(s.departure))]),
+                    field(4, s.stop),
+                    ...(s.relationship === undefined ? [] : [field(5, s.relationship)]),
+                  ]),
+                ),
+              ),
+              field(4, timestamp),
+              ...(u.delay === undefined ? [] : [int32Field(5, u.delay)]),
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  ]);

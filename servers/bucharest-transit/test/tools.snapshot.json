@@ -48,7 +48,7 @@
   {
     "name": "departures",
     "title": "Next departures from a stop",
-    "description": "The next departures from a metro station or stop, every line and direction, in time order: the time, how many minutes from the time asked, the line, where it is going and the platform. Includes trips that started the day before and run past midnight; when nothing leaves within the window it says when the next departure is. Scheduled times, not live.",
+    "description": "The next departures from a metro station or stop, every line and direction, in time order: the time, how many minutes from the time asked, the line, where it is going and the platform. Within the next two hours each time is the live prediction where the transport authority's feed has one, with the scheduled time and the delay beside it, and every time says which kind it is; a vehicle already gone is left out, a late one still shows, a cancelled trip is marked, and lines the live feed does not cover keep their timetable times with a note saying so. Includes trips that started the day before and run past midnight; when nothing leaves within the window it says when the next departure is.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -210,7 +210,7 @@
   {
     "name": "route",
     "title": "Plan a journey across Bucharest",
-    "description": "How to get from one place to another by metro, bus, tram and trolleybus, from the real timetable: the next few journeys, each with its legs (line, direction, where to board and get off, departure and arrival, stops on the way), where to change and how long the walk is, the total time, the station exits at the end, and the fare with the ticket to buy. Leave at a time or arrive by one; ask for the metro alone if you like. After the last train it gives the first journeys of the next morning. Scheduled times only: call alerts for disruptions.",
+    "description": "How to get from one place to another by metro, bus, tram and trolleybus, from the real timetable: the next few journeys, each with its legs (line, direction, where to board and get off, departure and arrival, stops on the way), where to change and how long the walk is, the total time, the station exits at the end, and the fare with the ticket to buy. Leave at a time or arrive by one; ask for the metro alone if you like. After the last train it gives the first journeys of the next morning. Journeys are planned on the timetable; within the next two hours the first ride of each also carries its live predicted departure and arrival when the transport authority's feed has one, and says when it has none or the trip is cancelled. Call alerts for disruptions.",
     "inputSchema": {
       "type": "object",
       "properties": {

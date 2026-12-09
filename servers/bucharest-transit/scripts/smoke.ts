@@ -9,7 +9,7 @@
  * Every tool once: health (which fails the run when the timetable has less
  * than two weeks left, so a feed that is not renewed is noticed in time),
  * find_station, route between two metro stations, station, line,
- * departures and alerts; and a place that matches nothing, which must be
+ * departures (at noon, and now with the live trip updates) and alerts; and a place that matches nothing, which must be
  * refused.
  */
 import { connectSmoke, toolJson } from "@foreverworks/mcp-kit";
@@ -46,6 +46,12 @@ const main = async (): Promise<void> => {
 
   const d = await call("departures", { station: "Universitate", time: "12:00", limit: 3 });
   check((d.departures?.length ?? 0) > 0, `departures Universitate: ${d.departures?.map((x: { time: string; line: string; towards: string }) => `${x.time.slice(11)} ${x.line} ${x.towards}`).join(", ")}`);
+  // Now, with the live trip updates: every time says which kind it is; the count of predicted ones depends on the hour.
+  const now = await call("departures", { station: "Universitate", limit: 10 });
+  check(
+    (now.departures ?? []).every((x: { time_is?: string }) => x.time_is === "predicted" || x.time_is === "scheduled") && typeof now.live?.source === "string",
+    `departures Universitate now: ${now.live?.predicted ?? 0} predicted, ${now.live?.scheduled_only ?? 0} scheduled only; ${now.live?.note ?? now.live?.source}`,
+  );
 
   const a = await call("alerts", { limit: 2 });
   check(a.error === undefined && typeof a.published === "number", `alerts: ${a.published} published, ${a.matching} in effect`);

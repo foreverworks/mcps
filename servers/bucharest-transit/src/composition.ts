@@ -4,6 +4,7 @@ import type { Deps } from "./app/ports.js";
 import { dateIn } from "./app/usecases/common.js";
 import { makeAlerts } from "./infra/alerts.js";
 import { makeFeedSource } from "./infra/feedSource.js";
+import { makeTripUpdates } from "./infra/tripUpdates.js";
 
 /** Bucharest's calendar: the feed's dates and times are local, whatever the host's zone. */
 export const TIME_ZONE = "Europe/Bucharest";
@@ -24,6 +25,7 @@ export type BuildOptions = {
 export const buildDeps = ({ env = process.env, now = Date.now, fetcher }: BuildOptions = {}): Deps => {
   const url = env["BUCHAREST_TRANSIT_FEED_URL"]?.trim() || undefined;
   const alertsUrl = env["BUCHAREST_TRANSIT_ALERTS_URL"]?.trim() || undefined;
+  const tripUpdatesUrl = env["BUCHAREST_TRANSIT_TRIP_UPDATES_URL"]?.trim() || undefined;
   const file = envPath(env, "BUCHAREST_TRANSIT_FEED_FILE");
   return {
     feed: makeFeedSource(now, {
@@ -35,6 +37,7 @@ export const buildDeps = ({ env = process.env, now = Date.now, fetcher }: BuildO
       today: () => dateIn(TIME_ZONE, now()),
     }),
     alerts: makeAlerts(now, { ...(alertsUrl === undefined ? {} : { url: alertsUrl }), ...(fetcher === undefined ? {} : { fetch: fetcher }), userAgent: USER_AGENT }),
+    tripUpdates: makeTripUpdates(now, { ...(tripUpdatesUrl === undefined ? {} : { url: tripUpdatesUrl }), ...(fetcher === undefined ? {} : { fetch: fetcher }), userAgent: USER_AGENT }),
     now,
     timeZone: TIME_ZONE,
   };

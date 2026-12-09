@@ -1,8 +1,8 @@
 # <img src="icons/icon.svg" width="36" height="36" alt="Bucharest transit icon"> Bucharest transit MCP server
 
-Ask your assistant how to get across Bucharest and get a real answer: which metro or bus to take, when the next ones leave, where to change and how long the walk is, which exit to use at the end, and what the ticket costs. It covers the metro (Metrorex, M1 to M5) and the surface lines (STB buses, trams and trolleybuses, and the Ilfov operators), from the transport authority's official GTFS timetable, the same one map apps use. It also tells a station's exits and lifts, its first and last trains, a line's stops and frequency, and the disruptions announced right now. It only reads: nothing is bought, booked or sent.
+Ask your assistant how to get across Bucharest and get a real answer: which metro or bus to take, when the next ones really leave, where to change and how long the walk is, which exit to use at the end, and what the ticket costs. It covers the metro (Metrorex, M1 to M5) and the surface lines (STB buses, trams and trolleybuses, and the Ilfov operators), from the transport authority's official GTFS timetable, the same one map apps use, with the live predicted times the authority publishes for vehicles on the road. It also tells a station's exits and lifts, its first and last trains, a line's stops and frequency, and the disruptions announced right now. It only reads: nothing is bought, booked or sent.
 
-**You need** nothing: no account and no key. On its first run the server downloads the timetable (about 9 MB) and keeps it on disk; after that every answer comes from that copy, and it checks for a new timetable about once a week. Only `alerts` goes online when you call it.
+**You need** nothing: no account and no key. On its first run the server downloads the timetable (about 9 MB) and keeps it on disk; after that every answer comes from that copy, and it checks for a new timetable about once a week. Only the live parts go online when you call them: `alerts`, and the predicted times `departures` and `route` read for the next two hours.
 
 ## Use it hosted
 
@@ -25,7 +25,7 @@ Three things to ask it there:
 
 - "How do I get from Pipera to Tudor Arghezi right now, and how much is the ticket?"
 - "When is the last metro from Piața Victoriei tonight?"
-- "Is anything disrupted on M4 today?"
+- "When does the next 336 really leave from Piața Romană?"
 
 The hosted server is rate-limited for each caller, so it suits a person working
 with an assistant, not bulk lookups: a call over the limit is refused with a 429
@@ -39,6 +39,7 @@ yourself, read on.
 
 - "How do I get from Pipera to Tudor Arghezi right now, and how much is the ticket?"
 - "I need to be at Universitate by 9:00 tomorrow, coming from Aeroport Băneasa. When do I leave?"
+- "Is the 104 at Piața Unirii running late?"
 - "Which exit at Piața Unirii has a lift?"
 - "When is the last metro from Piața Victoriei tonight?"
 - "How often does the 336 run on Saturday morning?"
@@ -91,6 +92,7 @@ Nothing is required. These change where the timetable comes from and where it is
 | `BUCHAREST_TRANSIT_FEED_URL` | no | The GTFS feed to download. Default `https://gtfs.tpbi.ro/regional/BUCHAREST-REGION.zip`. |
 | `BUCHAREST_TRANSIT_FEED_FILE` | no | A GTFS ZIP on disk to read instead; the server then never downloads or refreshes it. For offline use and tests. |
 | `BUCHAREST_TRANSIT_ALERTS_URL` | no | The GTFS-Realtime service alerts to read. Default `https://gtfs.tpbi.ro/api/gtfs-rt/serviceAlerts`. |
+| `BUCHAREST_TRANSIT_TRIP_UPDATES_URL` | no | The GTFS-Realtime trip updates to read for predicted times. Default `https://gtfs.tpbi.ro/api/gtfs-rt/tripUpdates`. |
 
 ## First run
 
@@ -103,11 +105,11 @@ Every tool only reads.
 
 | Tool | Access | What it does |
 |---|---|---|
-| `route` | read | The next few journeys between two places: lines, where to change, walking, total time, exits at the end, and the fare. Leave at a time or arrive by one; metro only if you like. |
+| `route` | read | The next few journeys between two places: lines, where to change, walking, total time, exits at the end, and the fare. Leave at a time or arrive by one; metro only if you like. The first ride carries its live predicted departure and arrival when there is one. |
 | `find_station` | read | Stations and stops by part of a name, diacritics optional, small misspellings forgiven; or everything near a point. |
 | `station` | read | A station's platforms and directions, entrances with stairs, escalators and lifts, levels, amenities, and first and last departures on weekdays and weekends. |
 | `line` | read | A line's stops in order with minutes, its variants, and how often it runs through the day. |
-| `departures` | read | The next departures from a station or stop, every line, including trips past midnight. |
+| `departures` | read | The next departures from a station or stop, every line, including trips past midnight: the live predicted time where there is one, beside the scheduled time, and which of the two each time is. |
 | `alerts` | read | The disruptions the transport authority publishes now, by line or station, in Romanian and English. |
 | `health` | read | The timetable in use: version, the days it covers, days left, when it was last checked. |
 
@@ -131,11 +133,15 @@ Every tool only reads.
 
 **Fares.** Prices come from the feed's own fare tables (GTFS Fares v2), never from this code: which ticket each network takes, how long a ticket carries over to another ride, and the integrated ticket valid on both. Every answer names the feed version its fare comes from. The price shown is a single ride on the cheapest medium; passes are not compared.
 
+**Live times.** The authority publishes GTFS-Realtime trip updates: for each vehicle on the road, when it is expected at the stops still ahead. When you ask `departures` or `route` about the next two hours, the server reads them (at most once a minute, shared by every caller) and lays them over the timetable the way the GTFS-Realtime reference describes. A stop the update names takes its predicted time; a stop further along takes the delay of the last one before it; a stop the vehicle has already served is left out, and a vehicle running late still shows after its scheduled time has passed. Each time says whether it is `predicted` or `scheduled`, with the scheduled time and the delay beside a prediction, and a cancelled trip is marked. If the live feed does not answer, you get the timetable and a line saying why, never an error. As of December 2026 the feed covers STB's buses, trams and trolleybuses and the Ilfov operators but not the metro, so metro times are the timetable's and the answer names the lines it could not see live. Journeys are still planned on the timetable; only their first ride carries the prediction.
+
+**Stations between timepoints.** The metro timetable gives times at about half of its stations and leaves the rest blank. The server places each blank station by the distance travelled along the line's shape (or, without one, along the straight lines between stations), not evenly by the number of stops, so a long stretch between two stations takes the time it really takes. On the real feed this moves some stations by up to a minute against an even spread.
+
 **Alerts.** Read live from the authority's GTFS-Realtime service alerts, at most once a minute.
 
 ## Limitations
 
-- Scheduled times only. The authority also publishes live trip updates and vehicle positions, which this server does not read yet.
+- Predicted times only where the authority's live feed has them (not the metro, as of December 2026), and only for the next two hours; journeys are planned on the timetable. Vehicle positions are not read.
 - Public holidays: the feed marks no exceptions, so a holiday runs the weekday timetable here unless the authority publishes one.
 - No addresses: give a station or stop, or a point as latitude and longitude. The server never calls a geocoder.
 - Walking inside stations and on the street is estimated from distance (see How it works).

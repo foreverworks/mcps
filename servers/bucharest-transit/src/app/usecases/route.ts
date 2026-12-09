@@ -1,8 +1,9 @@
 import { fareOf } from "../../domain/fares.js";
 import { fail, inputError, notFound } from "../../domain/errors.js";
-import { search, type Journey, type Query } from "../../domain/raptor.js";
+import { search, type Journey, type Query, type RideLeg } from "../../domain/raptor.js";
 import type { Deps, Loaded } from "../ports.js";
 import { checkedDate, lanesFor, lineOut, sourceOf, stamp, startOf, todayOf, type Where, whereOf } from "./common.js";
+import { type Live, liveFor, liveSourceOf, predictionOf } from "./live.js";
 
 /** Seconds between stepping off and boarding at the same stop. */
 const CHANGE_SECONDS = 60;
@@ -81,20 +82,47 @@ export const route = async (deps: Deps, a: Args): Promise<Record<string, unknown
     if (first !== undefined && first.departs >= 86_400 && date === (a.date ?? todayOf(deps))) note = `nothing leaves before midnight that gets there; these are the first journeys of ${stamp(date, first.departs).slice(0, 10)}`;
   }
   if (found.length === 0) fail(notFound(`no journey from ${from.name} to ${to.name} with at most ${a.max_transfers} transfers${a.modes === "metro" ? " by metro" : ""} in the next day`));
+  const live = await liveFor(deps, date, Math.min(...found.map((j) => j.departs)), Math.max(...found.map((j) => j.departs)));
 
   return {
     from: describeWhere(from),
     to: describeWhere(to),
-    journeys: found.map((j) => journeyOut(loaded, date, j, to)),
+    journeys: found.map((j) => journeyOut(deps, loaded, live, date, j, to)),
     ...(note === undefined ? {} : { note }),
     walking: "walking times are estimates from distance: the feed has no times for its walkways and transfers",
-    source: `${sourceOf(loaded)}; scheduled times, not live`,
+    times: `journeys are planned on the timetable; the first ride of each carries its live prediction where there is one (predicted_departs, predicted_arrives): ${liveSourceOf(live)}`,
+    source: sourceOf(loaded),
   };
 };
 
 const describeWhere = (w: Where): Record<string, unknown> => ({ name: w.name, ...(w.places.length > 0 ? { places: w.places.map((p) => p.id) } : {}), ...(w.point ? { point: w.point } : {}) });
 
-const journeyOut = (loaded: Loaded, date: string, j: Journey, to: Where): Record<string, unknown> => {
+/** The live state of a journey's first ride: its predicted departure and arrival, or why there is none. */
+const firstRideLive = (deps: Deps, loaded: Loaded, live: Live, date: string, leg: RideLeg): Record<string, unknown> => {
+  const board = predictionOf(deps, loaded, live, date, leg.trip, leg.from, leg.offset);
+  if (board === undefined) return {};
+  switch (board.kind) {
+    case "cancelled":
+      return { live: "cancelled: the operator has called this trip off, take the next journey" };
+    case "skipped":
+      return { live: "this trip will not stop where you board it: take the next journey" };
+    case "passed":
+      return { live: "this vehicle has already left the stop: take the next journey" };
+    case "timetable":
+      return { live: "timetable only: the live feed has no prediction for this trip" };
+    case "predicted": {
+      const alight = predictionOf(deps, loaded, live, date, leg.trip, leg.to, leg.offset);
+      return {
+        live: "predicted",
+        predicted_departs: stamp(date, board.departure),
+        ...(alight?.kind === "predicted" ? { predicted_arrives: stamp(date, alight.arrival) } : {}),
+        delay_minutes: Math.round(board.delay / 60),
+      };
+    }
+  }
+};
+
+const journeyOut = (deps: Deps, loaded: Loaded, live: Live, date: string, j: Journey, to: Where): Record<string, unknown> => {
   const { feed, network } = loaded;
   const stopName = (s: number): string => feed.stops[s]?.name ?? "";
   const legs: Record<string, unknown>[] = [];
@@ -131,6 +159,7 @@ const journeyOut = (loaded: Loaded, date: string, j: Journey, to: Where): Record
       wait_minutes: Math.max(0, Math.round((leg.departs - clockAt) / 60)),
       stops: stops.length - 1,
       via: stops.slice(1, -1).map(stopName),
+      ...(rides.length === 0 ? firstRideLive(deps, loaded, live, date, leg) : {}),
     });
     clockAt = leg.arrives;
     if (route !== undefined) rides.push({ network: feed.fares.routeNetworks.get(route.id) ?? (route.network === "metro" ? "metro_network" : "surface_network"), departs: leg.departs, arrives: leg.arrives });

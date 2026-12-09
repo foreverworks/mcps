@@ -17,6 +17,7 @@ import {
   modeOf,
 } from "../domain/feed.js";
 import { displayName } from "../domain/text.js";
+import { distancesAlongShape, distancesBetweenStops, fillTimes, type Point } from "../domain/timing.js";
 import { type Columns, eachRow } from "./csv.js";
 import type { Zip } from "./zip.js";
 
@@ -127,6 +128,7 @@ export const feedOf = (zip: Zip): Feed => {
       service: serviceIndex.get(r.get("service_id")) ?? -1,
       headsign: displayName(r.get("trip_headsign")),
       direction: Number(r.get("direction_id") || "0"),
+      shape: r.get("shape_id"),
     };
   });
 
@@ -152,10 +154,13 @@ export const feedOf = (zip: Zip): Feed => {
   const arrival = new Int32Array(total);
   const departure = new Int32Array(total);
   const sequence = new Int32Array(total);
+  // shape_dist_traveled, NaN where empty; read only to place untimed stops, then dropped.
+  const travelled = columnsOf !== undefined && columnsOf.index("shape_dist_traveled") !== -1 ? new Float64Array(total) : undefined;
   const filled = new Int32Array(tripRefs.length);
   const c = columnsOf;
   if (c !== undefined) {
     const [tripAt, arrAt, depAt, stopAt, seqAt] = ["trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence"].map((n) => c.index(n));
+    const distAt = c.index("shape_dist_traveled");
     if ([tripAt, arrAt, depAt, stopAt, seqAt].some((k) => k === -1)) fail(drift("stop_times.txt lacks one of trip_id, arrival_time, departure_time, stop_id, stop_sequence"));
     eachRow(text, (fields) => {
       const t = tripIndex.get(fields[tripAt ?? 0] ?? "");
@@ -168,15 +173,46 @@ export const feedOf = (zip: Zip): Feed => {
       arrival[at] = arr ?? dep ?? -1;
       departure[at] = dep ?? arr ?? -1;
       sequence[at] = Number(fields[seqAt ?? 0]);
+      if (travelled !== undefined) {
+        const d = (fields[distAt] ?? "").trim();
+        travelled[at] = d === "" ? Number.NaN : Number(d);
+      }
     });
   }
+  const untimed = (first: number, count: number): boolean => {
+    for (let k = first; k < first + count; k += 1) if ((departure[k] ?? -1) < 0) return true;
+    return false;
+  };
   const trips: Trip[] = tripRefs.map((t, i) => {
     const first = firsts[i] ?? 0;
     const count = counts[i] ?? 0;
-    sortSlice(first, count, sequence, [stop, arrival, departure]);
-    interpolate(first, count, arrival, departure);
-    return { ...t, first, count };
+    sortSlice(first, count, sequence, travelled === undefined ? [stop, arrival, departure] : [stop, arrival, departure, travelled]);
+    return { id: t.id, route: t.route, service: t.service, headsign: t.headsign, direction: t.direction, first, count };
   });
+
+  // Untimed stops get times by distance: the shapes are read only for the trips that need them.
+  const gapped = trips.map((t, i) => (untimed(t.first, t.count) ? i : -1)).filter((i) => i !== -1);
+  const wanted = new Set(gapped.map((i) => tripRefs[i]?.shape ?? "").filter((id) => id !== ""));
+  const shapes = wanted.size === 0 ? new Map<string, Point[]>() : shapesOf(zip, wanted);
+  const distances = new Map<string, readonly number[]>();
+  for (const i of gapped) {
+    const { first, count } = trips[i] as Trip;
+    const own = travelled === undefined ? undefined : Array.from(travelled.subarray(first, first + count));
+    const along = (): readonly number[] => {
+      const shapeId = tripRefs[i]?.shape ?? "";
+      const stopIds = Array.from(stop.subarray(first, first + count));
+      const key = `${shapeId}|${stopIds.join(",")}`;
+      const known = distances.get(key);
+      if (known !== undefined) return known;
+      const points = stopIds.map((s) => stops[s] ?? { lat: Number.NaN, lon: Number.NaN });
+      const shape = shapes.get(shapeId);
+      const computed = (shape === undefined ? undefined : distancesAlongShape(shape, points)) ?? distancesBetweenStops(points);
+      distances.set(key, computed);
+      return computed;
+    };
+    const d = own !== undefined && own.every(Number.isFinite) ? own : along();
+    fillTimes(arrival, departure, first, count, (position) => d[position]);
+  }
 
   const pathways: Pathway[] = rowsOf(zip, "pathways.txt", false).map((r) => ({
     from: stopIndex.get(r.get("from_stop_id")) ?? -1,
@@ -250,7 +286,7 @@ export const feedOf = (zip: Zip): Feed => {
 };
 
 /** Insertion sort of one trip's slice by stop_sequence: slices are short and almost always in order already. */
-const sortSlice = (first: number, count: number, key: Int32Array, arrays: readonly Int32Array[]): void => {
+const sortSlice = (first: number, count: number, key: Int32Array, arrays: readonly (Int32Array | Float64Array)[]): void => {
   for (let i = first + 1; i < first + count; i += 1) {
     for (let j = i; j > first && (key[j - 1] ?? 0) > (key[j] ?? 0); j -= 1) {
       for (const a of [key, ...arrays]) {
@@ -262,20 +298,15 @@ const sortSlice = (first: number, count: number, key: Int32Array, arrays: readon
   }
 };
 
-/** Stops without a time (GTFS allows it between timepoints) get one in proportion between their neighbours. */
-const interpolate = (first: number, count: number, arrival: Int32Array, departure: Int32Array): void => {
-  let last = -1;
-  for (let i = first; i < first + count; i += 1) {
-    if ((departure[i] ?? -1) < 0) continue;
-    if (last !== -1 && i - last > 1) {
-      const from = departure[last] ?? 0;
-      const to = arrival[i] ?? from;
-      for (let k = last + 1; k < i; k += 1) {
-        const t = Math.round(from + ((to - from) * (k - last)) / (i - last));
-        arrival[k] = t;
-        departure[k] = t;
-      }
-    }
-    last = i;
+/** The points of the shapes named, in shape_pt_sequence order. */
+const shapesOf = (zip: Zip, wanted: ReadonlySet<string>): Map<string, Point[]> => {
+  const byShape = new Map<string, { sequence: number; lat: number; lon: number }[]>();
+  for (const r of rowsOf(zip, "shapes.txt", false)) {
+    const id = r.get("shape_id");
+    if (!wanted.has(id)) continue;
+    const list = byShape.get(id) ?? [];
+    list.push({ sequence: Number(r.get("shape_pt_sequence")), lat: Number(r.get("shape_pt_lat")), lon: Number(r.get("shape_pt_lon")) });
+    byShape.set(id, list);
   }
+  return new Map([...byShape].map(([id, points]) => [id, points.sort((a, b) => a.sequence - b.sequence).map(({ lat, lon }) => ({ lat, lon }))]));
 };

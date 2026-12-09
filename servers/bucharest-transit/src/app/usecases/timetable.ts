@@ -1,8 +1,10 @@
 import { activeOn, dayTypes, validityOf } from "../../domain/calendar.js";
 import { fail, notFound } from "../../domain/errors.js";
-import { departuresFrom, directionsOf, headwaysAt } from "../../domain/schedule.js";
+import type { Prediction } from "../../domain/realtime.js";
+import { type Departure, departuresFrom, directionsOf, headwaysAt } from "../../domain/schedule.js";
 import type { Deps } from "../ports.js";
 import { checkedDate, clock, lanesFor, lineOut, routeFor, sourceOf, stamp, startOf, todayOf, whereOf } from "./common.js";
+import { LOOKBACK_SECONDS, liveFor, liveSourceOf, predictionOf, timeOut, uncoveredNote } from "./live.js";
 
 /** Warn this many days before the feed's calendar ends. */
 export const EXPIRY_WARNING_DAYS = 21;
@@ -56,26 +58,49 @@ export const departures = async (
   const { feed, network } = loaded;
   const stops = [...new Set(where.endpoints.map((e) => e.stop))];
   const keep = (p: number): boolean => route === undefined || network.patterns[p]?.route === route;
-  let list = departuresFrom(network, stops, lanesFor(loaded, date), from, from + a.window_minutes * 60, keep);
+  const until = from + a.window_minutes * 60;
+  const live = await liveFor(deps, date, from, until);
+  const lookback = live.snapshot === undefined ? 0 : LOOKBACK_SECONDS;
+
+  /** The departures between two times, each with its prediction, by the time to plan with; vehicles already gone are left out. */
+  const between = (start: number, end: number): Timed[] =>
+    departuresFrom(network, stops, lanesFor(loaded, date), start - lookback, end, keep)
+      .map((d) => {
+        const trip = feed.trips[d.trip];
+        const offset = d.time - (feed.stopTimes.departure[(trip?.first ?? 0) + d.position] ?? 0);
+        const prediction = predictionOf(deps, loaded, live, date, d.trip, d.position, offset);
+        return { d, prediction, at: prediction?.kind === "predicted" ? prediction.departure : d.time };
+      })
+      .filter((x) => x.prediction?.kind !== "passed" && x.at >= start && x.at <= end)
+      .sort((x, y) => x.at - y.at);
+
+  let list = between(from, until);
   let note: string | undefined;
   if (list.length === 0) {
     // After the last departure: say when the next one is, up to a day ahead.
-    list = departuresFrom(network, stops, lanesFor(loaded, date), from, from + 86_400, keep).slice(0, Math.min(a.limit, 5));
+    list = between(from, from + 86_400).slice(0, Math.min(a.limit, 5));
     note =
       list.length === 0
         ? "nothing leaves from here in the next 24 hours"
         : `nothing leaves in the next ${a.window_minutes} minutes; these are the next departures after that`;
   }
+  const shown = list.slice(0, a.limit);
+  const uncovered = uncoveredNote(
+    loaded,
+    live,
+    shown.map((x) => network.patterns[x.d.pattern]?.route ?? -1),
+  );
   return {
     station: where.name,
     from: stamp(date, from),
-    departures: list.slice(0, a.limit).map((d) => {
+    departures: shown.map(({ d, prediction, at }) => {
       const pattern = network.patterns[d.pattern];
       const route = feed.routes[pattern?.route ?? -1];
       const stop = feed.stops[d.stop];
       return {
-        time: stamp(date, d.time),
-        in_minutes: Math.round((d.time - from) / 60),
+        ...timeOut(date, d.time, prediction?.kind === "predicted" ? prediction.departure : undefined, prediction?.kind === "predicted" ? prediction.delay : undefined),
+        in_minutes: Math.round((at - from) / 60),
+        ...(prediction?.kind === "cancelled" ? { status: "cancelled" } : prediction?.kind === "skipped" ? { status: "does not stop here on this trip" } : {}),
         ...(route === undefined ? {} : lineOut(loaded, route)),
         towards: feed.trips[d.trip]?.headsign || pattern?.headsign,
         from: stop?.name,
@@ -83,9 +108,17 @@ export const departures = async (
       };
     }),
     ...(note === undefined ? {} : { note }),
-    source: `${sourceOf(loaded)}; scheduled times, not live`,
+    live: {
+      predicted: shown.filter((x) => x.prediction?.kind === "predicted").length,
+      scheduled_only: shown.filter((x) => x.prediction?.kind !== "predicted").length,
+      ...(uncovered === undefined ? {} : { note: uncovered }),
+      source: liveSourceOf(live),
+    },
+    source: sourceOf(loaded),
   };
 };
+
+type Timed = { readonly d: Departure; readonly prediction: Prediction | undefined; readonly at: number };
 
 export const line = async (deps: Deps, a: { line: string; date?: string | undefined }): Promise<Record<string, unknown>> => {
   const loaded = await deps.feed.loaded();

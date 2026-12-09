@@ -1,6 +1,7 @@
 import type { Feed } from "../domain/feed.js";
 import type { Network } from "../domain/network.js";
 import type { Place } from "../domain/places.js";
+import type { TripUpdate } from "../domain/realtime.js";
 
 /** Where the feed in memory came from and when it was last compared with the published one. */
 export type FeedSource = {
@@ -53,9 +54,22 @@ export type AlertsSnapshot = { readonly fetchedAt: number; readonly feedTimestam
 /** Live service alerts: read at most once a minute. */
 export type AlertsPort = { readonly snapshot: () => Promise<AlertsSnapshot> };
 
+export type TripUpdatesSnapshot = {
+  readonly fetchedAt: number;
+  readonly feedTimestamp: number | undefined;
+  /** Updates by trip_id; a trip can have one per service day. */
+  readonly trips: ReadonlyMap<string, readonly TripUpdate[]>;
+  /** route_ids with at least one update, to tell a line the feed covers from one it does not. */
+  readonly routes: ReadonlySet<string>;
+};
+
+/** Live predictions for trips under way or about to start: read at most once a minute. */
+export type TripUpdatesPort = { readonly snapshot: () => Promise<TripUpdatesSnapshot> };
+
 export type Deps = {
   readonly feed: FeedPort;
   readonly alerts: AlertsPort;
+  readonly tripUpdates: TripUpdatesPort;
   readonly now: () => number;
   /** Bucharest's: every date and time in and out is local. */
   readonly timeZone: string;

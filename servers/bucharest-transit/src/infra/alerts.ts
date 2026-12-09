@@ -1,7 +1,5 @@
-import { liveFetch } from "@foreverworks/mcp-kit";
-
-import type { Alert, AlertsPort, AlertsSnapshot } from "../app/ports.js";
-import { apiError, fail } from "../domain/errors.js";
+import type { Alert, AlertsPort } from "../app/ports.js";
+import { readFeed, sharedFor } from "./live.js";
 import { all, fieldsOf, one, text } from "./protobuf.js";
 
 /**
@@ -66,26 +64,9 @@ const FRESH_MS = 60_000;
 
 export type AlertsOptions = { readonly url?: string; readonly fetch?: typeof fetch; readonly userAgent?: string };
 
-export const makeAlerts = (now: () => number, { url = ALERTS_URL, fetch: fetcher = liveFetch, userAgent = "" }: AlertsOptions = {}): AlertsPort => {
-  let last: { at: number; read: Promise<AlertsSnapshot> } | undefined;
-  const read = async (): Promise<AlertsSnapshot> => {
-    const response = await fetcher(url, { headers: userAgent === "" ? {} : { "user-agent": userAgent }, signal: AbortSignal.timeout(20_000) }).catch((thrown: unknown) =>
-      fail(apiError(0, `the service alerts could not be read: ${thrown instanceof Error ? thrown.message : String(thrown)}`)),
-    );
-    if (!response.ok) fail(apiError(response.status, `the service alerts answered HTTP ${response.status}`));
-    const parsed = alertsOf(new Uint8Array(await response.arrayBuffer()));
+export const makeAlerts = (now: () => number, { url = ALERTS_URL, ...rest }: AlertsOptions = {}): AlertsPort => ({
+  snapshot: sharedFor(now, FRESH_MS, async () => {
+    const parsed = alertsOf(await readFeed("the service alerts", { url, ...rest }));
     return { fetchedAt: now(), feedTimestamp: parsed.timestamp, alerts: parsed.alerts };
-  };
-  return {
-    snapshot: () => {
-      if (last === undefined || now() - last.at >= FRESH_MS) {
-        const attempt = { at: now(), read: read() };
-        last = attempt;
-        attempt.read.catch(() => {
-          if (last === attempt) last = undefined;
-        });
-      }
-      return last.read;
-    },
-  };
-};
+  }),
+});
