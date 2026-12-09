@@ -15,7 +15,17 @@ import { all, type Field, fieldsOf, one, text } from "./protobuf.js";
  * metro trip.
  */
 
-const TRIP_RELATIONSHIPS: readonly TripUpdate["relationship"][] = ["scheduled", "added", "unscheduled", "canceled", "replacement", "duplicated", "deleted", "new"];
+/** TripDescriptor.ScheduleRelationship as gtfs-realtime.proto numbers it: 4 is unused and REPLACEMENT (5) is deprecated. */
+const TRIP_RELATIONSHIPS: ReadonlyMap<number, TripUpdate["relationship"]> = new Map([
+  [0, "scheduled"],
+  [1, "added"],
+  [2, "unscheduled"],
+  [3, "canceled"],
+  [5, "replacement"],
+  [6, "duplicated"],
+  [7, "deleted"],
+  [8, "new"],
+]);
 const STOP_RELATIONSHIPS: readonly StopTimeUpdate["relationship"][] = ["scheduled", "skipped", "no_data", "unscheduled"];
 
 const EMPTY = new Uint8Array();
@@ -48,7 +58,7 @@ export const tripUpdatesOf = (message: Uint8Array): { readonly timestamp: number
       tripId,
       routeId: text(one(trip, 5)?.bytes) || undefined,
       startDate: isoDate(text(one(trip, 3)?.bytes)),
-      relationship: TRIP_RELATIONSHIPS[one(trip, 4)?.varint ?? 0] ?? "scheduled",
+      relationship: TRIP_RELATIONSHIPS.get(one(trip, 4)?.varint ?? 0) ?? "scheduled",
       timestamp: one(u, 4)?.varint,
       delay: one(u, 5)?.int32,
       stops: all(u, 2).map((s) => {

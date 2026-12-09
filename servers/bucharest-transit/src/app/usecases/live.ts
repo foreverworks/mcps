@@ -17,6 +17,12 @@ export const LOOKBACK_SECONDS = 30 * 60;
 const NEAR_SECONDS = 2 * 3600;
 /** An update without a service day belongs to the trip whose time is this close to now. */
 const UNDATED_SECONDS = 6 * 3600;
+/**
+ * A feed whose header is older than this is not used: predictions that old
+ * are worse than the timetable. TPBI's header was under a minute old when
+ * read in December 2026, and the server itself reads at most once a minute.
+ */
+export const STALE_SECONDS = 5 * 60;
 
 /** The UTC offset of `timeZone` at `epochMs`, in seconds. */
 const offsetSeconds = (timeZone: string, epochMs: number): number => {
@@ -25,10 +31,19 @@ const offsetSeconds = (timeZone: string, epochMs: number): number => {
   return m === null ? 0 : (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 3600 + Number(m[3]) * 60);
 };
 
+/** Day starts already worked out, by zone and date: a departures answer asks for the same two or three many times. */
+const dayStarts = new Map<string, number>();
+
 /** The POSIX second GTFS counts a service day's times from: local noon less twelve hours, which is midnight except on the nights clocks change. */
 export const dayStartOf = (timeZone: string, date: string): number => {
+  const key = `${timeZone}|${date}`;
+  const known = dayStarts.get(key);
+  if (known !== undefined) return known;
   const noon = Date.parse(`${date}T12:00:00Z`);
-  return noon / 1000 - offsetSeconds(timeZone, noon) - 43_200;
+  const start = noon / 1000 - offsetSeconds(timeZone, noon) - 43_200;
+  if (dayStarts.size > 1000) dayStarts.clear();
+  dayStarts.set(key, start);
+  return start;
 };
 
 export type Live = { readonly snapshot: TripUpdatesSnapshot | undefined; readonly why: string | undefined };
@@ -41,9 +56,14 @@ export const liveFor = async (deps: Deps, date: string, from: number, until: num
     return { snapshot: undefined, why: "live predictions are read only for the next two hours: every time here is the timetable's" };
   }
   try {
-    return { snapshot: await deps.tripUpdates.snapshot(), why: undefined };
+    const snapshot = await deps.tripUpdates.snapshot();
+    const age = snapshot.feedTimestamp === undefined ? undefined : now - snapshot.feedTimestamp;
+    if (age !== undefined && age > STALE_SECONDS) {
+      return { snapshot: undefined, why: `the live trip updates were last refreshed ${Math.round(age / 60)} minutes ago, too long to trust: every time here is the timetable's` };
+    }
+    return { snapshot, why: undefined };
   } catch (thrown) {
-    return { snapshot: undefined, why: `the live trip updates could not be read (${asAppError(thrown)?.message ?? String(thrown)}): every time here is the timetable's` };
+    return { snapshot: undefined, why: `${asAppError(thrown)?.message ?? `the live trip updates could not be read: ${String(thrown)}`}: every time here is the timetable's` };
   }
 };
 

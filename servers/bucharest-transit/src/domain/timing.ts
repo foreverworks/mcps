@@ -36,6 +36,8 @@ const planar = (lat0: number): ((p: Point) => readonly [number, number]) => {
  */
 export const distancesAlongShape = (shape: readonly Point[], stops: readonly Point[]): number[] | undefined => {
   if (shape.length < 2 || stops.length === 0) return undefined;
+  // A stop or shape point without a position matches nothing.
+  if ([...shape, ...stops].some((p) => !Number.isFinite(p.lat) || !Number.isFinite(p.lon))) return undefined;
   const xy = planar(shape[0]?.lat ?? 0);
   const pts = shape.map(xy);
   const segments = pts.length - 1;
@@ -89,7 +91,7 @@ export const distancesAlongShape = (shape: readonly Point[], stops: readonly Poi
   const out: number[] = [];
   for (let k = 0; k < stops.length; k += 1) {
     const at = chosen[k] ?? 0;
-    if ((gap[k]?.[at] ?? Infinity) > SHAPE_MATCH_METRES) return undefined;
+    if (!((gap[k]?.[at] ?? Infinity) <= SHAPE_MATCH_METRES)) return undefined;
     out.push(Math.max(out[k - 1] ?? 0, along[k]?.[at] ?? 0));
   }
   return out;
@@ -108,7 +110,8 @@ export const distancesBetweenStops = (stops: readonly Point[]): number[] => {
 /**
  * Fills the stops of one trip that have no time (departure below 0) between
  * the timed ones around them, in place: in proportion to `distance` when it
- * rises strictly across the gap, else evenly by stop count. Stops before the
+ * never falls across the gap and the gap covers some distance (two stops at
+ * one place share a time), else evenly by stop count. Stops before the
  * first or after the last timed one stay untimed.
  */
 export const fillTimes = (arrival: Int32Array, departure: Int32Array, first: number, count: number, distance: ((position: number) => number | undefined) | undefined): void => {
@@ -119,7 +122,7 @@ export const fillTimes = (arrival: Int32Array, departure: Int32Array, first: num
       const from = departure[last] ?? 0;
       const to = arrival[i] ?? from;
       const d = Array.from({ length: i - last + 1 }, (_, k) => distance?.(last + k - first));
-      const byDistance = d.every((x, k) => x !== undefined && Number.isFinite(x) && (k === 0 || x > (d[k - 1] ?? Infinity)));
+      const byDistance = d.every((x, k) => x !== undefined && Number.isFinite(x) && (k === 0 || x >= (d[k - 1] ?? Infinity))) && (d.at(-1) ?? 0) > (d[0] ?? 0);
       for (let k = last + 1; k < i; k += 1) {
         const share = byDistance ? ((d[k - last] ?? 0) - (d[0] ?? 0)) / ((d[i - last] ?? 0) - (d[0] ?? 0)) : (k - last) / (i - last);
         const t = Math.round(from + (to - from) * share);

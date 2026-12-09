@@ -5,8 +5,9 @@ import type { Feed } from "./feed.js";
  * tells a consumer to read trip updates: a stop the update names takes its
  * predicted time; a stop after it, with none of its own, takes the delay of
  * the last stop before it that has one; a stop before every stop the update
- * names has most likely been served already, since feeds drop the stops a
- * vehicle has left. Times are seconds after the start of the trip's service
+ * names has been served already when the first named stop's delay puts it in
+ * the past (feeds drop the stops a vehicle has left), else it takes that
+ * delay too. Times are seconds after the start of the trip's service
  * day, as GTFS writes them. Pure.
  */
 
@@ -52,28 +53,42 @@ const PASSED_SLACK = 60;
  * The prediction for one stop of one trip (`position` in the trip's stop
  * times). `dayStart` is the POSIX second of the trip's service day start
  * (noon less twelve hours, local time), `now` the current POSIX second.
- * Stops are matched by stop_id in order, which also places a stop a looping
- * trip calls at twice.
+ * Stops are matched by stop_sequence, the reference's preferred key, and by
+ * stop_id in order only when the update gives no sequence or one the trip
+ * does not have; a looping trip that calls at its first stop again at the end
+ * is told apart by the sequence.
  */
 export const predictAt = (feed: Feed, trip: number, position: number, update: TripUpdate, dayStart: number, now: number): Prediction => {
   if (update.relationship === "canceled" || update.relationship === "deleted") return { kind: "cancelled" };
   const t = feed.trips[trip];
   if (t === undefined) return { kind: "timetable" };
-  const { stop, arrival, departure } = feed.stopTimes;
+  const { stop, arrival, departure, sequence } = feed.stopTimes;
   const stopIdAt = (k: number): string => feed.stops[stop[t.first + k] ?? -1]?.id ?? "";
   const scheduled = (k: number): { arrival: number; departure: number } => ({ arrival: arrival[t.first + k] ?? 0, departure: departure[t.first + k] ?? 0 });
 
   const matched: { position: number; update: StopTimeUpdate }[] = [];
   let cursor = 0;
   for (const u of update.stops) {
-    if (u.stopId === undefined) continue;
-    for (let k = cursor; k < t.count; k += 1) {
-      if (stopIdAt(k) === u.stopId) {
-        matched.push({ position: k, update: u });
-        cursor = k + 1;
-        break;
+    let position = -1;
+    if (u.sequence !== undefined) {
+      for (let k = 0; k < t.count; k += 1) {
+        if (sequence[t.first + k] === u.sequence && (u.stopId === undefined || stopIdAt(k) === u.stopId)) {
+          position = k;
+          break;
+        }
       }
     }
+    if (position === -1 && u.stopId !== undefined) {
+      for (let k = cursor; k < t.count; k += 1) {
+        if (stopIdAt(k) === u.stopId) {
+          position = k;
+          break;
+        }
+      }
+    }
+    if (position === -1) continue;
+    matched.push({ position, update: u });
+    cursor = position + 1;
   }
 
   const at = (event: StopTimeEvent | undefined, timetable: number): number | undefined =>
@@ -107,11 +122,13 @@ export const predictAt = (feed: Feed, trip: number, position: number, update: Tr
     const times = timesOf(m);
     if (times !== undefined) return shifted(times.departure - scheduled(m.position).departure);
   }
-  const firstUpdated = matched.find((m) => m.position > position && timesOf(m) !== undefined);
+  // Before every stop the update names: behind the vehicle, or still ahead of a vehicle that has not reached it yet.
+  const firstUpdated = matched.find((m) => m.position > position && m.update.relationship !== "skipped");
   if (firstUpdated !== undefined) {
     const times = timesOf(firstUpdated);
-    const projected = scheduled(position).departure + (times?.departure ?? 0) - scheduled(firstUpdated.position).departure;
-    return dayStart + projected < now - PASSED_SLACK ? { kind: "passed" } : { kind: "timetable" };
+    if (firstUpdated.update.relationship === "no_data" || times === undefined) return { kind: "timetable" };
+    const delay = times.departure - scheduled(firstUpdated.position).departure;
+    return dayStart + scheduled(position).departure + delay < now - PASSED_SLACK ? { kind: "passed" } : shifted(delay);
   }
   return update.delay === undefined ? { kind: "timetable" } : shifted(update.delay);
 };

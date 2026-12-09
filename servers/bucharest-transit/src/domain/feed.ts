@@ -60,7 +60,8 @@ export type Trip = {
   readonly count: number;
 };
 
-export type StopTimes = { readonly stop: Int32Array; readonly arrival: Int32Array; readonly departure: Int32Array };
+/** `sequence` is the feed's stop_sequence: increasing within a trip, not always contiguous; live updates name stops by it. */
+export type StopTimes = { readonly stop: Int32Array; readonly arrival: Int32Array; readonly departure: Int32Array; readonly sequence: Int32Array };
 
 /** GTFS pathway_mode: 1 walkway, 2 stairs, 3 moving walkway, 4 escalator, 5 elevator, 6 fare gate, 7 exit gate. */
 export type Pathway = { readonly from: number; readonly to: number; readonly mode: number; readonly bidirectional: boolean; readonly seconds: number | undefined };

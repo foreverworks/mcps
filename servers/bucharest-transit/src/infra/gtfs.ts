@@ -139,10 +139,13 @@ export const feedOf = (zip: Zip): Feed => {
   const text = stopTimesData.toString("utf8");
   const counts = new Int32Array(tripRefs.length);
   let columnsOf: Columns | undefined;
+  // Whether any row gives shape_dist_traveled: the Bucharest feed has the column and leaves it empty.
+  let anyDistance = false;
   eachRow(text, (fields, columns) => {
     columnsOf ??= columns;
     const t = tripIndex.get(fields[columns.index("trip_id")] ?? "");
     if (t !== undefined) counts[t] = (counts[t] ?? 0) + 1;
+    if (!anyDistance && (fields[columns.index("shape_dist_traveled")] ?? "").trim() !== "") anyDistance = true;
   });
   const firsts = new Int32Array(tripRefs.length);
   let total = 0;
@@ -155,7 +158,7 @@ export const feedOf = (zip: Zip): Feed => {
   const departure = new Int32Array(total);
   const sequence = new Int32Array(total);
   // shape_dist_traveled, NaN where empty; read only to place untimed stops, then dropped.
-  const travelled = columnsOf !== undefined && columnsOf.index("shape_dist_traveled") !== -1 ? new Float64Array(total) : undefined;
+  const travelled = anyDistance ? new Float64Array(total) : undefined;
   const filled = new Int32Array(tripRefs.length);
   const c = columnsOf;
   if (c !== undefined) {
@@ -210,7 +213,7 @@ export const feedOf = (zip: Zip): Feed => {
       distances.set(key, computed);
       return computed;
     };
-    const d = own !== undefined && own.every(Number.isFinite) ? own : along();
+    const d = own !== undefined && usableDistances(own) ? own : along();
     fillTimes(arrival, departure, first, count, (position) => d[position]);
   }
 
@@ -275,7 +278,7 @@ export const feedOf = (zip: Zip): Feed => {
     stops,
     services,
     trips,
-    stopTimes: { stop, arrival, departure },
+    stopTimes: { stop, arrival, departure, sequence },
     pathways,
     transfers,
     levels,
@@ -298,15 +301,21 @@ const sortSlice = (first: number, count: number, key: Int32Array, arrays: readon
   }
 };
 
-/** The points of the shapes named, in shape_pt_sequence order. */
+/** A trip's own shape_dist_traveled is used only when every stop has one, they never decrease, and the trip covers some distance. */
+const usableDistances = (d: readonly number[]): boolean => d.every(Number.isFinite) && d.every((x, k) => k === 0 || x >= (d[k - 1] ?? x)) && (d.at(-1) ?? 0) > (d[0] ?? 0);
+
+/** The points of the shapes named, in shape_pt_sequence order; the rows of other shapes are passed over as they are read. */
 const shapesOf = (zip: Zip, wanted: ReadonlySet<string>): Map<string, Point[]> => {
+  const data = zip.read("shapes.txt");
   const byShape = new Map<string, { sequence: number; lat: number; lon: number }[]>();
-  for (const r of rowsOf(zip, "shapes.txt", false)) {
-    const id = r.get("shape_id");
-    if (!wanted.has(id)) continue;
+  if (data === undefined) return new Map();
+  eachRow(data.toString("utf8"), (fields, columns) => {
+    const id = (fields[columns.index("shape_id")] ?? "").trim();
+    if (!wanted.has(id)) return;
+    const value = (name: string): number => Number((fields[columns.index(name)] ?? "").trim());
     const list = byShape.get(id) ?? [];
-    list.push({ sequence: Number(r.get("shape_pt_sequence")), lat: Number(r.get("shape_pt_lat")), lon: Number(r.get("shape_pt_lon")) });
+    list.push({ sequence: value("shape_pt_sequence"), lat: value("shape_pt_lat"), lon: value("shape_pt_lon") });
     byShape.set(id, list);
-  }
+  });
   return new Map([...byShape].map(([id, points]) => [id, points.sort((a, b) => a.sequence - b.sequence).map(({ lat, lon }) => ({ lat, lon }))]));
 };

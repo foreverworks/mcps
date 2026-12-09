@@ -30,6 +30,9 @@ const tinyFeed = (): ReturnType<typeof feedOf> => {
     ["T_SHAPE", "BEND", ["", "", "", ""]],
     // No shape: the straight lines between the stops.
     ["T_LINE", "", ["", "", "", ""]],
+    // shape_dist_traveled that runs backwards, or never moves, is not used: the shape decides.
+    ["T_BACKWARDS", "BEND", ["0", "5", "2", "10"]],
+    ["T_ZERO", "BEND", ["0", "0", "0", "0"]],
     // A shape two kilometres away is not this trip's line: the straight lines again.
     ["T_FAR", "FAR", ["", "", "", ""]],
     // The feed's own shape_dist_traveled wins over any geometry.
@@ -46,6 +49,16 @@ const tinyFeed = (): ReturnType<typeof feedOf> => {
     const time = k === 0 ? "10:00:00" : k === 3 ? "10:08:00" : "";
     stopTimes.push(`T_FLAT,${time},${time},Z,${k},`);
   }
+  // Two untimed stops at one place share a time.
+  ["Q0", "Q1", "Q1B", "Q3"].forEach((stop, k) => {
+    const time = k === 0 ? "10:00:00" : k === 3 ? "10:08:00" : "";
+    stopTimes.push(`T_TIE,${time},${time},${stop},${k},`);
+  });
+  // A loop that ends where it starts, timed everywhere, with stop_sequence counting in tens.
+  ["Q0", "Q1", "Q2", "Q0"].forEach((stop, k) => {
+    const time = ["10:00:00", "10:02:00", "10:06:00", "10:08:00"][k];
+    stopTimes.push(`T_LOOP,${time},${time},${stop},${k * 10},`);
+  });
   const shape = (id: string, points: readonly (readonly [number, number])[]): string[] => points.map(([lat, lon], k) => `${id},${lat},${lon},${k}`);
   return feedOf(
     openZip(
@@ -53,8 +66,8 @@ const tinyFeed = (): ReturnType<typeof feedOf> => {
         "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nX,Example Transit,https://transit.example.com,Europe/Bucharest\n",
         "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nW,1,1,1,1,1,1,1,20261101,20270131\n",
         "routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR,X,R1,Line,1\n",
-        "stops.txt": ["stop_id,stop_name,stop_lat,stop_lon", ...LINE.map(([id, lat, lon]) => `${id},${id},${lat},${lon}`), "Z,Z,45,25"].join("\n"),
-        "trips.txt": ["route_id,service_id,trip_id,trip_headsign,direction_id,shape_id", ...trips.map(([id, shapeId]) => `R,W,${id},East,0,${shapeId}`), "R,W,T_FLAT,East,0,"].join("\n"),
+        "stops.txt": ["stop_id,stop_name,stop_lat,stop_lon", ...LINE.map(([id, lat, lon]) => `${id},${id},${lat},${lon}`), "Z,Z,45,25", "Q1B,Q1B,45,25.01"].join("\n"),
+        "trips.txt": ["route_id,service_id,trip_id,trip_headsign,direction_id,shape_id", ...trips.map(([id, shapeId]) => `R,W,${id},East,0,${shapeId}`), "R,W,T_FLAT,East,0,", "R,W,T_TIE,East,0,", "R,W,T_LOOP,Loop,0,"].join("\n"),
         "stop_times.txt": `trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n${stopTimes.join("\n")}\n`,
         "shapes.txt": [
           "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence",
@@ -95,8 +108,14 @@ describe("untimed stops", () => {
     expect(timesOf("T_FAR")).toEqual(timesOf("T_LINE"));
   });
 
-  it("follow the feed's own shape_dist_traveled when it has one", () => {
+  it("follow the feed's own shape_dist_traveled when it has one that makes sense", () => {
     expect(timesOf("T_DIST")).toEqual(["10:00:00", "10:00:48", "10:01:36", "10:08:00"]);
+    expect(timesOf("T_BACKWARDS")).toEqual(timesOf("T_SHAPE"));
+    expect(timesOf("T_ZERO")).toEqual(timesOf("T_SHAPE"));
+  });
+
+  it("give two stops at one place the same time", () => {
+    expect(timesOf("T_TIE")).toEqual(["10:00:00", "10:02:00", "10:02:00", "10:08:00"]);
   });
 
   it("fall back to an even spread by stop count when distance tells nothing", () => {
@@ -116,6 +135,10 @@ describe("untimed stops", () => {
       { lat: 0, lon: 0.001 },
     ]);
     expect(d?.map((x) => Math.round(x))).toEqual([111, 1112, 2113]);
+  });
+
+  it("leave a stop without a position off the shape, so the straight lines decide", () => {
+    expect(distancesAlongShape([{ lat: 45, lon: 25 }, { lat: 45, lon: 25.04 }], [{ lat: 45, lon: 25 }, { lat: Number.NaN, lon: Number.NaN }])).toBeUndefined();
   });
 });
 
@@ -172,11 +195,47 @@ describe("live predictions", () => {
     // Only Est is named, two minutes late: Alfa (08:02 by that delay) is behind the vehicle at 08:04.
     const ahead = update([stop("E_T", at("08:10"))]);
     expect(predictAt(feed, trip, 0, ahead, dayStart, at("08:04")).kind).toBe("passed");
-    // Before the trip starts the same update says nothing about Alfa.
-    expect(predictAt(feed, trip, 0, ahead, dayStart, at("07:50")).kind).toBe("timetable");
+    // Before the trip starts, Alfa is still ahead of the vehicle and takes Est's delay.
+    expect(predictAt(feed, trip, 0, ahead, dayStart, at("07:50"))).toEqual({ kind: "predicted", arrival: 8 * 3600 + 120, departure: 8 * 3600 + 120, delay: 120 });
+    expect(predictAt(feed, trip, 1, update([], { relationship: "deleted" }), dayStart, at("08:01")).kind).toBe("cancelled");
     expect(predictAt(feed, trip, 1, update([stop("C1_T", undefined, "skipped")]), dayStart, at("08:01")).kind).toBe("skipped");
     expect(predictAt(feed, trip, 1, update([], { relationship: "canceled" }), dayStart, at("08:01")).kind).toBe("cancelled");
     // A trip-wide delay and no stop named: every stop takes it.
     expect(predictAt(feed, trip, 1, update([], { delay: 180 }), dayStart, at("07:50"))).toMatchObject({ kind: "predicted", delay: 180 });
+  });
+
+  it("read every trip relationship the reference numbers, 4 being unused", () => {
+    const message = tripUpdatesMessage(
+      [0, 1, 2, 3, 5, 6, 7, 8].map((relationship) => ({ trip: `T${relationship}`, relationship, stops: [] })),
+      at("07:59"),
+    );
+    expect(tripUpdatesOf(new Uint8Array(message)).updates.map((u) => `${u.tripId} ${u.relationship}`)).toEqual([
+      "T0 scheduled",
+      "T1 added",
+      "T2 unscheduled",
+      "T3 canceled",
+      "T5 replacement",
+      "T6 duplicated",
+      "T7 deleted",
+      "T8 new",
+    ]);
+  });
+
+  it("place a stop by its stop_sequence, so a loop's last stop is not taken for its first", () => {
+    const loop = tinyFeed();
+    const index = loop.trips.findIndex((t) => t.id === "T_LOOP");
+    const back: TripUpdate = {
+      tripId: "T_LOOP",
+      routeId: undefined,
+      startDate: undefined,
+      relationship: "scheduled",
+      timestamp: undefined,
+      delay: undefined,
+      stops: [{ sequence: 30, stopId: "Q0", arrival: { time: 10 * 3600 + 10 * 60, delay: undefined }, departure: undefined, relationship: "scheduled" }],
+    };
+    // Back at Q0 two minutes late.
+    expect(predictAt(loop, index, 3, back, 0, 9 * 3600 + 55 * 60)).toMatchObject({ kind: "predicted", arrival: 10 * 3600 + 10 * 60, delay: 120 });
+    // The start at Q0 is another stop time: still ahead at 09:55, it takes the delay, not the time at the end.
+    expect(predictAt(loop, index, 0, back, 0, 9 * 3600 + 55 * 60)).toMatchObject({ kind: "predicted", departure: 10 * 3600 + 120 });
   });
 });

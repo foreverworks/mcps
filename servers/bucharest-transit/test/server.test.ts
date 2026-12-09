@@ -58,7 +58,7 @@ const TRIP_UPDATES = tripUpdatesMessage(
   at("07:59"),
 );
 
-const connected = async (options: { now?: number; env?: Record<string, string>; fetch?: typeof fetch; tripUpdates?: Buffer } = {}): Promise<Session> => {
+const connected = async (options: { now?: number; clock?: () => number; env?: Record<string, string>; fetch?: typeof fetch; tripUpdates?: Buffer } = {}): Promise<Session> => {
   const asked: string[] = [];
   const fakeFetch = (async (input: string | URL | Request) => {
     const url = String(input);
@@ -67,7 +67,7 @@ const connected = async (options: { now?: number; env?: Record<string, string>; 
     if (url.includes("tripUpdates") && options.tripUpdates !== undefined) return new Response(new Uint8Array(options.tripUpdates), { status: 200 });
     return new Response("not here", { status: 404 });
   }) as typeof fetch;
-  const deps = buildDeps({ env: options.env ?? { BUCHAREST_TRANSIT_FEED_FILE: feedFile() }, now: () => options.now ?? MONDAY_8, fetcher: options.fetch ?? fakeFetch });
+  const deps = buildDeps({ env: options.env ?? { BUCHAREST_TRANSIT_FEED_FILE: feedFile() }, now: options.clock ?? (() => options.now ?? MONDAY_8), fetcher: options.fetch ?? fakeFetch });
   const server = new McpServer({ name: "bucharest-transit", version: "test" });
   registerAll(guard(server, { service: "bucharest-transit", policy: POLICY, log: () => undefined }), deps);
   const client = await connectInMemory(server);
@@ -174,6 +174,19 @@ describe("route", () => {
     expect(cancelled.journeys[0].legs[0]).toMatchObject({ departs: "2026-12-07T08:03", live: expect.stringMatching(/^cancelled/) });
   });
 
+  it("still plans when the live feed is down, and says the times are the timetable's", async () => {
+    const down = (async (input: string | URL | Request) => {
+      if (String(input).includes("tripUpdates")) throw new TypeError("fetch failed");
+      return new Response("not here", { status: 404 });
+    }) as typeof fetch;
+    const s = await connected({ fetch: down });
+    const r = await s.call("route", { from: "Alfa", to: "Est", limit: 1 });
+    expect(r.journeys[0]).toMatchObject({ departs: "2026-12-07T08:00", arrives: "2026-12-07T08:08" });
+    expect(r.journeys[0].legs[0].predicted_departs).toBeUndefined();
+    expect(r.journeys[0].legs[0].live).toBeUndefined();
+    expect(r.times).toMatch(/the live trip updates could not be read: fetch failed: every time here is the timetable's$/);
+  });
+
   it("refuses a name that stands for places far apart, naming them", async () => {
     const s = await connected();
     const r = await s.call("route", { from: "Livada", to: "Sud" });
@@ -218,7 +231,7 @@ describe("departures", () => {
     expect(empty.departures[0].time).toBe("2026-12-08T05:04");
     // The live feed did not answer (404 here): every time is the timetable's, and the answer says why.
     expect(d.departures.every((x: { time_is: string }) => x.time_is === "scheduled")).toBe(true);
-    expect(d.live.source).toMatch(/could not be read .*HTTP 404.*timetable's/);
+    expect(d.live.source).toBe("the live trip updates answered HTTP 404: every time here is the timetable's");
     // A day ahead is not read live at all.
     expect(night.live.source).toMatch(/only for the next two hours/);
   });
@@ -230,7 +243,7 @@ describe("departures", () => {
       "08:00 predicted M8 Nord",
       "08:02 predicted M9 Est",
       "08:03 predicted M9 Est",
-      "08:06 scheduled M8 Sud cancelled",
+      "08:06 cancelled M8 Sud the operator has called this trip off",
       "08:09 scheduled M9 Alfa",
       "08:10 scheduled M8 Nord",
     ]);
@@ -241,7 +254,7 @@ describe("departures", () => {
     // On time at its first stop: the delay carries to Centru, so the time is a prediction even with no delay.
     expect(d.departures[0]).toMatchObject({ scheduled: "2026-12-07T08:00", delay_minutes: 0 });
     expect(d.departures[4].scheduled).toBeUndefined();
-    expect(d.live).toMatchObject({ predicted: 3, scheduled_only: 3 });
+    expect(d.live).toMatchObject({ predicted: 3, scheduled_only: 2, cancelled: 1 });
     expect(d.live.note).toBeUndefined();
 
     // A line the live feed carries no trip of keeps its timetable, and the answer says so.
@@ -250,6 +263,54 @@ describe("departures", () => {
     expect(bus.live.note).toBe("the live feed carries no trip of 300 at the moment, so its times are the timetable's");
     // Every call in the minute shares one read.
     expect(s.asked.filter((u) => u.includes("tripUpdates"))).toHaveLength(1);
+  });
+
+  it("reads the live feed again once a minute has passed", async () => {
+    let clock = MONDAY_8;
+    const s = await connected({ tripUpdates: TRIP_UPDATES, clock: () => clock });
+    await s.call("departures", { station: "Centru", time: "08:00", window_minutes: 10 });
+    clock += 59_000;
+    await s.call("departures", { station: "Centru", time: "08:00", window_minutes: 10 });
+    expect(s.asked.filter((u) => u.includes("tripUpdates"))).toHaveLength(1);
+    clock += 2_000;
+    await s.call("departures", { station: "Centru", time: "08:00", window_minutes: 10 });
+    expect(s.asked.filter((u) => u.includes("tripUpdates"))).toHaveLength(2);
+  });
+
+  it("does not trust a live feed whose header is more than five minutes old", async () => {
+    const old = tripUpdatesMessage([{ trip: "M9_LV_0_480", startDate: "20261207", stops: [{ stop: "C1_T", sequence: 1, departure: { delay: 300 } }] }], at("07:50"));
+    const s = await connected({ tripUpdates: old });
+    const d = await s.call("departures", { station: "Centru 1", line: "M9", time: "08:00", window_minutes: 10 });
+    expect(d.departures[0]).toMatchObject({ time: "2026-12-07T08:04", time_is: "scheduled" });
+    expect(d.live.source).toMatch(/last refreshed 10 minutes ago/);
+  });
+
+  it("takes an update for the service day it names, a dated one for another day never, and an undated one for the trip near now", async () => {
+    const message = tripUpdatesMessage(
+      [
+        // Tomorrow's 08:05 from Est, twenty minutes late: not today's trip.
+        { trip: "M9_LV_1_485", startDate: "20261208", stops: [{ stop: "E_R", sequence: 0, departure: { time: at("08:25") } }] },
+        // No service day: the trip of today, three minutes late.
+        { trip: "M9_LV_1_495", stops: [{ stop: "E_R", sequence: 0, departure: { time: at("08:18") } }] },
+      ],
+      at("07:59"),
+    );
+    const s = await connected({ tripUpdates: message });
+    const d = await s.call("departures", { station: "Centru 1", line: "M9", time: "08:05", window_minutes: 20 });
+    const towardsAlfa = d.departures.filter((x: { towards: string }) => x.towards === "Alfa");
+    expect(towardsAlfa.map((x: { time: string; time_is: string }) => `${x.time.slice(11)} ${x.time_is}`)).toEqual(["08:09 scheduled", "08:22 predicted"]);
+    expect(towardsAlfa[1]).toMatchObject({ scheduled: "2026-12-07T08:19", delay_minutes: 3 });
+  });
+
+  it("predicts a trip of the day before that runs past midnight", async () => {
+    // The last M9 leaves Alfa at 23:58 on Monday and calls at Centru 1 at 24:02, Tuesday 00:02.
+    const message = tripUpdatesMessage(
+      [{ trip: "M9_LV_0_1438", startDate: "20261207", stops: [{ stop: "C1_T", sequence: 1, departure: { time: Date.parse("2026-12-08T00:05:00+02:00") / 1000 } }] }],
+      Date.parse("2026-12-07T23:59:30+02:00") / 1000,
+    );
+    const s = await connected({ tripUpdates: message, now: Date.parse("2026-12-08T00:00:00+02:00") });
+    const d = await s.call("departures", { station: "Centru 1", line: "M9", time: "00:00", window_minutes: 10 });
+    expect(d.departures).toEqual([expect.objectContaining({ time: "2026-12-08T00:05", time_is: "predicted", scheduled: "2026-12-08T00:02", delay_minutes: 3, towards: "Est" })]);
   });
 });
 

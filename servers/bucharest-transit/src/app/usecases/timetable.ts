@@ -98,9 +98,12 @@ export const departures = async (
       const route = feed.routes[pattern?.route ?? -1];
       const stop = feed.stops[d.stop];
       return {
-        ...timeOut(date, d.time, prediction?.kind === "predicted" ? prediction.departure : undefined, prediction?.kind === "predicted" ? prediction.delay : undefined),
+        ...(prediction?.kind === "cancelled"
+          ? { time: stamp(date, d.time), time_is: "cancelled", status: "the operator has called this trip off" }
+          : prediction?.kind === "skipped"
+            ? { time: stamp(date, d.time), time_is: "skipped", status: "this trip will not stop here" }
+            : timeOut(date, d.time, prediction?.kind === "predicted" ? prediction.departure : undefined, prediction?.kind === "predicted" ? prediction.delay : undefined)),
         in_minutes: Math.round((at - from) / 60),
-        ...(prediction?.kind === "cancelled" ? { status: "cancelled" } : prediction?.kind === "skipped" ? { status: "does not stop here on this trip" } : {}),
         ...(route === undefined ? {} : lineOut(loaded, route)),
         towards: feed.trips[d.trip]?.headsign || pattern?.headsign,
         from: stop?.name,
@@ -110,7 +113,9 @@ export const departures = async (
     ...(note === undefined ? {} : { note }),
     live: {
       predicted: shown.filter((x) => x.prediction?.kind === "predicted").length,
-      scheduled_only: shown.filter((x) => x.prediction?.kind !== "predicted").length,
+      scheduled_only: shown.filter((x) => x.prediction === undefined || x.prediction.kind === "timetable").length,
+      ...(shown.some((x) => x.prediction?.kind === "cancelled") ? { cancelled: shown.filter((x) => x.prediction?.kind === "cancelled").length } : {}),
+      ...(shown.some((x) => x.prediction?.kind === "skipped") ? { skipped: shown.filter((x) => x.prediction?.kind === "skipped").length } : {}),
       ...(uncovered === undefined ? {} : { note: uncovered }),
       source: liveSourceOf(live),
     },

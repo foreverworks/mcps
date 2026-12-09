@@ -8,6 +8,7 @@ Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/)
 
 - "How do I get from Pipera to Tudor Arghezi right now, and how much is the ticket?"
 - "I need to be at Universitate by 9:00 tomorrow, coming from Aeroport Băneasa. When do I leave?"
+- "Is the 104 at Piața Unirii running late?"
 - "Which exit at Piața Unirii has a lift?"
 - "When is the last metro from Piața Victoriei tonight?"
 - "How often does the 336 run on Saturday morning?"
