@@ -1,6 +1,7 @@
 import { configError, describeFailure, fail } from "../../domain/errors.js";
 import { CLOUDFLARE_RERANK_MODELS } from "../../domain/provider.js";
-import type { Deps } from "../ports.js";
+import type { Deps, EmbeddingModel } from "../ports.js";
+import { LOCAL_ENDPOINT_TIMEOUT_MS, modelId } from "../configured.js";
 import { describeModel } from "./collections.js";
 
 /** One part's answer: what it says, or why it could not say it. */
@@ -10,6 +11,21 @@ const part = async <T extends object>(read: () => Promise<T>): Promise<({ readon
   } catch (thrown) {
     return { ok: false, error: describeFailure(thrown) };
   }
+};
+
+/**
+ * What a model whose identity and dimension are configured (not asked of its local endpoint) has at that
+ * endpoint: it answers with the model the configuration names, or it does not. Reported on its own, as a
+ * search can be answered without it. Nothing for a model that is described by asking its endpoint, where
+ * the endpoint failing is the model failing.
+ */
+const localEndpoint = async (m: EmbeddingModel) => {
+  const { localInfo } = m;
+  if (localInfo === undefined) return undefined;
+  const [configured, served] = await Promise.all([part(() => m.embedder.info()), part(async () => ({ id: modelId(await localInfo({ signal: AbortSignal.timeout(LOCAL_ENDPOINT_TIMEOUT_MS) })) }))]);
+  if (!served.ok) return { ok: false as const, error: served.error };
+  if (configured.ok && configured.model !== served.id) return { ok: false as const, error: `it serves ${served.id}, and RAG_EMBED_IDENTITY says ${configured.model}` };
+  return { ok: true as const };
 };
 
 /**
@@ -27,7 +43,7 @@ const part = async <T extends object>(read: () => Promise<T>): Promise<({ readon
 export const checkHealth = async (deps: Deps) => {
   const [database, models, rerank, tools, providers, existing] = await Promise.all([
     part(() => deps.store.status()),
-    part(async () => ({ list: await Promise.all(deps.models().map(async (m) => ({ m, described: await part(() => describeModel(m)) }))) })),
+    part(async () => ({ list: await Promise.all(deps.models().map(async (m) => ({ m, described: await part(() => describeModel(m)), local: await localEndpoint(m) }))) })),
     part(async () => {
       if (deps.hostedRerank === undefined) return deps.reranker.info();
       const { provider, model } = deps.hostedRerank;
@@ -44,8 +60,12 @@ export const checkHealth = async (deps: Deps) => {
   const namedOnly = [...deps.namedOnly].sort();
   const namedUnknown = existing.ok ? namedOnly.filter((name) => !existing.names.includes(name)) : [];
   const list = models.ok ? models.list : [];
-  const embedding_models = list.map(({ m, described }) => ({
+  // The local endpoint of a configured model matters to health only when every question is embedded there.
+  const localNeeded = (deps.inference?.status().primary ?? "local") === "local";
+  const embedding_models = list.map(({ m, described, local }) => ({
     ...(described.ok ? described : { name: m.name, ok: false, error: described.error }),
+    // Only for a model with a configured identity: the local endpoint down does not make the model unhealthy while Workers AI embeds the questions.
+    ...(local === undefined ? {} : { local_endpoint: local }),
     ...(m.queryPrompt === undefined ? {} : { query_prompt: m.queryPrompt }),
     ...(m.remoteOnly === undefined ? {} : { remote_only: m.remoteOnly }),
     remote: Object.fromEntries(Object.entries(m.remote).map(([provider, r]) => [provider, r.model])),
@@ -59,6 +79,11 @@ export const checkHealth = async (deps: Deps) => {
     ...(database.ok && database.vector === undefined ? ["database: the vector extension is not installed in this database"] : []),
     ...(models.ok ? [] : [`embed: ${models.error}`]),
     ...list.flatMap(({ m, described }) => (described.ok ? [] : [`embed (${m.name}): ${described.error}`])),
+    ...list.flatMap(({ m, local }) =>
+      local === undefined || local.ok
+        ? []
+        : [`embed (${m.name}): the local endpoint is not usable (${local.error}); the model is described by RAG_EMBED_IDENTITY and RAG_EMBED_DIMENSION, ${localNeeded ? "and RAG_QUERY_PROVIDER=local needs it for every question" : "and questions are embedded at Workers AI meanwhile"}`],
+    ),
     ...list.flatMap(({ m, described }) =>
       described.ok && dimension !== undefined && described.dimension !== dimension
         ? [`the tables hold ${dimension}-dimension vectors, the ${m.name} model makes ${described.dimension}: it cannot have collections in this database`]
@@ -75,7 +100,7 @@ export const checkHealth = async (deps: Deps) => {
       .filter(([, v]) => v.startsWith("missing"))
       .map(([name, v]) => `${name}: ${v}`),
   ];
-  const ok = database.ok && database.vector !== undefined && models.ok && list.every((x) => x.described.ok) && rerank.ok && unconfigured.length === 0 && deps.localOnlyInvalid.length === 0 && deps.namedOnlyInvalid.length === 0;
+  const ok = database.ok && database.vector !== undefined && models.ok && list.every((x) => x.described.ok && (x.local === undefined || x.local.ok || !localNeeded)) && rerank.ok && unconfigured.length === 0 && deps.localOnlyInvalid.length === 0 && deps.namedOnlyInvalid.length === 0;
   const first = embedding_models[0];
   return {
     ok,

@@ -1,12 +1,10 @@
 import { configError, fail, inputError, notFound } from "../../domain/errors.js";
 import { compareProbe, PROBE_TEXTS, type Provider, type ProbeResult, type RemoteProvider } from "../../domain/provider.js";
-import type { CollectionInfo, Deps, EmbeddingModel, ModelInfo, ProviderSetting, RemoteEmbedder } from "../ports.js";
+import { modelId } from "../configured.js";
+import type { CollectionInfo, Deps, EmbeddingModel, ProviderSetting, RemoteEmbedder } from "../ports.js";
 
 /** A collection name is also what a search filter names: short, lowercase, no spaces. */
 export const COLLECTION_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/u;
-
-/** A model as a collection records it: its id and the revision its endpoint serves. */
-const idOf = (info: ModelInfo): string => (info.revision === undefined ? info.model : `${info.model}@${info.revision}`);
 
 /**
  * The model an endpoint serves and the length of its vectors: as the model reports it when it knows (a
@@ -14,11 +12,11 @@ const idOf = (info: ModelInfo): string => (info.revision === undefined ? info.mo
  */
 export const describeModel = async (model: EmbeddingModel): Promise<{ readonly name: string; readonly model: string; readonly dimension: number }> => {
   const info = await model.embedder.info();
-  if (info.dimension !== undefined) return { name: model.name, model: idOf(info), dimension: info.dimension };
+  if (info.dimension !== undefined) return { name: model.name, model: modelId(info), dimension: info.dimension };
   const vectors = await model.embedder.embed(["dimension"]);
   const dimension = vectors[0]?.length ?? 0;
   if (dimension === 0) return fail({ kind: "model", endpoint: "embed", message: `the ${model.name} embed endpoint answered with an empty vector` });
-  return { name: model.name, model: idOf(info), dimension };
+  return { name: model.name, model: modelId(info), dimension };
 };
 
 /** A configured model by name; the default (the first) when none is named. */
@@ -41,12 +39,12 @@ export const findCollection = async (deps: Pick<Deps, "store">, name: string): P
 export const modelFor = async (deps: Deps, collection: CollectionInfo): Promise<EmbeddingModel> => {
   const models = deps.models();
   const infos = await Promise.allSettled(models.map((m) => m.embedder.info()));
-  const at = infos.findIndex((r) => r.status === "fulfilled" && idOf(r.value) === collection.model);
+  const at = infos.findIndex((r) => r.status === "fulfilled" && modelId(r.value) === collection.model);
   const found = models[at];
   if (found !== undefined) return found;
   const down = infos.find((r): r is PromiseRejectedResult => r.status === "rejected");
   if (down !== undefined) throw down.reason;
-  const serving = infos.map((r, i) => `${models[i]?.name ?? ""}: ${r.status === "fulfilled" ? idOf(r.value) : "?"}`).join(", ");
+  const serving = infos.map((r, i) => `${models[i]?.name ?? ""}: ${r.status === "fulfilled" ? modelId(r.value) : "?"}`).join(", ");
   return fail({ kind: "mismatch", message: `collection "${collection.name}" was embedded with ${collection.model}; no embed endpoint serves it now (${serving})` });
 };
 

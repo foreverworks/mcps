@@ -3,6 +3,7 @@ import { delimiter, resolve } from "node:path";
 import { z } from "zod";
 
 import type { Deps, EmbeddingModel, QueryInference } from "./app/ports.js";
+import { makeConfiguredModel } from "./app/configured.js";
 import { makeHostedModel } from "./app/hosted.js";
 import { makeQueryInference } from "./app/inference.js";
 import { COLLECTION_NAME } from "./app/usecases/collections.js";
@@ -91,7 +92,14 @@ export const embeddingModelsFrom = (env: NodeJS.ProcessEnv): (() => readonly Emb
     const name = env["RAG_EMBED_NAME"]?.trim() || "default";
     if (!MODEL_NAME.test(name)) return () => fail(configError(`RAG_EMBED_NAME "${name}" is not a model name: lowercase letters, digits, '.', '-' and '_'`, "RAG_EMBED_NAME"));
     const prompt = env["RAG_EMBED_QUERY_PROMPT"]?.trim();
-    models.push({ name, embedder: makeEmbedder({ url, variable: "RAG_EMBED_URL" }), ...(prompt ? { queryPrompt: prompt } : {}), remote: { cloudflare: makeCloudflareEmbedder(env) } });
+    const local: EmbeddingModel = { name, embedder: makeEmbedder({ url, variable: "RAG_EMBED_URL" }), ...(prompt ? { queryPrompt: prompt } : {}), remote: { cloudflare: makeCloudflareEmbedder(env) } };
+    // Both set: what the model is called and how long its vectors are come from here, so nothing but an embedding waits for the endpoint.
+    const identity = env["RAG_EMBED_IDENTITY"]?.trim();
+    const rawDimension = env["RAG_EMBED_DIMENSION"]?.trim();
+    if (identity && rawDimension) {
+      if (!/^[1-9]\d*$/u.test(rawDimension)) return () => fail(configError(`RAG_EMBED_DIMENSION "${rawDimension}" is not a positive whole number: the length of the vectors the embed endpoint makes`, "RAG_EMBED_DIMENSION"));
+      models.push(makeConfiguredModel({ model: local, identity, dimension: Number(rawDimension) }));
+    } else models.push(local);
   }
   if (raw) {
     let parsed: z.infer<typeof MoreModels>;

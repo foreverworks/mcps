@@ -12,8 +12,12 @@ export type AppError =
   | { readonly kind: "not_found"; readonly message: string }
   /** The database refused or could not be reached. */
   | { readonly kind: "database"; readonly message: string; readonly code?: string }
-  /** The embedding or rerank endpoint failed or answered in a shape this server does not know. */
-  | { readonly kind: "model"; readonly endpoint: "embed" | "rerank"; readonly message: string; readonly status?: number }
+  /**
+   * The embedding or rerank endpoint failed or answered in a shape this server does not know.
+   * `unreachable` is set when it did not answer at all (connection refused, a deadline, a cancelled request),
+   * as opposed to an answer that is an error or is not what was asked for.
+   */
+  | { readonly kind: "model"; readonly endpoint: "embed" | "rerank"; readonly message: string; readonly status?: number; readonly unreachable?: true }
   /**
    * A remote embedding provider refused or failed. `reason` says whether waiting helps: `quota` (its
    * allowance is spent until it resets), `auth` (the token was refused), `rate_limited` (still

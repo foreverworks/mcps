@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { makeQueryInference } from "../src/app/inference.js";
 import type { EmbeddingModel, InferenceTrace, RemoteEmbedder, Reranker } from "../src/app/ports.js";
-import { fail } from "../src/domain/errors.js";
+import { asAppError, fail } from "../src/domain/errors.js";
 import { NO_USAGE, PROBE_TEXTS } from "../src/domain/provider.js";
 
 const setup = () => {
@@ -16,7 +16,7 @@ const setup = () => {
   const traces: InferenceTrace[] = [];
   let time = 0;
   const inference = makeQueryInference({ provider: "cloudflare", remote: () => remote, remoteReranker: { model: "@cf/example/rerank", rerank: rank }, localReranker: reranker, batch: 2, timeoutMs: 2000, now: () => time, observe: (t) => traces.push(t) });
-  return { inference, model, local, embed, localRank, rank, traces, advance: () => { time += 3_600_001; } };
+  return { inference, model, remote, local, embed, localRank, rank, traces, advance: () => { time += 3_600_001; } };
 };
 
 describe("query inference", () => {
@@ -58,6 +58,81 @@ describe("query inference", () => {
       s.embed.mockResolvedValueOnce([vector]);
       expect((await s.inference.embed(s.model, ["q"], 2)).trace.fallback?.reason).toBe("invalid_response");
     }
+  });
+
+  /** The same model with its identity and dimension configured, as RAG_EMBED_IDENTITY and RAG_EMBED_DIMENSION make it. */
+  const configuredOf = (model: EmbeddingModel): EmbeddingModel => ({ ...model, localInfo: async () => ({ model: "example/embed", revision: "one" }) });
+  const unreachable = () => fail({ kind: "model", endpoint: "embed", unreachable: true, message: "no answer" });
+
+  it("uses the remote answer for a configured model when its local endpoint cannot be reached, spends nothing on a probe, and probes on a later question", async () => {
+    const s = setup();
+    const model = configuredOf(s.model);
+    s.local.mockImplementation(async () => unreachable());
+    const first = await s.inference.embed(model, ["question"], 2);
+    expect(first.trace).toMatchObject({ provider: "cloudflare", model: "@cf/example/embed" });
+    expect(first.trace.fallback).toBeUndefined();
+    expect(s.embed.mock.calls.map(([texts]) => texts)).toEqual([["question"]]);
+    expect((s.inference.status() as unknown as { probes: unknown[] }).probes).toEqual([]);
+    await s.inference.embed(model, ["again"], 2);
+    expect(s.local).toHaveBeenCalledTimes(2);
+    // The endpoint is back: the next question is probed once, then trusted.
+    s.local.mockImplementation(async (texts: readonly string[]) => texts.map(() => [1, 0]));
+    await s.inference.embed(model, ["third"], 2);
+    expect(s.embed.mock.calls.map(([texts]) => texts)).toEqual([["question"], ["again"], PROBE_TEXTS, ["third"]]);
+    expect((s.inference.status() as unknown as { probes: unknown[] }).probes).toHaveLength(1);
+  });
+
+  it("uses the remote answer for a configured model whose local endpoint serves another model", async () => {
+    const s = setup();
+    s.local.mockImplementation(async () => fail({ kind: "mismatch", message: "serves another model" }));
+    const out = await s.inference.embed(configuredOf(s.model), ["question"], 2);
+    expect(out.trace).toMatchObject({ provider: "cloudflare" });
+    expect(out.trace.fallback).toBeUndefined();
+    expect(s.embed.mock.calls.map(([texts]) => texts)).toEqual([["question"]]);
+  });
+
+  it("does not take a local endpoint that answers with an error for one that is down", async () => {
+    const s = setup();
+    s.local.mockImplementationOnce(async () => fail({ kind: "model", endpoint: "embed", status: 503, message: "answered 503" }));
+    const out = await s.inference.embed(configuredOf(s.model), ["question"], 2);
+    expect(out.trace).toMatchObject({ provider: "local", fallback: { reason: "unreachable", status: 503 } });
+  });
+
+  it("does not skip the probe for a model whose identity is asked of its endpoint: every failure of the endpoint is the failure", async () => {
+    const s = setup();
+    s.local.mockImplementation(async () => unreachable());
+    expect(await s.inference.embed(s.model, ["question"], 2).then(() => undefined, asAppError)).toMatchObject({ kind: "model", unreachable: true });
+    expect(s.embed).not.toHaveBeenCalled();
+    s.local.mockImplementation(async (texts: readonly string[]) => texts.map(() => [1, 0]));
+    s.local.mockImplementationOnce(async () => fail({ kind: "mismatch", message: "serves another model" }));
+    expect((await s.inference.embed(s.model, ["question"], 2)).trace).toMatchObject({ provider: "local", fallback: { reason: "incompatible_vectors" } });
+  });
+
+  it("gives the local endpoint a deadline, so one that never answers does not hold a search", async () => {
+    const s = setup();
+    const hanging: EmbeddingModel = {
+      ...configuredOf(s.model),
+      embedder: {
+        info: async () => ({ model: "example/embed", revision: "one" }),
+        // Answers nothing until the caller gives up, as a request cancelled by its signal does.
+        embed: (_texts, options) => new Promise((_resolve, reject) => options?.signal?.addEventListener("abort", () => reject({ kind: "model", endpoint: "embed", unreachable: true, message: "aborted" }), { once: true })),
+      },
+    };
+    const inference = makeQueryInference({ provider: "cloudflare", remote: () => s.remote, remoteReranker: { model: "@cf/example/rerank", rerank: s.rank }, localReranker: undefined, batch: 2, timeoutMs: 20 });
+    const out = await inference.embed(hanging, ["question"], 2);
+    expect(out.trace).toMatchObject({ provider: "cloudflare" });
+    expect(out.trace.fallback).toBeUndefined();
+  });
+
+  it("falls back to the local endpoint when Workers AI fails, and only then embeds a question there", async () => {
+    const s = setup();
+    await s.inference.embed(s.model, ["warm"], 2);
+    const questions = () => s.local.mock.calls.filter(([texts]) => texts.includes("question"));
+    expect((await s.inference.embed(s.model, ["question"], 2)).trace.provider).toBe("cloudflare");
+    expect(questions()).toHaveLength(0);
+    s.embed.mockRejectedValueOnce({});
+    expect((await s.inference.embed(s.model, ["question"], 2)).trace).toMatchObject({ provider: "local", fallback: { reason: "unreachable" } });
+    expect(questions()).toHaveLength(1);
   });
 
   it("redoes the whole rerank locally if a later remote batch fails", async () => {

@@ -17,12 +17,13 @@ import type { Compared } from "../domain/similar.js";
 export type ModelInfo = { readonly model: string; readonly revision?: string | undefined; readonly dimension?: number | undefined };
 
 export type Embedder = {
-  readonly info: () => Promise<ModelInfo>;
+  /** `signal` cancels the request: how a caller puts a deadline on an endpoint that may not answer. */
+  readonly info: (options?: { readonly signal?: AbortSignal | undefined }) => Promise<ModelInfo>;
   /**
    * One vector per text, in order; the endpoint's batch limit is the port's to respect. `prompt` names a
    * prompt the model's own configuration defines (text-embeddings-inference's prompt_name), put before each text.
    */
-  readonly embed: (texts: readonly string[], options?: { readonly prompt?: string | undefined }) => Promise<readonly (readonly number[])[]>;
+  readonly embed: (texts: readonly string[], options?: { readonly prompt?: string | undefined; readonly signal?: AbortSignal | undefined }) => Promise<readonly (readonly number[])[]>;
 };
 
 /**
@@ -64,6 +65,12 @@ export type EmbeddingModel = {
   /** The prompt questions are embedded with (documents never get one), as the model's configuration names it. */
   readonly queryPrompt?: string | undefined;
   readonly remote: Readonly<Partial<Record<RemoteProvider, RemoteEmbedder>>>;
+  /**
+   * Set when the model's identity and dimension are configured (RAG_EMBED_IDENTITY, RAG_EMBED_DIMENSION)
+   * instead of asked of its local endpoint: what that endpoint itself says it serves, which health reports
+   * without making the model depend on it.
+   */
+  readonly localInfo?: ((options?: { readonly signal?: AbortSignal | undefined }) => Promise<ModelInfo>) | undefined;
 };
 
 export type Reranker = {
@@ -90,7 +97,7 @@ export type InferenceTrace = {
 export type QueryInference = {
   readonly embed: (model: EmbeddingModel, texts: readonly string[], dimension: number) => Promise<{ readonly vectors: readonly (readonly number[])[]; readonly trace: InferenceTrace }>;
   readonly rerank: (query: string, texts: readonly string[]) => Promise<{ readonly scores: readonly { readonly index: number; readonly score: number }[]; readonly trace: InferenceTrace }>;
-  readonly status: () => object;
+  readonly status: () => { readonly primary: "local" | "cloudflare"; readonly [key: string]: unknown };
 };
 
 export type Extracted = {

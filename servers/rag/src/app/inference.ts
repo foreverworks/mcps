@@ -1,6 +1,7 @@
 import { callSignal } from "@foreverworks/mcp-kit";
 
 import type { EmbeddingModel, InferenceTrace, QueryInference, RemoteEmbedder, RemoteReranker, Reranker } from "./ports.js";
+import { modelId } from "./configured.js";
 import { asAppError, fail } from "../domain/errors.js";
 import { addUsage, batches, compareProbe, NO_USAGE, PROBE_TEXTS, type ProbeResult, type Usage } from "../domain/provider.js";
 
@@ -47,16 +48,41 @@ export const makeQueryInference = (options: Options): QueryInference => {
   const now = options.now ?? Date.now;
   const probes = new Map<string, { until: number; probe: ProbeResult }>();
   const running = new Map<string, Promise<void>>();
+  /**
+   * Proves the remote model embeds as the local one, once an hour. The local endpoint goes first.
+   *
+   * For a model whose identity and dimension are configured (`localInfo`), the local endpoint is a
+   * fallback and is not needed to answer: when it does not answer within the deadline
+   * (RAG_QUERY_TIMEOUT_MS), is refused or down, or serves another model or makes vectors of another
+   * length than configured, nothing is proved and nothing is spent at the provider, the remote answer is
+   * used as it is, and the next question tries the probe again. An endpoint that answers with an error
+   * (a 4xx or 5xx, something that is not JSON) is not one that did not answer: that is the failure, as
+   * for a model whose identity is asked of its endpoint, where every failure is.
+   */
   const verify = async (model: EmbeddingModel, remote: RemoteEmbedder) => {
     // A named local prompt has no portable meaning at a remote endpoint.
     if (model.queryPrompt !== undefined) fail({ kind: "mismatch", message: "remote query prompts need an explicit compatible mapping" });
-    const info = await model.embedder.info();
-    const key = `${model.name}:${info.model}@${info.revision ?? ""}:${remote.model}`;
-    if ((probes.get(key)?.until ?? 0) > now()) return;
+    const configured = model.localInfo !== undefined;
+    const signal = configured ? AbortSignal.timeout(options.timeoutMs) : undefined;
+    let local: readonly (readonly number[])[];
+    let key: string;
+    try {
+      const info = await model.embedder.info(signal === undefined ? undefined : { signal });
+      key = `${model.name}:${modelId(info)}:${remote.model}`;
+      if ((probes.get(key)?.until ?? 0) > now()) return;
+      const pending = running.get(key);
+      if (pending !== undefined) return pending;
+      local = await (signal === undefined ? model.embedder.embed(PROBE_TEXTS) : model.embedder.embed(PROBE_TEXTS, { signal }));
+    } catch (thrown) {
+      const e = asAppError(thrown);
+      const unusable = configured && (signal?.aborted === true || e?.kind === "mismatch" || (e?.kind === "model" && e.unreachable === true));
+      if (unusable && callSignal()?.aborted !== true) return;
+      throw thrown;
+    }
     const pending = running.get(key);
     if (pending !== undefined) return pending;
     const check = (async () => {
-      const [local, other] = await Promise.all([model.embedder.embed(PROBE_TEXTS), remote.embed(PROBE_TEXTS)]);
+      const other = await remote.embed(PROBE_TEXTS);
       const probe = compareProbe(local, other.vectors);
       if (!probe.agrees) return fail({ kind: "mismatch", message: "remote query vectors do not agree with the local index model" });
       probes.set(key, { until: now() + 3_600_000, probe });

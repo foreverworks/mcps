@@ -469,3 +469,162 @@ describe("the whole server on Workers AI alone", () => {
     expect(s.ai.runs.length).toBe(runs);
   });
 });
+
+describe("a local endpoint that only backs Workers AI up", () => {
+  const LOCAL = "http://127.0.0.1:8530";
+  const IDENTITY = "example/embed@rev1";
+  const CONFIGURED = { RAG_EMBED_URL: LOCAL, RAG_QUERY_PROVIDER: "cloudflare", RAG_EMBED_IDENTITY: IDENTITY, RAG_EMBED_DIMENSION: "64" };
+
+  /** The embed server as the tests see it: down (the connection is refused), or serving `serves` with the fake embedder. Every path asked is kept. */
+  const localServer = (state: { up: boolean; serves: { model_id: string; model_sha?: string }; embedStatus?: number; hangs?: boolean }) => {
+    const paths: string[] = [];
+    const handler = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = new URL(String(input));
+      paths.push(url.pathname);
+      if (!state.up) throw new TypeError("fetch failed: connection refused");
+      // Accepts the connection and says nothing, until the caller gives up on it.
+      if (state.hangs) return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }));
+      if (url.pathname === "/embed" && state.embedStatus !== undefined) return json(state.embedStatus, { error: "unavailable" });
+      if (url.pathname === "/info") return json(200, state.serves);
+      const body = JSON.parse(String(init?.body ?? "{}")) as { inputs: string[] };
+      return json(200, body.inputs.map((t) => fakeEmbed(t)));
+    };
+    return { paths, handler, state };
+  };
+
+  /** One fetch for both: the local server at its own address, Workers AI everywhere else. */
+  const both = (ai: ReturnType<typeof workersAi>, local: ReturnType<typeof localServer>) =>
+    ({ ...ai, handler: (input: string | URL | Request, init?: RequestInit) => (String(input).startsWith(LOCAL) ? local.handler(input, init) : ai.handler(input, init)) });
+
+  /** A collection a local twin built and Workers AI embeds from now on, recorded at the identity that is configured. */
+  const withCollection = async (s: Awaited<ReturnType<typeof running>>) => {
+    await s.store.ensureSchema(64);
+    await s.store.createCollection({ name: "docs", description: "", model: IDENTITY, dimension: 64, provider: "cloudflare", provider_model: "@cf/baai/bge-m3" });
+    return s.call("index_path", { collection: "docs", path: s.inbox });
+  };
+
+  it("indexes and searches through Workers AI while the local endpoint answers nothing", async () => {
+    const local = localServer({ up: false, serves: { model_id: "example/embed", model_sha: "rev1" } });
+    const s = await running({ env: CONFIGURED, ai: both(workersAi(), local) });
+    expect(await withCollection(s)).toMatchObject({ indexed: 3, embedding: { provider: "cloudflare" } });
+    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    expect(found.error).toBeUndefined();
+    expect(found.results[0]?.source).toMatch(/contract\.md$/u);
+    expect(found.inference[0]).toMatchObject({ stage: "embed", provider: "cloudflare" });
+    expect(found.inference[0].fallback).toBeUndefined();
+    // Nothing was spent at Workers AI on a probe nobody could compare, and the probe is tried again on the next question.
+    const probes = (n: number) => s.ai.of("@cf/baai/bge-m3").filter((r) => (r.body["text"] as string[]).length === PROBE_TEXTS.length).length === n;
+    expect(probes(0)).toBe(true);
+    const asked = local.paths.length;
+    await s.call("search", { query: QUESTION, limit: 2 });
+    expect(local.paths.length).toBeGreaterThan(asked);
+    expect(local.paths.every((p) => p === "/info" || p === "/embed")).toBe(true);
+  });
+
+  it("probes once the local endpoint answers, and does not use it for a question while Workers AI answers", async () => {
+    const local = localServer({ up: true, serves: { model_id: "example/embed", model_sha: "rev1" } });
+    const s = await running({ env: CONFIGURED, ai: both(workersAi(), local) });
+    await withCollection(s);
+    const found = await s.call("search", { query: QUESTION, limit: 1 });
+    expect(found.inference[0]).toMatchObject({ provider: "cloudflare" });
+    // The local endpoint embedded the probe texts and nothing else; the question went to Workers AI alone.
+    const embeds = local.paths.filter((p) => p === "/embed");
+    expect(embeds).toHaveLength(1);
+    expect(s.ai.of("@cf/baai/bge-m3").some((r) => (r.body["text"] as string[]).includes(QUESTION))).toBe(true);
+  });
+
+  it("falls back to the local endpoint only when Workers AI fails", async () => {
+    const local = localServer({ up: true, serves: { model_id: "example/embed", model_sha: "rev1" } });
+    const s = await running({ env: CONFIGURED, ai: both(workersAi({ "@cf/baai/bge-m3": SPENT }), local) });
+    await s.store.ensureSchema(64);
+    await s.store.createCollection({ name: "docs", description: "", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
+    // Local collection, local endpoint up: its chunks are embedded there, and Workers AI is not asked.
+    expect(await s.call("index_path", { collection: "docs", path: s.inbox })).toMatchObject({ indexed: 3, embedding: { provider: "local" } });
+    const found = await s.call("search", { query: QUESTION, collections: ["docs"], limit: 1 });
+    expect(found.error).toBeUndefined();
+    expect(found.inference[0]).toMatchObject({ stage: "embed", provider: "local", fallback: { reason: "quota", status: 429 } });
+  });
+
+  it("refuses the local endpoint when it serves another model than the configuration says", async () => {
+    const local = localServer({ up: true, serves: { model_id: "example/other", model_sha: "rev9" } });
+    const s = await running({ env: CONFIGURED, ai: both(workersAi({ "@cf/baai/bge-m3": SPENT }), local) });
+    await s.store.ensureSchema(64);
+    await s.store.createCollection({ name: "docs", description: "", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
+    const found = await s.call("search", { query: QUESTION, collections: ["docs"], limit: 1 });
+    expect(found.error).toMatchObject({ kind: "mismatch" });
+    expect(found.error.message).toContain("RAG_EMBED_IDENTITY");
+  });
+
+  it("uses Workers AI when the local endpoint serves another model than the configuration says, and health reports it", async () => {
+    const local = localServer({ up: true, serves: { model_id: "example/other", model_sha: "rev9" } });
+    const s = await running({ env: CONFIGURED, ai: both(workersAi(), local) });
+    await withCollection(s);
+    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    expect(found.error).toBeUndefined();
+    expect(found.inference[0]).toMatchObject({ stage: "embed", provider: "cloudflare" });
+    expect(found.inference[0].fallback).toBeUndefined();
+    const health = await s.call("health");
+    expect(health.ok).toBe(true);
+    expect(health.embed.local_endpoint).toMatchObject({ ok: false });
+    expect(health.embed.local_endpoint.error).toContain("example/other@rev9");
+  });
+
+  it("does not wait on a local endpoint that accepts the connection and says nothing", async () => {
+    const local = localServer({ up: true, hangs: true, serves: { model_id: "example/embed", model_sha: "rev1" } });
+    const s = await running({ env: { ...CONFIGURED, RAG_QUERY_TIMEOUT_MS: "50" }, ai: both(workersAi(), local) });
+    await withCollection(s);
+    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    expect(found.error).toBeUndefined();
+    expect(found.inference[0]).toMatchObject({ stage: "embed", provider: "cloudflare" });
+    expect(found.inference[0].fallback).toBeUndefined();
+  });
+
+  it("behaves as it always did without both settings: an endpoint that answers with an error fails the search", async () => {
+    const local = localServer({ up: true, embedStatus: 503, serves: { model_id: "example/embed", model_sha: "rev1" } });
+    const s = await running({ env: { RAG_EMBED_URL: LOCAL, RAG_QUERY_PROVIDER: "cloudflare" }, ai: both(workersAi(), local) });
+    await withCollection(s);
+    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    expect(found.error).toMatchObject({ kind: "model", status: 503 });
+    // Nothing was spent at Workers AI on a probe, and nothing answered the question.
+    expect(s.ai.of("@cf/baai/bge-m3").filter((r) => (r.body["text"] as string[]).includes(QUESTION))).toHaveLength(0);
+  });
+
+  it("describes the model from the settings and reports a dead local endpoint without making the model unhealthy", async () => {
+    const local = localServer({ up: false, serves: { model_id: "example/embed", model_sha: "rev1" } });
+    const s = await running({ env: CONFIGURED, ai: both(workersAi(), local) });
+    const health = await s.call("health");
+    expect(health.embed).toMatchObject({ ok: true, name: "default", model: IDENTITY, dimension: 64, local_endpoint: { ok: false } });
+    expect(health.ok).toBe(true);
+    expect(health.problems.join("\n")).toContain("the local endpoint is not usable");
+    expect(health.problems.join("\n")).toContain("Workers AI meanwhile");
+    // Back up and serving the configured model: nothing to report.
+    local.state.up = true;
+    expect((await s.call("health")).embed.local_endpoint).toEqual({ ok: true });
+    // Serving another model: reported, still not the model's failure.
+    local.state.serves = { model_id: "example/other", model_sha: "rev9" };
+    const other = await s.call("health");
+    expect(other.embed.local_endpoint).toMatchObject({ ok: false });
+    expect(other.embed.local_endpoint.error).toContain("example/other@rev9");
+    expect(other.ok).toBe(true);
+  });
+
+  it("makes the local endpoint's absence a health failure when every question is embedded there", async () => {
+    const local = localServer({ up: false, serves: { model_id: "example/embed", model_sha: "rev1" } });
+    const { RAG_QUERY_PROVIDER: _provider, ...env } = CONFIGURED;
+    const s = await running({ env: { ...env, RAG_RERANK_URL: "http://127.0.0.1:8531" }, ai: both(workersAi(), local) });
+    const health = await s.call("health");
+    expect(health.ok).toBe(false);
+    expect(health.problems.join("\n")).toContain("RAG_QUERY_PROVIDER=local needs it");
+  });
+
+  it("asks the local endpoint for its identity as before when only one of the two settings is given, and rejects a dimension that is not a number", async () => {
+    const local = localServer({ up: true, serves: { model_id: "example/embed", model_sha: "served" } });
+    vi.stubGlobal("fetch", local.handler);
+    for (const only of [{ RAG_EMBED_IDENTITY: IDENTITY }, { RAG_EMBED_DIMENSION: "64" }]) {
+      const [model] = embeddingModelsFrom({ RAG_EMBED_URL: LOCAL, ...only })();
+      expect(model?.localInfo).toBeUndefined();
+      expect(await model?.embedder.info()).toEqual({ model: "example/embed", revision: "served" });
+    }
+    expect(failureOf(() => embeddingModelsFrom({ RAG_EMBED_URL: LOCAL, RAG_EMBED_IDENTITY: IDENTITY, RAG_EMBED_DIMENSION: "wide" })())).toMatchObject({ kind: "config", variable: "RAG_EMBED_DIMENSION" });
+  });
+});

@@ -81,12 +81,12 @@ The commands above set only what is required; [Configuration](#configuration) ha
 | `RAG_DATABASE_PASSWORD_FILE` | no | File holding the database password. For a local run, `RAG_DATABASE_PASSWORD` may hold it instead. |
 | `RAG_EMBED_URL` | yes, unless `RAG_EMBED_MODELS` names a model or the server runs on [Workers AI alone](#workers-ai-alone) | Base URL of a text-embeddings-inference server with an embedding model, such as `http://127.0.0.1:8530`: the default model. Leave it and `RAG_EMBED_MODELS` unset, with the Cloudflare account and token set, to embed everything at Workers AI. |
 | `RAG_EMBED_NAME` | no | The name of that model, which `create_collection` and `health` use. Default `default`. Applies to the Workers AI model too. |
-| `RAG_EMBED_IDENTITY` | no, Workers AI alone only | The model identity (`model@revision`) the Workers AI model reports, which is what a collection records and is searched by. Set it to the `model` that `list_collections` shows for collections a local embedding server built, so this server finds them. Default: the Workers AI model's own id (`RAG_CLOUDFLARE_MODEL`). Ignored when `RAG_EMBED_URL` or `RAG_EMBED_MODELS` is set. |
-| `RAG_EMBED_DIMENSION` | no, Workers AI alone with another model than the default | The length of the vectors the Workers AI model makes: a whole positive number. Default 1024, only for `@cf/baai/bge-m3`; any other `RAG_CLOUDFLARE_MODEL` needs it. Ignored when `RAG_EMBED_URL` or `RAG_EMBED_MODELS` is set. |
+| `RAG_EMBED_IDENTITY` | no | The model identity (`model@revision`) of the default embedding model: what a collection records and is searched by. **With `RAG_EMBED_URL`**, set it together with `RAG_EMBED_DIMENSION` to what the endpoint serves, which is the `model` that `list_collections` and `health` show. The server then stops asking the endpoint what it serves, so `health`, `create_collection` and finding a collection's model work while the endpoint is down, and with `RAG_QUERY_PROVIDER=cloudflare` the endpoint is used only when Workers AI fails ([Query inference at Workers AI](#query-inference-at-workers-ai)). If only one of the two is set, both are ignored and the endpoint is asked, as without them. The models of `RAG_EMBED_MODELS` are always asked. **Without `RAG_EMBED_URL`** ([Workers AI alone](#workers-ai-alone)), set it to the `model` of collections a local embedding server built, so this server finds them. The default is the Workers AI model's own id (`RAG_CLOUDFLARE_MODEL`). |
+| `RAG_EMBED_DIMENSION` | no, Workers AI alone with another model than the default | The length of the vectors the default embedding model makes: a whole positive number. **With `RAG_EMBED_URL`**, set it together with `RAG_EMBED_IDENTITY`; see there. **Without it**, the default is 1024, only for `@cf/baai/bge-m3`, and any other `RAG_CLOUDFLARE_MODEL` needs it. |
 | `RAG_EMBED_QUERY_PROMPT` | no | The prompt questions get with that model, by the name its own configuration gives it (text-embeddings-inference's `prompt_name`), for a model trained with one. Documents never get it. |
 | `RAG_EMBED_MODELS` | no | More embedding models, as a JSON object by name: `{"<name>": {"url": "...", "query_prompt": "...", "cloudflare_model": "...", "cloudflare_batch": 32}}`, only `url` required. See [Several embedding models](#several-embedding-models). |
 | `RAG_RERANK_URL` | yes, unless `RAG_QUERY_PROVIDER` is `cloudflare` and Workers AI is configured | Base URL of a text-embeddings-inference server with a reranker model, such as `http://127.0.0.1:8531`. With it unset, remote query inference on and Workers AI configured, candidates are scored at Workers AI alone, with no local fallback ([Workers AI alone](#workers-ai-alone)). |
-| `RAG_QUERY_PROVIDER` | no | Query embedding and reranking: `local` (default), or `cloudflare` with automatic local fallback. Independent of a collection's indexing provider. With no embedding endpoint ([Workers AI alone](#workers-ai-alone)) the default is `cloudflare`, there is nothing to fall back on, and `local` fails every question, naming `RAG_EMBED_URL`. |
+| `RAG_QUERY_PROVIDER` | no | Query embedding and reranking: `local` (default), or `cloudflare` with automatic local fallback, which also keeps a local endpoint that is down from failing a search when `RAG_EMBED_IDENTITY` and `RAG_EMBED_DIMENSION` are set. Independent of a collection's indexing provider. With no embedding endpoint ([Workers AI alone](#workers-ai-alone)) the default is `cloudflare`, there is nothing to fall back on, and `local` fails every question, naming `RAG_EMBED_URL`. |
 | `RAG_QUERY_TIMEOUT_MS` | no | Deadline per remote inference request during search. Default 2000 ms, one attempt. With no local fallback, a slow answer is an error, so raise it if searches time out. |
 | `RAG_LOCAL_ONLY_COLLECTIONS` | no | Collection names, separated by commas, whose questions and passages never leave this machine, even with `RAG_QUERY_PROVIDER=cloudflare`. A search that names no collections leaves them out. See [Local-only collections](#local-only-collections). Not possible with [Workers AI alone](#workers-ai-alone): every call that embeds fails, naming it. |
 | `RAG_NAMED_ONLY_COLLECTIONS` | no | Collection names, separated by commas, that a search reads only when it names them. Nothing else about them changes. See [Collections searched only when named](#collections-searched-only-when-named). |
@@ -393,6 +393,26 @@ Before remote query vectors enter a local index, three English and Romanian
 probe texts must agree with its local model at cosine >= 0.999. Successful
 probes expire after an hour and are keyed by local revision and remote model.
 Named local query prompts fall back locally until they have a remote mapping.
+
+The local endpoint is a fallback, not a dependency. Set `RAG_EMBED_IDENTITY`
+and `RAG_EMBED_DIMENSION` to what the endpoint serves today (the `model` and
+`dimension` that `health` shows, which have to stay what the collections were
+built with) and the server stops asking the endpoint anything until it needs
+it. A question then goes to Workers AI even when the local endpoint is down or
+still loading its weights. The compatibility probe needs the endpoint, and
+waits for it no longer than `RAG_QUERY_TIMEOUT_MS`. When the endpoint does not
+answer in that time, refuses the connection, serves another model than
+`RAG_EMBED_IDENTITY` says, or makes vectors of another length, the Workers AI
+answer is used without a probe, nothing is spent on one, and the probe is tried
+again on the next question. An endpoint that answers with an error (an HTTP
+error, something that is not JSON) is a failure, as it is without the two
+settings. The endpoint embeds a question only when Workers AI fails, and is then
+checked against the configured identity and dimension: one that serves another
+model or makes vectors of another length is refused, not trusted. `health`
+lists the endpoint under `local_endpoint` of the model and, when it does not
+answer within five seconds or serves another model, says so in `problems`
+without turning `ok` false. The exception is `RAG_QUERY_PROVIDER=local`, where
+every question needs the endpoint and `ok` is false while it is down.
 
 Each remote request has one attempt and a deadline (`RAG_QUERY_TIMEOUT_MS`,
 2000 ms by default). Missing configuration, refusal, quota, rate limits,

@@ -23,7 +23,7 @@ const baseOf = (base: Base, endpoint: Endpoint): string => {
   return raw.replace(/\/+$/u, "");
 };
 
-const call = async (base: Base, endpoint: Endpoint, path: string, body?: unknown): Promise<unknown> => {
+const call = async (base: Base, endpoint: Endpoint, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> => {
   const url = `${baseOf(base, endpoint)}${path}`;
   let response: Response;
   try {
@@ -32,10 +32,10 @@ const call = async (base: Base, endpoint: Endpoint, path: string, body?: unknown
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       // The deadline, or the client cancelling the call: a cancelled search does not wait out a slow rerank.
-      signal: AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...[callSignal()].filter((x): x is AbortSignal => x !== undefined)]),
+      signal: AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...[callSignal(), signal].filter((x): x is AbortSignal => x !== undefined)]),
     });
   } catch (thrown) {
-    return fail({ kind: "model", endpoint, message: `${url} did not answer: ${thrown instanceof Error ? thrown.message : String(thrown)}` });
+    return fail({ kind: "model", endpoint, unreachable: true, message: `${url} did not answer: ${thrown instanceof Error ? thrown.message : String(thrown)}` });
   }
   const text = await response.text();
   if (!response.ok) return fail({ kind: "model", endpoint, status: response.status, message: `${url} answered ${response.status}: ${text.slice(0, 300)}` });
@@ -46,8 +46,8 @@ const call = async (base: Base, endpoint: Endpoint, path: string, body?: unknown
   }
 };
 
-const infoOf = async (base: Base, endpoint: Endpoint): Promise<ModelInfo> => {
-  const info = (await call(base, endpoint, "/info")) as { model_id?: unknown; model_sha?: unknown };
+const infoOf = async (base: Base, endpoint: Endpoint, signal?: AbortSignal): Promise<ModelInfo> => {
+  const info = (await call(base, endpoint, "/info", undefined, signal)) as { model_id?: unknown; model_sha?: unknown };
   if (typeof info.model_id !== "string") return fail({ kind: "model", endpoint, message: "/info names no model_id" });
   return { model: info.model_id, revision: typeof info.model_sha === "string" ? info.model_sha : undefined };
 };
@@ -55,11 +55,11 @@ const infoOf = async (base: Base, endpoint: Endpoint): Promise<ModelInfo> => {
 const isVector = (v: unknown): v is number[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "number");
 
 export const makeEmbedder = (base: Base): Embedder => ({
-  info: () => infoOf(base, "embed"),
+  info: (options = {}) => infoOf(base, "embed", options.signal),
   embed: async (texts, options = {}) => {
     if (texts.length === 0) return [];
     // prompt_name: the prompt the model's sentence-transformers configuration defines under that name, which TEI puts before each input.
-    const out = await call(base, "embed", "/embed", { inputs: texts, truncate: true, ...(options.prompt === undefined ? {} : { prompt_name: options.prompt }) });
+    const out = await call(base, "embed", "/embed", { inputs: texts, truncate: true, ...(options.prompt === undefined ? {} : { prompt_name: options.prompt }) }, options.signal);
     if (!Array.isArray(out) || out.length !== texts.length || !out.every(isVector))
       return fail({ kind: "model", endpoint: "embed", message: `expected ${texts.length} vectors from /embed` });
     return out;
