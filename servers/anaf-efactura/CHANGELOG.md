@@ -1,5 +1,12 @@
 # @foreverworks/mcp-anaf-efactura
 
+## 0.6.0
+
+### Minor Changes
+
+- 6439dd0: `build_invoice` (and the library's `buildInvoice`) writes intra-community supplies of goods and final invoices that deduct several advances. VAT category `K` takes a `delivery_address` (its country, plus the street, city and county CIUS-RO asks for once there is an address) and the `delivery_date` or `invoice_period`, writes them as `cac:Delivery` with a `cac:DeliveryLocation`, and refuses what EN 16931 and CIUS-RO would: both VAT ids (BR-IC-02), the delivery date or period (BR-IC-11), the deliver-to country (BR-IC-12), a rate of 0, with `VATEX-EU-IC` as the default exemption. `preceding_invoices` takes a list and writes one `cac:BillingReference` per item, in order; the single `preceding_invoice` still works and writes the same file, and giving both is refused. Dates must now be real calendar days. Amounts stay decimal strings throughout.
+- 7d2c7e2: `build_invoice` (and the library's `buildInvoice`) takes an optional `vat_in_ron`: the whole VAT in RON of an invoice in another currency, as a decimal string, for a caller whose books already hold that figure. Without it the file states the VAT total converted once at `vat_exchange_rate`, exactly as before. Books that convert and round each VAT rate separately can reach a sum 0.01 or so apart; give it and the file, and `totals.vatInRon`, state your figure. It is refused on an invoice in RON, with more than two decimals, or further from the converted total than that rounding explains (half a ban, 0.005 RON, per rate with VAT, and half for the total).
+
 ## 0.5.0
 
 ### Minor Changes

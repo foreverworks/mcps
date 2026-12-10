@@ -1,6 +1,6 @@
 {
   "name": "foreverworks-anaf-efactura",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Read, check and file a Romanian company's e-invoices and e-Transport declarations with ANAF.",
   "author": {
     "name": "Forever Works"
