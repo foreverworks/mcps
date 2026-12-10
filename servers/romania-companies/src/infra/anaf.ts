@@ -101,20 +101,47 @@ export const balanceSheetOf = (raw: RawBilant, year: number): BalanceSheet | und
   return { year, ...(raw.caen !== undefined && String(raw.caen) !== "0" ? { caen: String(raw.caen).padStart(4, "0") } : {}), ...(raw.den_caen ? { caenName: raw.den_caen } : {}), values };
 };
 
+/**
+ * A request in which ANAF knows none of the codes is answered HTTP 404 with the
+ * usual body: `found` an empty array and `notFound` the codes. That is an
+ * answer ("no record"), not a failure. A 404 with any other body (an HTML page,
+ * nothing, another shape) stays a failure.
+ */
+const noRecordAnswer = (failure: HttpFailure): VatAnswer | undefined => {
+  if (failure.kind !== "rejected" || failure.status !== 404) return undefined;
+  const body = failure.body as { readonly found?: unknown; readonly notFound?: unknown } | null | undefined;
+  if (typeof body !== "object" || body === null || !Array.isArray(body.found) || body.found.length !== 0) return undefined;
+  const codes = body.notFound;
+  return Array.isArray(codes) && codes.length > 0 && codes.every((code) => typeof code === "number") ? { found: [], notFound: codes as number[] } : undefined;
+};
+
+/** Thrown by the VAT request's failure handler to carry that answer out of the HTTP loop; `vat` catches it. */
+type NoRecord = { readonly noRecord: VatAnswer };
+const isNoRecord = (thrown: unknown): thrown is NoRecord => typeof thrown === "object" && thrown !== null && "noRecord" in thrown;
+
 const failureFor = (failure: HttpFailure): never => fail({ kind: "api", service: "ANAF", status: failure.kind === "transport" ? 0 : failure.status, message: failure.message });
 
 export type AnafOptions = { readonly fetch?: typeof fetch; readonly base?: string; readonly sleep?: (ms: number) => Promise<unknown> };
 
 export const makeAnaf = ({ fetch: injected, base = ANAF_BASE, sleep }: AnafOptions = {}): AnafPort => {
-  const http = makeHttp({
+  const policy = {
     service: "ANAF",
-    isRetryable: (status) => status === 429 || status >= 500,
-    fail: failureFor,
+    isRetryable: (status: number) => status === 429 || status >= 500,
     attempts: 2,
     timeoutMs: 30_000,
     headers: { "user-agent": "mcps-romania-companies/1.0 (+https://github.com/foreverworks/mcps)" },
     fetch: injected ?? liveFetch,
     ...(sleep !== undefined ? { sleep } : {}),
+  };
+  const http = makeHttp({ ...policy, fail: failureFor });
+  // The VAT registry's own client: the one that reads a 404 with the registry's body as an answer.
+  const vatHttp = makeHttp({
+    ...policy,
+    fail: (failure) => {
+      const none = noRecordAnswer(failure);
+      if (none !== undefined) throw { noRecord: none } satisfies NoRecord;
+      return failureFor(failure);
+    },
   });
   const paced = makePacer(PACE_MS, sleep !== undefined ? { sleep } : {});
   return {
@@ -124,7 +151,12 @@ export const makeAnaf = ({ fetch: injected, base = ANAF_BASE, sleep }: AnafOptio
       for (let i = 0; i < cuis.length; i += 100) {
         const chunk = cuis.slice(i, i + 100);
         // A lookup is a read: POST only because the service takes its list in the body.
-        const answer = await paced(() => http<VatAnswer>(`${base}/api/PlatitorTvaRest/v9/tva`, { method: "POST", json: chunk.map((cui) => ({ cui, data: day })), idempotent: true }));
+        const answer = await paced(() =>
+          vatHttp<VatAnswer>(`${base}/api/PlatitorTvaRest/v9/tva`, { method: "POST", json: chunk.map((cui) => ({ cui, data: day })), idempotent: true }).catch((thrown: unknown) => {
+            if (isNoRecord(thrown)) return thrown.noRecord;
+            throw thrown;
+          }),
+        );
         for (const raw of answer.found ?? []) out.push(vatRecordOf(raw));
         for (const n of answer.notFound ?? []) missing.push(Number(n));
       }

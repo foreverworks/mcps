@@ -44,7 +44,9 @@ const network = () => {
       if (url.pathname === "/api/PlatitorTvaRest/v9/tva") {
         const body = JSON.parse(String(init?.body ?? "[]")) as { cui: number; data: string }[];
         asked.push({ url: url.pathname, body });
-        return Response.json({ found: body.filter((b) => b.cui === 30000002).map((b) => rawVat(b.cui)), notFound: body.filter((b) => b.cui !== 30000002).map((b) => b.cui) });
+        const answer = { found: body.filter((b) => b.cui === 30000002).map((b) => rawVat(b.cui)), notFound: body.filter((b) => b.cui !== 30000002).map((b) => b.cui) };
+        // As ANAF does: when it knows none of the codes asked, the answer is HTTP 404 with the same body.
+        return Response.json(answer, { status: answer.found.length === 0 ? 404 : 200 });
       }
       return new Response("{}", { status: 200 });
     }
@@ -95,6 +97,43 @@ describe("the VAT lookup on its own", () => {
     expect(answer.notFound).toEqual([32601971]);
     // Duplicates are asked once, and the day travels as ANAF wants it.
     expect(net.asked).toEqual([{ url: "/api/PlatitorTvaRest/v9/tva", body: [{ cui: 30000002, data: "2026-12-01" }, { cui: 32601971, data: "2026-12-01" }] }]);
+  });
+
+  const vatAt = (fetch: typeof globalThis.fetch) => lookupVat(["30000010", "30000029"], "2026-12-01", { now: () => NOW, fetch, anaf: { sleep: async () => undefined } });
+  const answering = (status: number, body: string, type: string) => (async () => new Response(body, { status, headers: { "content-type": type } })) as unknown as typeof globalThis.fetch;
+
+  it("reads ANAF's 404 for a code it does not know as an answer: no record", async () => {
+    const net = network();
+    const answer = await lookupVat([30000010], "2026-12-01", { now: () => NOW, fetch: net.fetch, anaf: { sleep: async () => undefined } });
+    expect(answer).toEqual({ day: "2026-12-01", fetchedAt: NOW, found: [], notFound: [30000010] });
+  });
+
+  it("reads the 404 for several unknown codes the same way, and keeps their order", async () => {
+    const net = network();
+    const answer = await vatAt(net.fetch);
+    expect(answer.found).toEqual([]);
+    expect(answer.notFound).toEqual([30000010, 30000029]);
+  });
+
+  it("keeps the found records and the unknown codes of a 200 that holds both", async () => {
+    const net = network();
+    const answer = await lookupVat([30000002, 30000010], "2026-12-01", { now: () => NOW, fetch: net.fetch, anaf: { sleep: async () => undefined } });
+    expect(answer.found.map((r) => r.cui)).toEqual([30000002]);
+    expect(answer.notFound).toEqual([30000010]);
+  });
+
+  it("still fails on a 404 that is an HTML page", async () => {
+    await expect(vatAt(answering(404, "<html><body>Not Found</body></html>", "text/html"))).rejects.toMatchObject({ error: { kind: "api", service: "ANAF", status: 404 } });
+  });
+
+  it("still fails on a 404 that is JSON of another shape", async () => {
+    for (const body of ['{"message":"not found"}', '{"found":[],"notFound":[]}', '{"found":[{"date_generale":{}}],"notFound":[30000010]}', '{"found":[],"notFound":["x"]}', "[]", "null"]) {
+      await expect(vatAt(answering(404, body, "application/json"))).rejects.toMatchObject({ error: { kind: "api", service: "ANAF", status: 404 } });
+    }
+  });
+
+  it("still fails on a 404 with no body", async () => {
+    await expect(vatAt(answering(404, "", "application/json"))).rejects.toMatchObject({ error: { kind: "api", status: 404 } });
   });
 
   it("takes the time from the clock it is given, at the moment the answer arrives", async () => {
