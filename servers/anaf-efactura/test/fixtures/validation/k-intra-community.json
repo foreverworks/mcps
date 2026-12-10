@@ -1,0 +1,16 @@
+{
+  "case": "k-intra-community",
+  "recordedOn": "2026-12-10",
+  "endpoint": "https://webservicesp.anaf.ro/prod/FCTEL/rest/validare/FACT1",
+  "sha256": "f24591242997b07d151d6a5cfe71b542f478b5eba9c4b282e0265b182c7b9683",
+  "bytes": 4860,
+  "answer": {
+    "stare": "nok",
+    "trace_id": "4b6443b5-5ad3-441e-98a5-12d00bb0d0fd",
+    "Messages": [
+      {
+        "message": "tipAssert=E; codEroare=ERRIdentif; textEroare=nu a fost identificat cui cumparator"
+      }
+    ]
+  }
+}

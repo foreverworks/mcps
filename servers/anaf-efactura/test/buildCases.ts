@@ -201,4 +201,4 @@ export const identifiedVariant = (name: (typeof FOREIGN_BUYER_CASES)[number]) =>
  * fails once a recording exists, so the entry is then removed and the verdict
  * enforced like the others'.
  */
-export const PENDING_RECORDING = ["k-intra-community", "final-three-advances"] as const satisfies readonly BuildCase[];
+export const PENDING_RECORDING = [] as const satisfies readonly BuildCase[];

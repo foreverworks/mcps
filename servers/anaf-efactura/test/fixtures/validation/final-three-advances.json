@@ -1,0 +1,11 @@
+{
+  "case": "final-three-advances",
+  "recordedOn": "2026-12-10",
+  "endpoint": "https://webservicesp.anaf.ro/prod/FCTEL/rest/validare/FACT1",
+  "sha256": "97745f9f0d988199756bd952d87f57ea9764688a9d493964f1cf3d131331e428",
+  "bytes": 6783,
+  "answer": {
+    "stare": "ok",
+    "trace_id": "b9bf69d8-76ff-4e29-a623-46c2440c7b08"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "case": "k-intra-community.identified",
+  "recordedOn": "2026-12-10",
+  "endpoint": "https://webservicesp.anaf.ro/prod/FCTEL/rest/validare/FACT1",
+  "sha256": "09c3e8534152be9abb9c485aa2e6098b2dcade6f97c455bca8f3621d847cec17",
+  "bytes": 4908,
+  "answer": {
+    "stare": "ok",
+    "trace_id": "08778e67-102e-4535-b7d9-033634494849"
+  }
+}
