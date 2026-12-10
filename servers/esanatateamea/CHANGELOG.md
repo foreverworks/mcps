@@ -1,5 +1,11 @@
 # @foreverworks/mcp-esanatateamea
 
+## 0.2.1
+
+### Patch Changes
+
+- Published by this repository's release workflow itself, through npm's trusted publishing: npm shows which commit and run built the package, and no npm token is involved.
+
 ## 0.2.0
 
 ### Minor Changes

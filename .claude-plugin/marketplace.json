@@ -74,7 +74,7 @@
       "displayName": "eSănătateaMea",
       "source": "./plugins/esanatateamea",
       "description": "Read your Romanian health records: insurance, prescriptions, paid care, documents and appointments.",
-      "version": "0.2.0"
+      "version": "0.2.1"
     },
     {
       "name": "foreverworks-etoll",
@@ -95,7 +95,7 @@
       "displayName": "Granola",
       "source": "./plugins/granola",
       "description": "Read your Granola meetings, notes and transcripts from clients that cannot sign in to Granola.",
-      "version": "0.2.0"
+      "version": "0.2.1"
     },
     {
       "name": "foreverworks-home-assistant",
@@ -109,7 +109,7 @@
       "displayName": "Mobbin",
       "source": "./plugins/mobbin",
       "description": "Search Mobbin's library of app screens and flows from clients that cannot sign in to Mobbin.",
-      "version": "0.2.0"
+      "version": "0.2.1"
     },
     {
       "name": "foreverworks-notion",
