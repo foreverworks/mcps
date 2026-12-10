@@ -83,6 +83,19 @@ export const buildInput = {
   vat_exchange_rate: unsigned
     .optional()
     .describe("For an invoice not in RON, required: RON for one unit of its currency (bnr's rate); the VAT is then also stated in RON."),
+  /**
+   * The invoice's whole VAT in RON, as a decimal string ("15.91"), when your books already hold that figure. Left out, it
+   * is the VAT total converted once at `vat_exchange_rate`. Only for an invoice not in RON, and only within the rounding
+   * that converting each VAT rate separately can cause.
+   */
+  vat_in_ron: decimal
+    .optional()
+    .describe(
+      "Optional, only for an invoice not in RON: its whole VAT in RON, at most 2 decimals, when your books already hold that figure. " +
+        "A Romanian invoice in another currency also states its VAT in RON; left out, that is the VAT total converted once at vat_exchange_rate (still required). " +
+        "Give it when you convert and round each VAT rate separately, because that sum can come out 0.01 or so apart: the file then states your figure. " +
+        "One further off than that rounding explains is refused. Negative on an invoice that reverses an earlier one.",
+    ),
   notes: z.array(words(300)).max(20).default([]),
   buyer_reference: words(200).optional(),
   order_reference: words(200).optional(),
@@ -149,6 +162,7 @@ export const toDraft = (a: Omit<BuildArgs, "save_dir">): InvoiceDraft => ({
   typeCode: a.type_code,
   currency: a.currency,
   vatExchangeRate: a.vat_exchange_rate,
+  vatInRon: a.vat_in_ron,
   notes: a.notes,
   buyerReference: a.buyer_reference,
   orderReference: a.order_reference,

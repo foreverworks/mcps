@@ -169,6 +169,53 @@ describe("the draft, held to what ANAF would refuse", () => {
   });
 });
 
+describe("the VAT in RON, as the caller's books hold it (vat_in_ron, BT-111)", () => {
+  // 2.10 and 1.10 EUR at 4.9700 are 10.437 and 5.467 RON: 10.44 + 5.47 = 15.91 rate by rate, 15.90 converted once.
+  const lines = [
+    { name: "Adapter", quantity: "1", price: "10.00", vat_percent: "21" },
+    { name: "Printed manual", quantity: "1", price: "10.00", vat_percent: "11" },
+  ];
+  const base = { ...BUILD_CASES["ron-standard"], currency: "EUR", vat_exchange_rate: "4.9700", lines };
+  const problems = (over: Record<string, unknown>) => draftProblems(draftOf({ ...base, ...over }));
+  const ronVat = (xml: string) => [...xml.matchAll(/<cbc:TaxAmount currencyID="RON">([^<]*)</g)].map((m) => m[1]);
+
+  it("converts the total once when it is left out, and states the figure given otherwise, changing nothing else", () => {
+    const without = built(base);
+    const given = built({ ...base, vat_in_ron: "15.91" });
+    expect([without.totals.vatInRon, ronVat(without.xml)]).toEqual(["15.90", ["15.90"]]);
+    expect([given.totals.vatInRon, ronVat(given.xml)]).toEqual(["15.91", ["15.91"]]);
+    expect(given.xml).toBe(without.xml.replace('currencyID="RON">15.90<', 'currencyID="RON">15.91<'));
+    expect({ ...given.totals, vatInRon: undefined }).toEqual({ ...without.totals, vatInRon: undefined });
+    expect(built({ ...base, vat_in_ron: "15.90" }).xml).toBe(without.xml);
+  });
+
+  it("writes it with two decimals, and negative on an invoice that reverses an earlier one", () => {
+    expect(ronVat(built({ ...base, vat_in_ron: "15.9" }).xml)).toEqual(["15.90"]);
+    const reversed = { ...base, lines: lines.map((l) => ({ ...l, quantity: "-1" })) };
+    expect(ronVat(built({ ...reversed, vat_in_ron: "-15.91" }).xml)).toEqual(["-15.91"]);
+    expect(draftProblems(draftOf({ ...reversed, vat_in_ron: "15.91" }))).toEqual([expect.stringContaining("-15.90 RON")]);
+  });
+
+  it("takes what rounding each rate explains, on both sides, and refuses a ban more", () => {
+    for (const ok of ["15.89", "15.90", "15.91"]) expect(problems({ vat_in_ron: ok })).toEqual([]);
+    expect(problems({ vat_in_ron: "15.92" })).toEqual([
+      "vat_in_ron is 15.92, but the VAT of 3.20 EUR at 4.9700 is 15.90 RON; rounding each VAT rate separately explains a difference of at most 0.015",
+    ]);
+    expect(problems({ vat_in_ron: "15.88" })).toEqual([expect.stringContaining("at most 0.015")]);
+    // With no VAT there is nothing to round: the only figure is 0.
+    const exempt = { lines: [{ ...lines[0], vat_category: "Z", vat_percent: "0" }] };
+    expect(problems({ ...exempt, vat_in_ron: "0.00" })).toEqual([]);
+    expect(problems({ ...exempt, vat_in_ron: "0.01" })).toEqual([expect.stringContaining("at most 0.005")]);
+  });
+
+  it("refuses it on an invoice in RON, with more than two decimals, and without the exchange rate", () => {
+    expect(problems({ currency: "RON", vat_exchange_rate: undefined, vat_in_ron: "3.20" })).toEqual([expect.stringContaining("vat_in_ron is for an invoice in another currency")]);
+    expect(problems({ vat_in_ron: "15.905" })).toEqual([expect.stringContaining("at most 2 decimals, got 15.905")]);
+    expect(problems({ vat_exchange_rate: undefined, vat_in_ron: "15.91" })).toEqual([expect.stringContaining("give vat_exchange_rate")]);
+    expect(() => draftOf({ ...base, vat_in_ron: "15,91" })).toThrow();
+  });
+});
+
 describe("intra-community supply of goods (K)", () => {
   const base = BUILD_CASES["k-intra-community"];
   const problems = (over: Record<string, unknown>) => draftProblems(draftOf({ ...base, ...over }));

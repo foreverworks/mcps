@@ -419,7 +419,12 @@ ANAF would refuse:
   `cac:BillingReference` each, in the order given. Give one field or the other;
 - money: an amount due needs a due date or payment terms, a credit transfer
   the IBAN, and an invoice in another currency `vat_exchange_rate` (RON per
-  unit, from the [bnr](../bnr) server), because CIUS-RO states VAT in RON too;
+  unit, from the [bnr](../bnr) server), because CIUS-RO states VAT in RON too.
+  That figure is the VAT total converted once. If your books convert and round
+  each VAT rate separately, their sum can come out 0.01 or so apart: give yours as
+  `vat_in_ron` and the file states it. It is refused on an invoice in RON, with
+  more than two decimals, or further from the converted total than that rounding
+  explains (half a ban, 0.005 RON, per rate with VAT, and half for the total);
 - CIUS-RO's lengths and counts, and a number with at least one digit.
 
 The tests hold every built file to ANAF's own verdict on its exact bytes,
@@ -564,7 +569,7 @@ send the file to `validate_invoice` (or ANAF's validation service) before you
 file it. It writes invoices, not credit notes, with the limits listed under
 [Limitations](#limitations).
 
-Two cases a real invoicing app meets, as fields:
+Three cases a real invoicing app meets, as fields:
 
 ```ts
 // Goods sold to a VAT-registered company in another EU country (category K).
@@ -576,6 +581,19 @@ buildInvoice({
   delivery_date: "2026-10-07", // or invoice_period: { start, end }
   delivery_address: { street: "Lagerweg 12", city: "Berlin", county: "DE-BE", country: "DE" },
   lines: [{ name: "Hardware appliance", quantity: "6", price: "1250.00", vat_category: "K" }],
+});
+
+// Two VAT rates in euro, with the VAT in RON your books hold: 2.10 and 1.10 EUR at 4.9700 are
+// 10.44 and 5.47 RON, 15.91 together, while the total (3.20 EUR) converted once would be 15.90.
+buildInvoice({
+  // ...
+  currency: "EUR",
+  vat_exchange_rate: "4.9700",
+  vat_in_ron: "15.91", // leave it out and the file states 15.90
+  lines: [
+    { name: "Printed manual", quantity: "1", price: "10.00", vat_percent: "11" },
+    { name: "Adapter", quantity: "1", price: "10.00", vat_percent: "21" },
+  ],
 });
 
 // A final invoice that deducts three advances, each named as a preceding invoice.

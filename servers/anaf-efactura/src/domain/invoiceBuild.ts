@@ -2,14 +2,17 @@ import {
   AMOUNT_SCALE,
   cnp,
   compare,
+  type Decimal,
   documentTotal,
   type DocumentTotal,
   formatDecimal,
   iban,
   lineAmount,
   mul,
+  placesOf,
   round,
   romanianCif,
+  sub,
   toDecimal,
   ZERO,
 } from "@foreverworks/mcp-kit";
@@ -120,8 +123,13 @@ export type InvoiceDraft = {
   readonly dueDate?: string | undefined;
   readonly typeCode: string;
   readonly currency: string;
-  /** RON for one unit of `currency`, required when it is not RON: the VAT in RON (BT-111) is the VAT total at this rate. */
+  /** RON for one unit of `currency`, required when it is not RON: the VAT in RON (BT-111) is the VAT total at this rate, unless `vatInRon` states it. */
   readonly vatExchangeRate?: string | undefined;
+  /**
+   * The invoice's whole VAT in RON (BT-111), for a caller whose books already hold it: converting and rounding each VAT
+   * rate by itself can add up to a ban more or less than converting the total once, and the file must say what is declared.
+   */
+  readonly vatInRon?: string | undefined;
   readonly notes: readonly string[];
   readonly buyerReference?: string | undefined;
   readonly orderReference?: string | undefined;
@@ -142,7 +150,7 @@ export type InvoiceDraft = {
   readonly exemptions: readonly BuildExemption[];
 };
 
-/** What a built invoice adds up to: the kit's total, and the VAT in RON when the invoice is in another currency. */
+/** What a built invoice adds up to: the kit's total, and the VAT in RON (as given, or converted) when the invoice is in another currency. */
 export type BuiltTotals = DocumentTotal & { readonly vatInRon?: string };
 
 // --- normalising what a person writes ----------------------------------------
@@ -352,6 +360,33 @@ const paymentProblems = (d: InvoiceDraft, total: DocumentTotal): readonly string
   ];
 };
 
+/** The VAT total at the exchange rate, converted once and rounded to the ban. */
+const convertedVat = (total: DocumentTotal, rate: string): Decimal => round(mul(toDecimal(total.vat), toDecimal(rate)), AMOUNT_SCALE, "half-up");
+
+/**
+ * How far a stated VAT in RON may be from the converted total: converting each rate's VAT by itself rounds off at most
+ * half a ban per rate, and converting the total rounds off at most another half. A rate whose VAT is 0 rounds nothing.
+ */
+const ronTolerance = (total: DocumentTotal): Decimal => ({
+  units: 5n * BigInt(total.byRate.filter((r) => compare(toDecimal(r.vat), ZERO) !== 0).length + 1),
+  scale: AMOUNT_SCALE + 1,
+});
+
+/** A stated VAT in RON is the same VAT in another currency, not a second figure: it must be one the exchange rate can give. */
+const vatInRonProblems = (d: InvoiceDraft, total: DocumentTotal): readonly string[] => {
+  if (d.vatInRon === undefined || d.vatExchangeRate === undefined || d.currency === "RON") return [];
+  const converted = convertedVat(total, d.vatExchangeRate);
+  const off = sub(toDecimal(d.vatInRon), converted);
+  const distance = compare(off, ZERO) < 0 ? sub(ZERO, off) : off;
+  const tolerance = ronTolerance(total);
+  return compare(distance, tolerance) <= 0
+    ? []
+    : [
+        `vat_in_ron is ${d.vatInRon}, but the VAT of ${total.vat} ${d.currency} at ${d.vatExchangeRate} is ${formatDecimal(converted)} RON; ` +
+          `rounding each VAT rate separately explains a difference of at most ${formatDecimal(tolerance)}`,
+      ];
+};
+
 /** Every reason the draft would be refused, all at once rather than one per round trip. Empty when it can be built. */
 export const draftProblems = (d: InvoiceDraft): readonly string[] => {
   const lines = d.lines.flatMap(lineProblems);
@@ -367,6 +402,8 @@ export const draftProblems = (d: InvoiceDraft): readonly string[] => {
       ? [`an invoice in ${d.currency} states its VAT in RON too (BR-RO-030): give vat_exchange_rate, RON for one ${d.currency} (bnr's rate gives it)`]
       : []),
     ...(d.currency === "RON" && d.vatExchangeRate !== undefined ? ["vat_exchange_rate is for an invoice in another currency; this one is in RON"] : []),
+    ...(d.currency === "RON" && d.vatInRon !== undefined ? ["vat_in_ron is for an invoice in another currency; this one is in RON, so its VAT already is"] : []),
+    ...(d.vatInRon !== undefined && placesOf(d.vatInRon) > AMOUNT_SCALE ? [`vat_in_ron is an amount of money, so it has at most ${AMOUNT_SCALE} decimals, got ${d.vatInRon}`] : []),
     ...(d.notes.length > MAX.notes ? [`${d.notes.length} notes; CIUS-RO takes at most ${MAX.notes}`] : []),
     ...d.notes.flatMap((n, i) => tooLong(`note ${i + 1}`, n, MAX.note)),
     ...tooLong("buyer_reference", d.buyerReference, MAX.reference),
@@ -378,21 +415,21 @@ export const draftProblems = (d: InvoiceDraft): readonly string[] => {
     ...partyProblems("the buyer", d.buyer),
     ...(d.buyer.legalForm !== undefined ? ["legal_form is the seller's only (UBL-CR-244)"] : []),
     ...lines,
-    ...(lines.length > 0 || d.lines.length === 0 ? [] : [...vatProblems(d), ...paymentProblems(d, invoiceTotals(d))]),
+    ...(lines.length > 0 || d.lines.length === 0 ? [] : [...vatProblems(d), ...paymentProblems(d, invoiceTotals(d)), ...vatInRonProblems(d, invoiceTotals(d))]),
   ];
 };
 
 // --- totals --------------------------------------------------------------------
 
-/** The kit's documentTotal over the lines (net prices, grouped by category and rate), and the VAT in RON at the given rate. */
+/** The kit's documentTotal over the lines (net prices, grouped by category and rate), and the VAT in RON: the figure given, else the total at the given rate. */
 export const invoiceTotals = (d: InvoiceDraft): BuiltTotals => {
   const total = documentTotal(
     d.lines.map((l) => ({ price: l.price, quantity: l.quantity, vatPercentage: l.vatPercent, vatCategory: l.vatCategory })),
     d.currency,
   );
-  return d.vatExchangeRate === undefined
-    ? total
-    : { ...total, vatInRon: formatDecimal(round(mul(toDecimal(total.vat), toDecimal(d.vatExchangeRate)), AMOUNT_SCALE, "half-up")) };
+  if (d.vatExchangeRate === undefined) return total;
+  const inRon = d.vatInRon === undefined ? convertedVat(total, d.vatExchangeRate) : round(toDecimal(d.vatInRon), AMOUNT_SCALE, "half-up");
+  return { ...total, vatInRon: formatDecimal(inRon) };
 };
 
 // --- UBL -----------------------------------------------------------------------

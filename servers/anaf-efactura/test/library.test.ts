@@ -174,6 +174,25 @@ describe("the invoice builder", () => {
     expect(out.totals.vatInRon).toBe("0.00");
   });
 
+  it("states the VAT in RON the caller's books hold, in the file and in the totals", () => {
+    const input: BuildInvoiceInput = {
+      ...BUILD_CASES["ron-standard"],
+      currency: "EUR",
+      vat_exchange_rate: "4.9700",
+      vat_in_ron: "15.91",
+      lines: [
+        { name: "Adapter", quantity: "1", price: "10.00", vat_percent: "21" },
+        { name: "Printed manual", quantity: "1", price: "10.00", vat_percent: "11" },
+      ],
+    };
+    const out = buildInvoice(input);
+    expect(out.totals).toMatchObject({ vat: "3.20", vatInRon: "15.91" });
+    const reading = viewInvoiceXml(out.xml);
+    if (reading.kind !== "view") throw new Error(reading.why);
+    expect(reading.view.vat?.totalInTaxCurrency).toEqual({ amount: "15.91", currency: "RON" });
+    expect(refused(() => buildInvoice({ ...input, vat_in_ron: "16.00" }))?.message).toContain("vat_in_ron is 16.00");
+  });
+
   it("names every problem at once in a tagged input error", () => {
     const bad = { ...BUILD_CASES["ron-standard"], number: "NO-DIGIT-X", seller: { ...BUILD_CASES["ron-standard"].seller, vat_id: "RO92345673" } };
     const error = refused(() => buildInvoice(bad));
