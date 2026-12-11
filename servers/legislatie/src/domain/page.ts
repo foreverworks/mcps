@@ -126,7 +126,7 @@ const followedByIssuer = (siblings: readonly ChildNode[], node: Element): boolea
 };
 
 /** The text a titled element writes before its first block: the name of a division that is marked up as a point. */
-const leadingText = (children: readonly ChildNode[]): string => {
+const textBeforeFirstBlock = (children: readonly ChildNode[]): string => {
   const first = children.findIndex((child) => isTag(child) && !isPlaceholder(child) && classesOf(child).some((name) => /^S_[A-Z]{3}$/.test(name) && name !== "S_LGI"));
   return collapse((first < 0 ? children : children.slice(0, first)).map((child) => (isTag(child) && isPlaceholder(child) ? "" : textOf(child))).join(" "));
 };
@@ -188,7 +188,7 @@ export const parseDocument = (html: string, docId: number): LegalDocument => {
     const den = childWithClass(node, `${name}_DEN`);
     let named = den === undefined ? "" : textOf(den);
     let rest: readonly ChildNode[] = children;
-    if (named === "" && !(name in KIND_BY_CLASS)) named = leadingText(children);
+    if (named === "" && !(name in KIND_BY_CLASS)) named = textBeforeFirstBlock(children);
     if (named === "") {
       const found = takeHeading(children, false);
       if (found !== undefined) {
