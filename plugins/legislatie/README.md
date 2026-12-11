@@ -12,6 +12,9 @@ Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/)
 - "Give me the outline of the Codul fiscal: its titles, and where each starts."
 - "Find Law 227/2015 and tell me which versions of it the portal has."
 - "Search the laws on personal data protection and read the first article of the main one."
+- "What do the Normele metodologice say about art. 25 of the Codul fiscal?" (points 13 and the others that apply it)
+- "Read point 13 of title II of the norms, and annex 6 to them."
+- "Export the whole Codul fiscal, article by article, so I can index it."
 
 ## What it can change
 
