@@ -8,7 +8,9 @@
  *
  * health; the codes; the outline of the Codul fiscal and its consolidations;
  * the first two articles of it, with their path and amendment notes; a search
- * inside it; and a day before every consolidation, which must be refused. The
+ * inside it; a point of the Normele metodologice by title and number, the points
+ * applying an article, a search that finds points, an annex; the whole code
+ * exported page by page; and a day before every consolidation, which must be refused. The
  * portal refuses some networks: from one of those, health fails and says so.
  */
 import { connectSmoke, toolJson } from "@foreverworks/mcp-kit";
@@ -47,6 +49,40 @@ const main = async (): Promise<void> => {
 
   const found = await call("search_in_act", { act: "cod-fiscal", query: "cota de TVA", limit: 5 });
   check(found.ok === true && found.count > 0, `searching inside the code finds ${found.count} articles`);
+
+  const points = await call("read_points", { act: "norme-cod-fiscal", division: "Titlul II", points: "13" });
+  check(points.ok === true && points.points?.[0]?.number === "13" && (points.points[0].text ?? "").length > 40, "point 13 of title II of the Normele metodologice is read");
+  const applying = await call("read_points", { act: "norme-cod-fiscal", article: "25", notes: false });
+  check(applying.ok === true && applying.count > 0 && /art\. 25/.test(applying.points?.[0]?.applies_to ?? ""), `${applying.count} norms points apply art. 25 of the code`);
+
+  const normsFound = await call("search_in_act", { act: "norme-cod-fiscal", query: "cheltuieli reclama publicitate", limit: 5 });
+  check(normsFound.ok === true && normsFound.hits?.some((h: { kind: string }) => h.kind === "point"), "searching the norms finds points");
+
+  const normsOutline = await call("act_outline", { act: "norme-cod-fiscal" });
+  const firstAnnex = normsOutline.annexes?.[0];
+  check(firstAnnex !== undefined, `the norms list ${normsOutline.annexes_total ?? 0} annexes`);
+  if (firstAnnex !== undefined) {
+    const annex = await call("read_annex", { act: "norme-cod-fiscal", annex: String(firstAnnex.index) });
+    check(annex.ok === true && annex.annex?.label === firstAnnex.label && (annex.text ?? "").length > 100, `annex ${firstAnnex.index} (${firstAnnex.label}) is read`);
+  }
+
+  let cursor: string | undefined;
+  let exported = 0;
+  let pages = 0;
+  let consolidated: string | undefined;
+  do {
+    const page = await call("export_act", { act: "cod-fiscal", notes: false, ...(cursor === undefined ? {} : { cursor }) });
+    if (page.ok !== true) {
+      check(false, `export_act page ${pages + 1}: ${JSON.stringify(page.error ?? page).slice(0, 200)}`);
+      break;
+    }
+    consolidated ??= page.consolidated_on;
+    check(page.consolidated_on === consolidated, `export page ${pages + 1} reads the same consolidation`);
+    exported += (page.items ?? []).filter((item: { kind: string; offset: number }) => item.kind === "article" && item.offset === 0).length;
+    pages++;
+    cursor = page.next_cursor;
+  } while (cursor !== undefined && pages < 200);
+  check(exported === outline.article_count, `export_act carries all ${exported} articles of the code in ${pages} pages`);
 
   const early = await call("act_outline", { act: "cod-fiscal", as_of: "1990-01-01" });
   check(early.error?.kind === "not_found", "a day before every consolidation is refused");
