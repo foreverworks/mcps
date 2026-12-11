@@ -15,7 +15,7 @@ Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/)
 
 ## What it can change
 
-All 8 of its tools only read, so it cannot change anything.
+All 9 of its tools only read, so it cannot change anything.
 
 ## Install
 

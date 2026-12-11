@@ -16,7 +16,7 @@ type Sent = { readonly at: number; readonly url: string; readonly method: string
 type Reply = { readonly status?: number; readonly body?: string; readonly headers?: Readonly<Record<string, string>> } | Error;
 
 /** A portal that answers from `reply` and records what it was sent, on a clock that sleep moves. */
-const harness = (reply: (sent: Sent, n: number) => Reply) => {
+const harness = (reply: (sent: Sent, n: number) => Reply, options: { readonly base?: string; readonly headers?: Readonly<Record<string, string>> } = {}) => {
   let clock = 1_000_000;
   const sent: Sent[] = [];
   const slept: number[] = [];
@@ -34,6 +34,7 @@ const harness = (reply: (sent: Sent, n: number) => Reply) => {
     return new Response(answer.body ?? "", { status: answer.status ?? 200, headers: answer.headers ?? {} });
   }) as typeof fetch;
   const portal = makePortal(() => clock, {
+    ...options,
     fetch: fetchStub,
     version: "9.9.9",
     random: () => 0,
@@ -282,3 +283,16 @@ describe("ping", () => {
     expect(await kindOf(() => h.portal.ping())).toMatchObject({ kind: "api", status: 503 });
   });
 });
+
+describe("an egress proxy in front of the portal", () => {
+  it("sends every request to the proxy's base with the portal's paths, and the proxy's token beside the User-Agent", async () => {
+    const h = harness((sent) => (sent.url.includes("/apiws/") ? { body: fixture("token.xml") } : { body: "<html><body>page</body></html>" }), {
+      base: "https://proxy.example.org/legis",
+      headers: { authorization: "Bearer t0ken" },
+    });
+    await h.portal.page(171282);
+    expect(h.sent[0]?.url).toBe("https://proxy.example.org/legis/Public/DetaliiDocument/171282");
+    expect(h.sent[0]?.headers).toMatchObject({ authorization: "Bearer t0ken", "user-agent": userAgent("9.9.9") });
+  });
+});
+

@@ -18,7 +18,8 @@ import {
   selectPoints,
 } from "../src/domain/parts.js";
 import { appliesTo, articlesNamed, pointNumber } from "../src/domain/points.js";
-import { ANNEX_WINDOW, countScorer, searchableParts, searchParts } from "../src/domain/searchParts.js";
+import { fold, searchDocument } from "../src/domain/search.js";
+import { ANNEX_WINDOW, searchableParts } from "../src/domain/searchParts.js";
 import type { LegalDocument, Point } from "../src/domain/types.js";
 import { failureOf, pageOf, parsedFixture } from "./support.js";
 
@@ -34,7 +35,7 @@ const pointAt = (doc: LegalDocument, title: string, number: string): Point => {
 };
 
 const query = (parts: Partial<PointQuery>): PointQuery => ({ division: [], spec: undefined, article: undefined, ...parts });
-const roomy = { maxPoints: 50, maxChars: 60_000 };
+const roomy = { maxPoints: 50, maxChars: 60_000, notes: false };
 
 describe("the points of the Normele metodologice", () => {
   it("reads every point, in order, with the divisions that hold it, and no article", () => {
@@ -204,17 +205,29 @@ describe("choosing points", () => {
   });
 
   it("stops at the limits, cuts a point that alone is too long, and says what to ask next as positions", () => {
-    const byCount = selectPoints(norms, query({ division: parseDivisionPath("Titlul II") }), { maxPoints: 2, maxChars: 60_000 });
+    const byCount = selectPoints(norms, query({ division: parseDivisionPath("Titlul II") }), { maxPoints: 2, maxChars: 60_000, notes: false });
     expect(byCount.picked.map((p) => p.point.number)).toEqual(["1", "4^1"]);
     expect(byCount).toMatchObject({ truncated: true, next: "#6-#10" });
     const long = pointAt(norms, "Titlul II", "13");
-    const cut = selectPoints(norms, query({ division: parseDivisionPath("Titlul II"), spec: parsePointSpec("13-14") }), { maxPoints: 50, maxChars: 500 });
+    const cut = selectPoints(norms, query({ division: parseDivisionPath("Titlul II"), spec: parsePointSpec("13-14") }), { maxPoints: 50, maxChars: 500, notes: false });
     expect(cut.picked).toHaveLength(1);
     expect(cut.picked[0]?.cut).toBe(true);
     expect(cut.picked[0]?.point.text.length).toBeLessThanOrEqual(500);
     expect(long.text.startsWith(cut.picked[0]?.point.text ?? "x")).toBe(true);
     // The cut point is not done: the next request starts with it.
     expect(cut.next).toBe("#6-#7");
+  });
+
+  it("counts a point's notes against the limit when they are sent, as read_articles does", () => {
+    const noted = norms.points.find((point) => point.notes.length > 0 && point.notes.join("").length > 20);
+    if (noted === undefined) throw new Error("the norms have a point with notes");
+    const spec = query({ spec: parsePointSpec(`#${noted.ordinal + 1}`) });
+    const room = noted.text.length + 5;
+    expect(selectPoints(norms, spec, { maxPoints: 50, maxChars: room, notes: false }).picked[0]?.cut).toBe(false);
+    const counted = selectPoints(norms, spec, { maxPoints: 50, maxChars: room, notes: true }).picked[0];
+    expect(counted?.cut).toBe(true);
+    expect(counted?.point.text).toBe(noted.text);
+    expect(counted?.point.notes.length ?? 0).toBeLessThan(noted.notes.length);
   });
 
   it("counts each division's points by the labels around it", () => {
@@ -244,11 +257,12 @@ describe("annexes", () => {
     expect(procedure.annexes[1]?.notes.length).toBeGreaterThan(0);
   });
 
-  it("reads a table one row a line, its cells joined", () => {
+  it("reads a table as a Markdown table, one row a line", () => {
     const lines = norms.annexes[0]?.text.split("\n") ?? [];
     expect(lines[0]).toBe("CRITERII");
-    expect(lines.filter((line) => line.includes(" | ")).length).toBeGreaterThan(5);
-    expect(lines).toContain("1. | SEDIU");
+    expect(lines.filter((line) => line.startsWith("| ")).length).toBeGreaterThan(5);
+    expect(lines).toContain("| 1. | SEDIU |");
+    expect(lines[lines.indexOf("| 1. | SEDIU |") + 1]).toBe("| --- | --- |");
   });
 
   it("finds an annex by its number, its label inside a division, or the preamble", () => {
@@ -275,23 +289,25 @@ describe("annexes", () => {
 });
 
 describe("searching what is not an article", () => {
+  const search = (doc: LegalDocument, words: string, limit: number) => searchDocument(doc, words, limit).hits;
+
   it("finds points by every word of the query, diacritics ignored, with their place and an excerpt", () => {
-    const hits = searchParts(norms, "cheltuieli reclama publicitate", 5);
+    const hits = search(norms, "cheltuieli reclama publicitate", 5);
     expect(hits[0]?.place).toMatchObject({ kind: "point", number: "13", position: 6, path: ["Titlul II", "Capitolul II", "Secţiunea a 5-a"] });
     expect(hits[0]?.excerpt).toContain("reclamă");
-    expect(searchParts(norms, "cuvantcareniciodatanuapare", 5)).toEqual([]);
+    expect(search(norms, "cuvantcareniciodatanuapare", 5)).toEqual([]);
   });
 
   it("finds an annex window and names the offset read_annex takes", () => {
-    const hits = searchParts(norms, "sediul profesional al avocatului", 5);
+    const hits = search(norms, "sediul profesional al avocatului", 10);
     const annex = hits.find((hit) => hit.place.kind === "annex");
     expect(annex?.place).toMatchObject({ kind: "annex", annex: 1, label: "Anexa nr. 6", path: ["Titlul VII"] });
     const offset = annex?.place.kind === "annex" ? annex.place.offset : -1;
-    expect(norms.annexes[0]?.text.slice(offset, offset + ANNEX_WINDOW)).toContain("sediul profesional al avocatului");
+    expect(fold(norms.annexes[0]?.text.slice(offset, offset + ANNEX_WINDOW) ?? "")).toContain("sediul profesional al avocatului");
   });
 
   it("cuts an annex into windows of whole lines, each starting where its offset says", () => {
-    const long = { ...norms, points: [], annexes: [{ label: "Anexa", name: "", notes: [], path: [], text: Array.from({ length: 400 }, (_, i) => `rândul ${i} ${"x".repeat(40)}`).join("\n") }] };
+    const long = { ...norms, articles: [], points: [], annexes: [{ label: "Anexa", name: "", notes: [], path: [], text: Array.from({ length: 400 }, (_, i) => `rândul ${i} ${"x".repeat(40)}`).join("\n") }] };
     const windows = searchableParts(long);
     expect(windows.length).toBeGreaterThan(5);
     for (const window of windows) {
@@ -300,16 +316,14 @@ describe("searching what is not an article", () => {
       expect(window.text.length).toBeLessThanOrEqual(ANNEX_WINDOW + 60);
     }
     // One hit per annex, however many windows match.
-    expect(searchParts(long, "randul", 10)).toHaveLength(1);
+    expect(search(long, "randul", 10)).toHaveLength(1);
   });
 
-  it("ranks with the scorer it is given", () => {
-    const reversed = searchParts(norms, "codul fiscal", 3, (fields, words) => {
-      const score = countScorer(fields, words);
-      return score === undefined ? undefined : -fields.text.length;
-    });
-    const lengths = reversed.flatMap((hit) => (hit.place.kind === "point" ? [norms.points[hit.place.position - 1]?.text.length ?? 0] : []));
-    expect(lengths.length).toBeGreaterThan(1);
-    expect([...lengths].sort((a, b) => a - b)).toEqual(lengths);
+  it("ranks points and articles in one index: a query only the norms answer returns points, an article query still finds articles", () => {
+    const mixed = { ...norms, articles: fiscal.articles };
+    const pointsOnly = search(mixed, "cheltuieli reclama publicitate", 10);
+    expect(pointsOnly.some((hit) => hit.place.kind === "point")).toBe(true);
+    const residence = search(mixed, "persoana juridica straina locul conducerii efective", 5);
+    expect(residence[0]?.place).toMatchObject({ kind: "article", number: "8^1" });
   });
 });

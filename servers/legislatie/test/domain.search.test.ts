@@ -2,11 +2,13 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { fold, searchDocument, stem } from "../src/domain/search.js";
+import { fold, type Hit, searchDocument, stem } from "../src/domain/search.js";
 import type { LegalDocument } from "../src/domain/types.js";
 import { documentOf, failureOf, parsedFixture } from "./support.js";
 
-const search = (doc: LegalDocument, query: string, limit: number) => searchDocument(doc, query, limit).hits;
+/** The hits with their place's fields on top (number, heading ...), as the article tests read them. */
+const flat = (hits: readonly Hit[]) => hits.map((hit) => ({ ...hit, ...(hit.place.kind === "article" ? hit.place : { number: undefined }) }));
+const search = (doc: LegalDocument, query: string, limit: number) => flat(searchDocument(doc, query, limit).hits);
 
 describe("fold", () => {
   it("lower-cases and removes diacritics", () => {
@@ -41,7 +43,8 @@ describe("searchDocument over a real act", () => {
 
   it("finds the articles that hold every word, in the text, whatever the diacritics and case", () => {
     const hits = search(fiscal, "PERSOANA JURIDICA STRAINA", 10);
-    expect(hits.map((hit) => hit.number)).toEqual(["8^1"]);
+    // Two annexes of the code hold the words too; they rank after the article.
+    expect(hits.map((hit) => hit.place.kind === "article" ? hit.number : hit.place.kind)).toEqual(["8^1", "annex", "annex"]);
     expect(hits[0]).toMatchObject({ label: "Articolul 8^1", heading: "Locul conducerii efective în România al unei persoane juridice străine", path: ["Titlul I", "Capitolul III"] });
   });
 
@@ -202,7 +205,7 @@ const vatTitle = (): LegalDocument => {
   return documentOf(file.articles);
 };
 
-const numbers = (doc: LegalDocument, query: string, limit = 10): string[] => search(doc, query, limit).map((hit) => hit.number);
+const numbers = (doc: LegalDocument, query: string, limit = 10): string[] => search(doc, query, limit).map((hit) => hit.number ?? hit.place.kind);
 
 describe("ranking over the VAT title of the Codul fiscal", () => {
   const vat = vatTitle();
@@ -359,15 +362,15 @@ describe("the partial answer", () => {
   it("falls back to the articles that hold most words of a query of three or more, best first, and says so", () => {
     const result = searchDocument(doc, "taxa timbru zmeura", 10);
     expect(result.partial).toBe(true);
-    expect(result.hits.map((hit) => hit.number).sort()).toEqual(["1", "3"]);
+    expect(flat(result.hits).map((hit) => hit.number).sort()).toEqual(["1", "3"]);
     // Four words: an article must hold three of them.
-    expect(searchDocument(doc, "taxa timbru penalitatea zmeura", 10)).toMatchObject({ partial: true, hits: [{ number: "3" }] });
+    expect(searchDocument(doc, "taxa timbru penalitatea zmeura", 10)).toMatchObject({ partial: true, hits: [{ place: { number: "3" } }] });
   });
 
   it("finds an article that holds two of three words", () => {
     const result = searchDocument(doc, "penalitatea calculează zmeura", 10);
     expect(result.partial).toBe(true);
-    expect(result.hits.map((hit) => hit.number)).toEqual(["2"]);
+    expect(flat(result.hits).map((hit) => hit.number)).toEqual(["2"]);
   });
 
   it("answers nothing, not partial, when too few words are held", () => {

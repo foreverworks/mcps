@@ -1,10 +1,16 @@
 import { fail, inputError } from "./errors.js";
-import type { Article, LegalDocument } from "./types.js";
+import { type PartPlace, searchableParts } from "./searchParts.js";
+import type { LegalDocument } from "./types.js";
 
-/** One article that matches, with a short excerpt around the best match. */
-export type Hit = { readonly number: string; readonly label: string; readonly heading: string; readonly path: readonly string[]; readonly excerpt: string; readonly score: number };
+/** Where a hit is, as the readers take it: an article by number, a point or passage by position, an annex window by offset. */
+export type Place =
+  | { readonly kind: "article"; readonly number: string; readonly label: string; readonly heading: string; readonly path: readonly string[] }
+  | PartPlace;
 
-/** What a search finds. `partial` is true when no article holds every word of the query and the hits are the ones that hold most of them. */
+/** One part of the act that matches, with a short excerpt around the best match. */
+export type Hit = { readonly place: Place; readonly excerpt: string; readonly score: number };
+
+/** What a search finds. `partial` is true when no part holds every word of the query and the hits are the ones that hold most of them. */
 export type SearchResult = { readonly hits: readonly Hit[]; readonly partial: boolean };
 
 /** Text folded for matching: lower case, diacritics removed (ş and ș, ţ and ț alike), whitespace collapsed. */
@@ -38,8 +44,13 @@ const foldWithMap = (text: string): { readonly folded: string; readonly origins:
 };
 
 /*
- * How an article is scored
- * ------------------------
+ * How a part is scored
+ * --------------------
+ * The act is searched as one collection of parts: every article, every point and passage of text outside the
+ * articles (the Normele metodologice), and every annex a window of about 3,000 characters at a time
+ * (searchParts.ts). They share one index, so a point and an article are ranked alike. Below, "article" means any
+ * of these parts.
+ *
  * A query is folded and split into words; words that carry no meaning of their own ("de", "pentru") are dropped
  * unless nothing else is left. Each word is looked for in three ways, strongest first: the same word, a word with
  * the same Romanian stem ("cota", "cotele", "cotei"), a longer word that starts with it ("impozitare" for
@@ -106,10 +117,26 @@ export const stem = (word: string): string => {
   return word;
 };
 
+/** A part as the index sees it: its place, and the fields that are matched. */
+type Unit = { readonly place: Place; readonly heading: string; readonly text: string; readonly notes: string };
+
+const unitsOf = (doc: LegalDocument): readonly Unit[] => [
+  ...doc.articles.map(
+    (article): Unit => ({
+      place: { kind: "article", number: article.number, label: article.label, heading: article.heading, path: article.path },
+      heading: article.heading,
+      text: article.text,
+      notes: article.notes.join("\n"),
+    }),
+  ),
+  ...searchableParts(doc),
+];
+
 /** Where a word stands in the articles: for each article that holds it, in article order, its text positions and how often the heading and the notes hold it. */
 type Postings = { readonly articles: number[]; readonly positions: number[][]; readonly heading: number[]; readonly notes: number[] };
 
 type Index = {
+  readonly units: readonly Unit[];
   readonly count: number;
   /** Words of each article's text. */
   readonly lengths: readonly number[];
@@ -134,7 +161,8 @@ const buildIndex = (doc: LegalDocument): Index => {
     }
     return { postings, at: postings.articles.length - 1 };
   };
-  doc.articles.forEach((article, number) => {
+  const units = unitsOf(doc);
+  units.forEach((article, number) => {
     const text = positioned(article.text);
     lengths.push(text.tokens.length);
     text.tokens.forEach((token, i) => {
@@ -145,7 +173,7 @@ const buildIndex = (doc: LegalDocument): Index => {
       const { postings, at } = postingsOf(token, number);
       postings.heading[at] = (postings.heading[at] ?? 0) + 1;
     }
-    for (const token of tokensOf(article.notes.join(" "))) {
+    for (const token of tokensOf(article.notes)) {
       const { postings, at } = postingsOf(token, number);
       postings.notes[at] = (postings.notes[at] ?? 0) + 1;
     }
@@ -158,7 +186,7 @@ const buildIndex = (doc: LegalDocument): Index => {
     else group.push(token);
   }
   const total = lengths.reduce((sum, length) => sum + length, 0);
-  return { count: doc.articles.length, lengths, average: lengths.length === 0 ? 1 : Math.max(1, total / lengths.length), vocabulary, byStem };
+  return { units, count: units.length, lengths, average: lengths.length === 0 ? 1 : Math.max(1, total / lengths.length), vocabulary, byStem };
 };
 
 const indexOf = (doc: LegalDocument): Index => {
@@ -248,9 +276,9 @@ const smallestWindow = (places: readonly (readonly number[])[]): { readonly star
   return best;
 };
 
-type Scored = { readonly article: Article; readonly score: number; readonly window: { readonly start: number; readonly end: number } | undefined };
+type Scored = { readonly article: Unit; readonly score: number; readonly window: { readonly start: number; readonly end: number } | undefined };
 
-const scoreArticle = (index: Index, article: Article, at: number, terms: readonly Term[]): Scored => {
+const scoreArticle = (index: Index, article: Unit, at: number, terms: readonly Term[]): Scored => {
   const length = index.lengths[at] ?? 0;
   const norm = 1 - B + (B * length) / index.average;
   let score = 0;
@@ -309,7 +337,7 @@ const locate = (source: string, wanted: (token: string, position: number) => boo
 };
 
 /** The text around the best match in the article's text: where the words stand together, else the rarest word; else the first match in its notes; the start of the text when only the heading holds a word. */
-const excerptOf = (article: Article, terms: readonly Term[], at: number, window: Scored["window"]): string => {
+const excerptOf = (article: Unit, terms: readonly Term[], at: number, window: Scored["window"]): string => {
   const present = terms.filter((term) => term.found.has(at));
   const rarest = [...present].sort((a, b) => b.idf - a.idf)[0];
   const inText =
@@ -320,15 +348,16 @@ const excerptOf = (article: Article, terms: readonly Term[], at: number, window:
         : locate(article.text, (token) => rarest.tokens.has(token));
   const anyText = inText ?? locate(article.text, (token) => present.some((term) => term.tokens.has(token)));
   if (anyText !== undefined) return windowAround(article.text, anyText);
-  const notes = article.notes.join("\n");
+  const notes = article.notes;
   const inNotes = locate(notes, (token) => present.some((term) => term.tokens.has(token)));
   if (inNotes !== undefined) return windowAround(notes, inNotes);
   return windowAround(article.text === "" ? article.heading : article.text, 0);
 };
 
 /**
- * The articles holding every word of the query (folded, with the endings of Romanian forgiven), best first, at
- * most `limit`; when none does and the query has three words or more, the ones holding most of them, with `partial`.
+ * The parts holding every word of the query (folded, with the endings of Romanian forgiven), best first, at most
+ * `limit`, one window per annex; when none does and the query has three words or more, the ones holding most of
+ * them, with `partial`.
  */
 export const searchDocument = (doc: LegalDocument, query: string, limit: number): SearchResult => {
   const words = wordsOf(query);
@@ -345,18 +374,21 @@ export const searchDocument = (doc: LegalDocument, query: string, limit: number)
     partial = candidates.length > 0;
   }
   const scored = candidates.flatMap((at): (Scored & { readonly at: number })[] => {
-    const article = doc.articles[at];
-    return article === undefined ? [] : [{ ...scoreArticle(index, article, at, terms), at }];
+    const unit = index.units[at];
+    return unit === undefined ? [] : [{ ...scoreArticle(index, unit, at, terms), at }];
   });
-  // Best score first; the document's own order breaks a tie.
-  scored.sort((a, b) => b.score - a.score || a.article.ordinal - b.article.ordinal);
-  const hits = scored.slice(0, Math.max(0, limit)).map(({ article, score, window, at }) => ({
-    number: article.number,
-    label: article.label,
-    heading: article.heading,
-    path: article.path,
-    excerpt: excerptOf(article, terms, at, window),
-    score,
-  }));
+  // Best score first; the index's order (articles, then points, then annexes, each in document order) breaks a tie.
+  scored.sort((a, b) => b.score - a.score || a.at - b.at);
+  const annexesSeen = new Set<number>();
+  const hits: Hit[] = [];
+  for (const { article, score, window, at } of scored) {
+    if (hits.length >= Math.max(0, limit)) break;
+    const { place } = article;
+    if (place.kind === "annex") {
+      if (annexesSeen.has(place.annex)) continue;
+      annexesSeen.add(place.annex);
+    }
+    hits.push({ place, excerpt: excerptOf(article, terms, at, window), score });
+  }
   return { hits, partial };
 };

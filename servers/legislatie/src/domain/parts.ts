@@ -110,7 +110,26 @@ export type PointSelection = {
   readonly next: string | undefined;
 };
 
-export type PointLimits = { readonly maxPoints: number; readonly maxChars: number };
+/** What one selection carries at most; the notes count against `maxChars` when they are sent (`notes`), as read_articles counts them. */
+export type PointLimits = { readonly maxPoints: number; readonly maxChars: number; readonly notes: boolean };
+
+/** The size a point counts for against the character limit: its text, and its notes when they are sent. */
+const pointSize = (point: Point, withNotes: boolean): number => point.text.length + (withNotes ? point.notes.reduce((sum, note) => sum + note.length, 0) : 0);
+
+/** A point too long for the limit: its text cut at a line, then as many whole notes, in order, as the room left holds. */
+const cutPoint = (point: Point, maxChars: number, withNotes: boolean): Point => {
+  const text = cutAtLine(point.text, maxChars);
+  let used = text.length;
+  const notes: string[] = [];
+  if (withNotes) {
+    for (const note of point.notes) {
+      if (used + note.length > maxChars) break;
+      notes.push(note);
+      used += note.length;
+    }
+  }
+  return { ...point, text, notes };
+};
 
 /** The article a request names, as a canonical number; fails with an input error on anything else. */
 export const wantedArticle = (raw: string): string => articleNumber(raw) ?? fail(inputError(`"${raw.trim()}" is not an article number (write 25, or 6^1)`));
@@ -207,13 +226,14 @@ export const selectPoints = (doc: LegalDocument, query: PointQuery, limits: Poin
       truncated = true;
       break;
     }
-    if (used + point.text.length <= limits.maxChars) {
+    const size = pointSize(point, limits.notes);
+    if (used + size <= limits.maxChars) {
       picked.push({ point, appliesTo: appliesTo(point), cut: false });
-      used += point.text.length;
+      used += size;
       continue;
     }
     // A point that alone is longer than the limit is still answered, cut at a line; one that merely does not fit after others waits for another request.
-    if (picked.length === 0) picked.push({ point: { ...point, text: cutAtLine(point.text, limits.maxChars) }, appliesTo: appliesTo(point), cut: true });
+    if (picked.length === 0) picked.push({ point: cutPoint(point, limits.maxChars, limits.notes), appliesTo: appliesTo(point), cut: true });
     truncated = true;
     break;
   }

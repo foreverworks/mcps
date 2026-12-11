@@ -32,7 +32,7 @@ export const readPoints = async (documents: Documents, args: ReadPointsArgs) => 
       ),
     );
   }
-  const selection = selectPoints(doc, query, { maxPoints: MAX_POINTS, maxChars: MAX_POINT_CHARS });
+  const selection = selectPoints(doc, query, { maxPoints: MAX_POINTS, maxChars: MAX_POINT_CHARS, notes: args.notes });
   if (selection.picked.length === 0) {
     const where = [
       args.division === undefined || args.division.trim() === "" ? undefined : `in ${args.division.trim()}`,
@@ -47,7 +47,7 @@ export const readPoints = async (documents: Documents, args: ReadPointsArgs) => 
   const cut = selection.picked.some((p) => p.cut);
   const notes = [
     selection.truncated
-      ? `A call carries at most ${MAX_POINTS} points and ${MAX_POINT_CHARS} characters of their text, and that stopped the answer before every point asked for.${selection.next === undefined ? "" : ` Ask next for points "${selection.next}" (positions in the act)${query.article === undefined ? "" : ", with the same article"}.`}`
+      ? `A call carries at most ${MAX_POINTS} points and ${MAX_POINT_CHARS} characters of their text and notes, and that stopped the answer before every point asked for.${selection.next === undefined ? "" : ` Ask next for points "${selection.next}" (positions in the act)${query.article === undefined ? "" : ", with the same article"}.`}`
       : undefined,
     cut ? "A point marked cut stops at the character limit." : undefined,
     selection.missing.length > 0 ? `Not found: ${selection.missing.join(", ")}.` : undefined,

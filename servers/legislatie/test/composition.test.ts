@@ -24,6 +24,12 @@ describe("buildApp", () => {
     expect(() => buildApp({ env: { LEGISLATIE_FRESH_HOURS: "0" }, portal })).toThrow("LEGISLATIE_FRESH_HOURS");
   });
 
+  it("refuses a portal address that is not https, and takes one that is", () => {
+    expect(() => buildApp({ env: { LEGISLATIE_PORTAL_URL: "http://proxy.example.org" } })).toThrow("LEGISLATIE_PORTAL_URL must be an https address");
+    expect(() => buildApp({ env: { LEGISLATIE_PORTAL_URL: "not a url" } })).toThrow("LEGISLATIE_PORTAL_URL");
+    expect(() => buildApp({ env: { LEGISLATIE_PORTAL_URL: "https://proxy.example.org/legis/", LEGISLATIE_PORTAL_TOKEN: "t" } })).not.toThrow();
+  });
+
   it("treats a blank setting as unset", () => {
     expect(buildApp({ env: { LEGISLATIE_KEEP: " " }, portal }).deps.keep).toBe(DEFAULT_KEEP);
   });

@@ -399,7 +399,7 @@ describe("search_in_act", () => {
     const a = await searchInAct(world().documents, { act: "cod-fiscal", query: "principiile fiscalitatii", limit: 10, asOf: "2026-10-20", fresh: undefined });
     // The earlier captured page holds only articles 1, 2 and 8^1.
     expect(a).toMatchObject({ doc_id: 314311, count: 0, hits: [] });
-    expect(a.note).toContain("No article holds every word");
+    expect(a.note).toContain("No part of the act holds every word");
   });
 
   it("says when the hits are only partial matches, and not when every word is held", async () => {

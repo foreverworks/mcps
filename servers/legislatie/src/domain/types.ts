@@ -84,7 +84,7 @@ export type Article = {
 export type Annex = {
   readonly label: string;
   readonly name: string;
-  /** The body, formatted as an article's text is; tables are one line per row, cells joined by " | ". */
+  /** The body, formatted as an article's text is; tables are Markdown tables, one line per row. */
   readonly text: string;
   /** The amendment notes inside it, in document order. */
   readonly notes: readonly string[];

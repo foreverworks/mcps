@@ -88,7 +88,10 @@ const failureFor = (failure: HttpFailure): never => {
 
 export type PortalOptions = HttpOptions & {
   readonly fetch?: typeof fetch;
+  /** Where the portal is reached: its own origin, or an egress proxy in front of it that keeps its paths. */
   readonly base?: string;
+  /** Sent with every request, for a proxy that wants a token; the portal itself needs none. */
+  readonly headers?: Readonly<Record<string, string>>;
   /** The server's version, for the User-Agent; read from package.json when absent. */
   readonly version?: string;
   /** Replaces the pace of one request a second (a test's). */
@@ -96,7 +99,7 @@ export type PortalOptions = HttpOptions & {
 };
 
 export const makePortal = (now: () => number, options: PortalOptions = {}): PortalPort => {
-  const { fetch: injected, base = PORTAL_ORIGIN, version = packageVersionOf(), pace = PACE, sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)), timeoutMs, random } = options;
+  const { fetch: injected, base = PORTAL_ORIGIN, headers: extra = {}, version = packageVersionOf(), pace = PACE, sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)), timeoutMs, random } = options;
   const send: typeof fetch = injected ?? liveFetch;
   const throttle = makeThrottle(pace, { now, sleep });
   // Every attempt, a retry included, takes its turn in the one queue.
@@ -108,7 +111,7 @@ export const makePortal = (now: () => number, options: PortalOptions = {}): Port
     fetch: paced,
     sleep,
     ...(random === undefined ? {} : { random }),
-    headers: { "user-agent": userAgent(version) },
+    headers: { ...extra, "user-agent": userAgent(version) },
   };
   const soap: HttpRequest = makeHttp({
     ...policy,

@@ -10,4 +10,5 @@ export const POLICY: ToolPolicy = {
   read_points: { access: "read" },
   read_annex: { access: "read" },
   search_in_act: { access: "read" },
+  export_act: { access: "read" },
 };

@@ -69,6 +69,8 @@ In a JSON configuration, the command is `node` and its one argument the full pat
 |---|---|---|
 | `LEGISLATIE_FRESH_HOURS` | no | How long a page read from the portal is served from memory before it is fetched again, in hours (above 0, up to 720). Default 6. A call can ask for a fresh read with `fresh`. |
 | `LEGISLATIE_KEEP` | no | How many parsed pages are kept in memory at once, 1 to 50. Default 6. A code's page is several MB, so a server with little memory keeps fewer. |
+| `LEGISLATIE_PORTAL_URL` | no | Where to reach the portal, when the host cannot reach it directly: an https address of an egress proxy that forwards the portal's own paths (`/Public/DetaliiDocument/<id>`, `/apiws/FreeWebService.svc/SOAP`). Default `https://legislatie.just.ro`. Answers still link to the portal itself. |
+| `LEGISLATIE_PORTAL_TOKEN` | no | Sent as `Authorization: Bearer <token>` with every request, for a proxy that asks for one. |
 
 A value the server cannot use stops it at start and names the variable. Dates
 are the portal's calendar dates, with no time zone. The shared variables every
@@ -101,9 +103,10 @@ instead of using the copy kept for a few hours.
 | `search_acts` | read | Acts by words of the title, words of the text, number or year, with an optional type filter, a page at a time (the portal answers at most 10 acts a page). |
 | `act_outline` | read | An act's shape: its divisions with their article ranges, or point ranges in an act written in points (cut when long), article and point counts, first and last article, the start of its preamble, its annexes with their numbers and sizes, and its newest 30 consolidations with the total. |
 | `read_articles` | read | Articles by number and range (`38-39, 582, 6^1`), at most 25 articles and 60,000 characters of text and notes a call, each with heading, path, text and amendment notes; optionally the neighbours of each. Lists missing numbers and says what to ask next when it stops short. |
-| `read_points` | read | The numbered points of an act written in points (the Normele metodologice of the Codul fiscal, a court's decision) and the text between them: by division and number (`Titlul II`, `13-18`), every point of a division, positions (`#12`), or the points whose opening words apply an article (`25`). At most 50 points and 60,000 characters a call, each with its path, the provision it applies, text and notes; says what to ask next when it stops short. |
-| `read_annex` | read | One annex by its number in `act_outline`, its label (`Anexa nr. 1`, with a division when several titles have one) or `preamble`, as plain text with tables one row a line; 60,000 characters a call, with the offset of the next page. |
-| `search_in_act` | read | The articles of one act that hold every word of a query, best first, with an excerpt around the best match; 10 by default, 25 at most. |
+| `read_points` | read | The numbered points of an act written in points (the Normele metodologice of the Codul fiscal, a court's decision) and the text between them: by division and number (`Titlul II`, `13-18`), every point of a division, positions (`#12`), or the points whose opening words apply an article (`25`). At most 50 points and 60,000 characters of text and notes a call, each with its path, the provision it applies, text and notes; says what to ask next when it stops short. |
+| `read_annex` | read | One annex by its number in `act_outline`, its label (`Anexa nr. 1`, with a division when several titles have one) or `preamble`, as plain text with its tables as Markdown tables; 60,000 characters a call, with the offset of the next page. |
+| `search_in_act` | read | The places in one act that hold every word of a query, best first, with an excerpt around the best match: articles, points and passages of an act written in points, and annex text (each hit names the tool and the position that read it); 10 by default, 25 at most. |
+| `export_act` | read | A whole act a page at a time, for keeping a copy (a search index, a mirror): preamble, articles, points and annexes in order with their paths and notes, at most 200 parts and 100,000 characters a page, a part longer than a page in pieces, and a cursor that refuses to go on if the portal publishes a new consolidation mid-export. |
 
 Every answer about an act's text carries `doc_id`, `title`, `url` (the page
 read), `form` (`consolidated` or `basic`), `consolidated_on`, `fetched_at`, and
@@ -174,12 +177,14 @@ its date, and never presents it as more.
   or local acts the portal does not carry.
 - A consolidation is dated by the portal, not by the day each amendment came
   into force; between two consolidation dates the earlier one is read.
-- `search_in_act` finds articles that hold every word of the query, ignoring
-  case and diacritics and forgiving the endings of Romanian ("cota" finds
-  "cotele"). It ranks by the rarity of the words in the act, how close they
-  stand and whether the heading holds them, not by meaning. When no article
-  holds every word of a query of three words or more, it returns the ones that
-  hold most of them and says `partial`.
+- `search_in_act` finds the articles, points and annex passages that hold
+  every word of the query, ignoring case and diacritics and forgiving the
+  endings of Romanian ("cota" finds "cotele"). It ranks by the rarity of the
+  words in the act, how close they stand and whether the heading holds them,
+  not by meaning. An annex is searched about 3,000 characters at a time, and
+  shows once in the hits. When nothing holds every word of a query of three
+  words or more, it returns the places that hold most of them and says
+  `partial`.
 - The provision a point applies (`applies_to`) is read from the point's opening
   words; a point that does not open by naming an article has none, and
   `read_points` with `article` does not find it.

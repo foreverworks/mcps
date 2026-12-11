@@ -119,9 +119,23 @@ export const READ_ARTICLES_OUTPUT = z.strictObject({
 export const SEARCH_IN_ACT_OUTPUT = z.strictObject({
   ...ACT,
   query: z.string(),
-  partial: z.boolean().describe("true when no article holds every word and the hits are the ones that hold most of them"),
+  partial: z.boolean().describe("true when no part holds every word and the hits are the ones that hold most of them"),
   count: z.number().int(),
-  hits: z.array(z.strictObject({ number: z.string(), label: z.string(), heading: z.string(), path: z.array(z.string()), excerpt: z.string(), score: z.number() })),
+  hits: z.array(
+    z.strictObject({
+      kind: z.enum(["article", "point", "text", "annex"]).describe("article: read_articles takes its number; point and text: read_points takes #position; annex: read_annex takes annex and offset"),
+      number: z.string().optional().describe("The article's or the point's canonical number"),
+      label: z.string(),
+      heading: z.string().optional().describe("An article's heading, empty when it has none"),
+      position: z.number().int().optional().describe("A point's or passage's position, which read_points takes as #12"),
+      annex: z.number().int().optional().describe("The annex's number in act_outline's list, which read_annex takes"),
+      offset: z.number().int().optional().describe("Where in the annex's text the matching window starts, which read_annex takes"),
+      name: z.string().optional().describe("The annex's name, when it has one"),
+      path: z.array(z.string()).describe("The divisions that hold it, outermost first"),
+      excerpt: z.string(),
+      score: z.number(),
+    }),
+  ),
 });
 
 export const READ_POINTS_OUTPUT = z.strictObject({
@@ -159,4 +173,28 @@ export const READ_ANNEX_OUTPUT = z.strictObject({
   notes: z.array(z.string()).optional().describe("Amendment notes inside the annex, with its first page, unless notes was false"),
   truncated: z.boolean().describe("The annex goes on after this page"),
   next_offset: z.number().int().optional().describe("The offset of the next page, when truncated"),
+});
+
+export const EXPORT_ACT_OUTPUT = z.strictObject({
+  ...ACT,
+  totals: z.strictObject({ preamble: z.boolean(), articles: z.number().int(), points: z.number().int(), annexes: z.number().int() }).describe("What the whole act holds"),
+  count: z.number().int(),
+  items: z.array(
+    z.strictObject({
+      kind: z.enum(["preamble", "article", "point", "text", "annex"]),
+      label: z.string(),
+      number: z.string().optional().describe("An article's or a point's canonical number"),
+      heading: z.string().optional().describe("An article's heading, empty when it has none"),
+      name: z.string().optional().describe("An annex's name"),
+      position: z.number().int().optional().describe("A point's or passage's position (read_points' #n), or an annex's number (read_annex's annex)"),
+      path: z.array(z.string()).describe("The divisions that hold it, outermost first"),
+      offset: z.number().int().describe("Where this piece starts in the part's text: 0 for a whole part"),
+      chars: z.number().int().describe("Length of the part's whole text"),
+      text: z.string(),
+      notes: z.array(z.string()).optional().describe("Amendment notes, with the part's first piece, unless notes was false"),
+      continues: z.boolean().describe("The part goes on in the next page, from the offset the next page's first item gives"),
+    }),
+  ),
+  done: z.boolean().describe("This page ends the act"),
+  next_cursor: z.string().optional().describe("Pass it as cursor, with the same act, for the next page"),
 });

@@ -110,11 +110,11 @@ describe("read_points", () => {
 });
 
 describe("read_annex", () => {
-  it("reads an annex of a title by its label, a table one row a line", async () => {
+  it("reads an annex of a title by its label, a table as Markdown", async () => {
     const a = await readAnnex(documents(), annex("norme-cod-fiscal", "Anexa nr. 6", { division: "Titlul VII" }));
     expect(a.annex).toEqual({ index: 1, label: "Anexa nr. 6", name: "la normele metodologice de aplicare a prevederilor titlului VII din Codul fiscal", path: ["Titlul VII"], chars: norms.annexes[0]?.text.length });
     expect(a).toMatchObject({ offset: 0, truncated: false });
-    expect(a.text.split("\n")).toContain("1. | SEDIU");
+    expect(a.text.split("\n")).toContain("| 1. | SEDIU |");
     expect(a.next_offset).toBeUndefined();
   });
 
