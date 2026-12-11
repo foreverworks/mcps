@@ -79,7 +79,39 @@ export type Article = {
 };
 
 /** An annex: its label, name and body as plain text. */
-export type Annex = { readonly label: string; readonly name: string; readonly text: string };
+export type Annex = {
+  readonly label: string;
+  readonly name: string;
+  /** The body, formatted as an article's text is; tables are one line per row, cells joined by " | ". */
+  readonly text: string;
+  /** The amendment notes inside it, in document order. */
+  readonly notes: readonly string[];
+  /** The labels of the divisions that hold it, outermost first: ["Titlul VIII"]; empty for an annex of the whole act. */
+  readonly path: readonly string[];
+};
+
+/**
+ * A part of an act that is not an article: a numbered point directly under a division or the act (the Normele
+ * metodologice of the Codul fiscal are numbered points under titles, chapters and sections; a Constitutional Court
+ * decision is numbered paragraphs), or paragraphs that stand outside any point and article (the operative part of a
+ * decision). People cite a point by its number and the division that numbers it: "pct. 13 din titlul II al Normelor".
+ */
+export type Point = {
+  /** "point": a numbered point; "text": paragraphs outside any point, which have no number. */
+  readonly kind: "point" | "text";
+  /** Canonical number: "13", "5^1", "1.1" (digits, dots kept, ^ and the insertion index); "" for text. */
+  readonly number: string;
+  /** The label as the act writes it: "13.", "5^1."; "" for text. */
+  readonly label: string;
+  /** The body without the point's own number, formatted as an article's text is. */
+  readonly text: string;
+  /** The amendment notes attached to it or to any of its parts, in document order. */
+  readonly notes: readonly string[];
+  /** The labels of the divisions that hold it, outermost first: ["Titlul II", "Capitolul II", "Secţiunea a 5-a"]. */
+  readonly path: readonly string[];
+  /** Its position among the act's points and texts, from 0. Ranges are taken by position. */
+  readonly ordinal: number;
+};
 
 /** One form of one act, parsed. */
 export type LegalDocument = {
@@ -94,5 +126,7 @@ export type LegalDocument = {
   readonly preamble: string;
   readonly outline: readonly Division[];
   readonly articles: readonly Article[];
+  /** The points and the text outside articles, in document order; empty for an act written only in articles. */
+  readonly points: readonly Point[];
   readonly annexes: readonly Annex[];
 };

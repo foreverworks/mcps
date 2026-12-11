@@ -81,8 +81,9 @@ server here reads (HTTP transport, limits) are in
    long it took. If it says it did not answer, read Troubleshooting below.
 2. Call `codes` to see the codes known by name, then `act_outline` on one of
    them to see how it is divided and which consolidations the portal has.
-3. Read what you need with `read_articles`, and find articles by subject with
-   `search_in_act`. For an act that is not a code, find its document id with
+3. Read what you need with `read_articles` (`read_points` for an act written
+   in numbered points, `read_annex` for an annex), and find articles by subject
+   with `search_in_act`. For an act that is not a code, find its document id with
    `search_acts` first.
 
 ## Tools
@@ -98,8 +99,10 @@ instead of using the copy kept for a few hours.
 | `health` | read | Whether the portal's search service answers, and how long it took. Says when the host cannot reach the portal. |
 | `codes` | read | The codes known by name: key, name, act, document id and page. Reads nothing from the portal. |
 | `search_acts` | read | Acts by words of the title, words of the text, number or year, with an optional type filter, a page at a time (the portal answers at most 10 acts a page). |
-| `act_outline` | read | An act's shape: its divisions with their article ranges (cut when long), article count, first and last article, annexes, and its newest 30 consolidations with the total. |
+| `act_outline` | read | An act's shape: its divisions with their article ranges, or point ranges in an act written in points (cut when long), article and point counts, first and last article, the start of its preamble, its annexes with their numbers and sizes, and its newest 30 consolidations with the total. |
 | `read_articles` | read | Articles by number and range (`38-39, 582, 6^1`), at most 25 articles and 60,000 characters of text a call, each with heading, path, text and amendment notes; optionally the neighbours of each. Lists missing numbers and says what to ask next when it stops short. |
+| `read_points` | read | The numbered points of an act written in points (the Normele metodologice of the Codul fiscal, a court's decision) and the text between them: by division and number (`Titlul II`, `13-18`), every point of a division, positions (`#12`), or the points whose opening words apply an article (`25`). At most 50 points and 60,000 characters a call, each with its path, the provision it applies, text and notes; says what to ask next when it stops short. |
+| `read_annex` | read | One annex by its number in `act_outline`, its label (`Anexa nr. 1`, with a division when several titles have one) or `preamble`, as plain text with tables one row a line; 60,000 characters a call, with the offset of the next page. |
 | `search_in_act` | read | The articles of one act that hold every word of a query, best first, with an excerpt around the first match; 10 by default, 25 at most. |
 
 Every answer about an act's text carries `doc_id`, `title`, `url` (the page
@@ -129,7 +132,12 @@ fetches the page again, which helps only if the portal has published since.
 
 **`not_found` for an article number.** Numbers are written as the act writes
 them, with `^` for an inserted article (`6^1`). `act_outline` lists the first
-and last article and the ranges of each division.
+and last article and the ranges of each division. An act with no articles (the
+Normele metodologice of the Codul fiscal) says so and what it is written in
+instead: read its points with `read_points`.
+
+**`input`: "point 1 is in 2 divisions".** The norms number their points again
+in each title. Name the title in `division` (`Titlul II`).
 
 **`drift`.** The portal's page or its search service no longer looks the way
 this server expects. Open an issue with the act you were reading.
@@ -144,11 +152,11 @@ day between two consolidation dates reads the earlier one. A day before the
 first one is refused. The search tools use the portal's SOAP search service,
 which returns at most 10 acts a page.
 
-**Parsing and limits.** A page is parsed once into an outline and plain-text
-articles, kept for six hours (`LEGISLATIE_FRESH_HOURS`) and only a few at a time
+**Parsing and limits.** A page is parsed once into an outline, plain-text
+articles, the points and text outside them, and annexes, kept for six hours (`LEGISLATIE_FRESH_HOURS`) and only a few at a time
 (`LEGISLATIE_KEEP`), because a code's page is several MB. Concurrent reads of
-one page share one fetch. An answer is bounded (25 articles, 60,000 characters,
-200 divisions, 30 consolidations, 50 annexes), so a large act never fills a
+one page share one fetch. An answer is bounded (25 articles or 50 points,
+60,000 characters, 200 divisions, 30 consolidations, 50 annexes), so a large act never fills a
 conversation, and each cut says what to ask for next.
 
 **The authentic text.** Romanian law is authentic only as published in
@@ -164,6 +172,9 @@ its date, and never presents it as more.
   into force; between two consolidation dates the earlier one is read.
 - `search_in_act` finds articles that hold every word of the query, ignoring
   case and diacritics. It does not rank by meaning.
+- The provision a point applies (`applies_to`) is read from the point's opening
+  words; a point that does not open by naming an article has none, and
+  `read_points` with `article` does not find it.
 - `search_acts` is the portal's own search: at most 10 acts a page, and a type
   filter applies to the page the portal returned, so it can leave a page short.
 - An act the portal never consolidated has only its text as published.

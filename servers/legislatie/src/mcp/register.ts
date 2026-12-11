@@ -6,11 +6,13 @@ import type { Deps } from "../app/ports.js";
 import { codes } from "../app/usecases/codes.js";
 import { health } from "../app/usecases/health.js";
 import { actOutline, MAX_ANNEXES, MAX_DIVISIONS, MAX_VERSIONS } from "../app/usecases/outline.js";
+import { MAX_ANNEX_CHARS, readAnnex } from "../app/usecases/readAnnex.js";
 import { MAX_ARTICLES, MAX_CHARS, readArticles } from "../app/usecases/readArticles.js";
+import { MAX_POINT_CHARS, MAX_POINTS, readPoints } from "../app/usecases/readPoints.js";
 import { PAGE_SIZE, searchActs } from "../app/usecases/searchActs.js";
 import { DEFAULT_HITS, MAX_HITS, searchInAct } from "../app/usecases/searchInAct.js";
 import { handled } from "./envelope.js";
-import { ACT_OUTLINE_OUTPUT, CODES_OUTPUT, HEALTH_OUTPUT, READ_ARTICLES_OUTPUT, SEARCH_ACTS_OUTPUT, SEARCH_IN_ACT_OUTPUT } from "./outputs.js";
+import { ACT_OUTLINE_OUTPUT, CODES_OUTPUT, HEALTH_OUTPUT, READ_ANNEX_OUTPUT, READ_ARTICLES_OUTPUT, READ_POINTS_OUTPUT, SEARCH_ACTS_OUTPUT, SEARCH_IN_ACT_OUTPUT } from "./outputs.js";
 
 const act = z
   .string()
@@ -25,6 +27,13 @@ const asOf = z
   .optional()
   .describe("A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date.");
 const fresh = z.boolean().optional().describe("true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today.");
+
+const division = z
+  .string()
+  .trim()
+  .max(300)
+  .optional()
+  .describe('A division, by the labels act_outline gives, outer to inner joined by ">": "Titlul II", "Titlul II > Capitolul II > Secţiunea a 5-a". Case, diacritics, "nr." and roman or arabic numbers are ignored ("titlul 2").');
 
 const AUTHENTIC = "Every answer about an act says which form it read, the date that form was consolidated to and when it was fetched, and that only the text published in Monitorul Oficial is authentic.";
 
@@ -82,8 +91,8 @@ export const registerAll = (server: McpServer, deps: Deps, documents: Documents)
     {
       title: "Outline of an act",
       description:
-        "The shape of an act, before reading it: its divisions (books, titles, chapters, sections) each with the first and last article it holds, how many articles it has, the first and last, the length of the text before the first article, its annexes, and the consolidations the portal has of it. " +
-        `Use it to find the article numbers to read. The outline is cut when it is long (${MAX_DIVISIONS} divisions, the shallower ones first), and ${MAX_VERSIONS} consolidations and ${MAX_ANNEXES} annexes are listed. ` +
+        "The shape of an act, before reading it: its divisions (books, titles, chapters, sections) each with the first and last article it holds, or the points (an act written in numbered points, such as the Normele metodologice of the Codul fiscal), how many articles and points it has, the start of its preamble, its annexes with their numbers and sizes, and the consolidations the portal has of it. " +
+        `Use it to find what to read with read_articles, read_points and read_annex. The outline is cut when it is long (${MAX_DIVISIONS} divisions, the shallower ones first), and ${MAX_VERSIONS} consolidations and ${MAX_ANNEXES} annexes are listed. ` +
         `With \`as_of\` it is the act as it stood on that day. ${AUTHENTIC}`,
       inputSchema: { act, as_of: asOf, fresh },
       outputSchema: ACT_OUTLINE_OUTPUT,
@@ -112,6 +121,56 @@ export const registerAll = (server: McpServer, deps: Deps, documents: Documents)
     handled(
       (a): Promise<OutputOf<typeof READ_ARTICLES_OUTPUT>> =>
         readArticles(documents, { act: a.act, articles: a.articles, neighbours: a.neighbours, notes: a.notes, asOf: a.as_of, fresh: a.fresh }),
+    ),
+  );
+
+  server.registerTool(
+    "read_points",
+    {
+      title: "Read points",
+      description:
+        "The numbered points of an act that is not written in articles, or not only (the Normele metodologice of the Codul fiscal, a Constitutional Court decision), and the passages of text between them, as plain text with their divisions and amendment notes. " +
+        'People cite a point by its number and the division that numbers it ("pct. 13 din titlul II al Normelor"): give `division` ("Titlul II") and `points` ("13-18, 5^1"), or `division` alone for every point in it, or `article` for the points whose opening words apply that article ("25": the norms on art. 25 of the Code). ' +
+        'A point number found in several divisions must be narrowed with `division`. A range runs by position in the act; "#12" is the point or passage at position 12, as each answer gives it. ' +
+        `A call carries at most ${MAX_POINTS} points and ${MAX_POINT_CHARS} characters of their text; when that stops it, the answer says truncated and what to ask for next. With \`as_of\` it reads the act as it stood on that day. ${AUTHENTIC}`,
+      inputSchema: {
+        act,
+        division,
+        points: z.string().trim().max(500).optional().describe('Point numbers, ranges and positions: "13-18, 5^1, #40". Leave it out to read every point of the division.'),
+        article: z.string().trim().max(40).optional().describe('Keep only the points whose opening words name this article ("25", "6^1"): "În aplicarea prevederilor art. 25 alin. (1) din Codul fiscal".'),
+        notes: z.boolean().default(true).describe("false: leave out the notes on how each point was amended."),
+        as_of: asOf,
+        fresh,
+      },
+      outputSchema: READ_POINTS_OUTPUT,
+    },
+    handled(
+      (a): Promise<OutputOf<typeof READ_POINTS_OUTPUT>> =>
+        readPoints(documents, { act: a.act, division: a.division, points: a.points, article: a.article, notes: a.notes, asOf: a.as_of, fresh: a.fresh }),
+    ),
+  );
+
+  server.registerTool(
+    "read_annex",
+    {
+      title: "Read an annex",
+      description:
+        'One annex of an act as plain text (a table is one line per row, its cells joined by " | "), or its preamble, the text before the first article. `annex` is its number in act_outline\'s list ("3"), its label ("Anexa nr. 1", with `division` when several titles have one: "Titlul VIII"), or "preamble". ' +
+        `A call carries at most ${MAX_ANNEX_CHARS} characters, ending at a line; a longer annex says truncated and the offset to ask for next. With \`as_of\` it reads the act as it stood on that day. ${AUTHENTIC}`,
+      inputSchema: {
+        act,
+        annex: z.string().trim().min(1).max(100).describe('The annex: its number from act_outline ("3"), its label ("Anexa nr. 1"), or "preamble".'),
+        division,
+        offset: z.number().int().min(0).max(100_000_000).default(0).describe("Where to start in the annex's text: 0, or the next_offset of the page before."),
+        notes: z.boolean().default(true).describe("false: leave out the amendment notes inside the annex."),
+        as_of: asOf,
+        fresh,
+      },
+      outputSchema: READ_ANNEX_OUTPUT,
+    },
+    handled(
+      (a): Promise<OutputOf<typeof READ_ANNEX_OUTPUT>> =>
+        readAnnex(documents, { act: a.act, annex: a.annex, division: a.division, offset: a.offset, notes: a.notes, asOf: a.as_of, fresh: a.fresh }),
     ),
   );
 

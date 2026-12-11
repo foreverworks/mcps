@@ -71,14 +71,27 @@ export const ACT_OUTLINE_OUTPUT = z.strictObject({
       depth: z.number().int(),
       first_article: z.string().optional(),
       last_article: z.string().optional(),
+      point_count: z.number().int().optional().describe("Points and passages of text it holds, when it holds some"),
+      first_point: z.string().optional(),
+      last_point: z.string().optional(),
     }),
   ),
   outline_total: z.number().int(),
   article_count: z.number().int(),
   first_article: z.string().optional(),
   last_article: z.string().optional(),
-  preamble_chars: z.number().int().describe("Length of the text before the first article"),
-  annexes: z.array(z.string()),
+  point_count: z.number().int().optional().describe("Numbered points outside articles (read_points), when the act has any"),
+  text_count: z.number().int().optional().describe("Passages of text outside any point and article (read_points reads them by position), when the act has any"),
+  preamble: z.string().optional().describe("The text before the first article or point, its start when long (read_annex with annex \"preamble\" reads all of it)"),
+  annexes: z.array(
+    z.strictObject({
+      index: z.number().int().describe("What read_annex takes as annex"),
+      label: z.string(),
+      name: z.string().optional(),
+      path: z.array(z.string()).optional().describe("The divisions that hold it, when it belongs to one"),
+      chars: z.number().int().describe("Length of its text"),
+    }),
+  ),
   annexes_total: z.number().int(),
 });
 
@@ -107,4 +120,41 @@ export const SEARCH_IN_ACT_OUTPUT = z.strictObject({
   query: z.string(),
   count: z.number().int(),
   hits: z.array(z.strictObject({ number: z.string(), label: z.string(), heading: z.string(), path: z.array(z.string()), excerpt: z.string(), score: z.number() })),
+});
+
+export const READ_POINTS_OUTPUT = z.strictObject({
+  ...ACT,
+  count: z.number().int(),
+  points: z.array(
+    z.strictObject({
+      position: z.number().int().describe("Its position among the act's points and passages, from 1: points takes it as #12"),
+      kind: z.enum(["point", "text"]).describe("point: a numbered point; text: paragraphs outside any point"),
+      number: z.string().optional().describe("Canonical number: 13, 5^1, 1.1"),
+      label: z.string().optional().describe("As the act writes it: 13."),
+      path: z.array(z.string()).describe("The divisions that hold it, outermost first"),
+      applies_to: z.string().optional().describe("The provision its opening words name: art. 25 alin. (1) din Codul fiscal"),
+      text: z.string(),
+      notes: z.array(z.string()).optional().describe("Amendment notes, unless notes was false"),
+      cut: z.boolean().describe("The text stops at the character limit"),
+    }),
+  ),
+  missing: z.array(z.string()).describe("Requested points the act (or the division) does not have"),
+  truncated: z.boolean().describe("A limit stopped the answer before every point asked for"),
+  next_points: z.string().optional().describe("What to ask for next, when truncated, as positions"),
+});
+
+export const READ_ANNEX_OUTPUT = z.strictObject({
+  ...ACT,
+  annex: z.strictObject({
+    index: z.number().int().describe("Its number in act_outline's list; 0 for the preamble"),
+    label: z.string(),
+    name: z.string().optional(),
+    path: z.array(z.string()).describe("The divisions that hold it, outermost first"),
+    chars: z.number().int().describe("Length of its whole text"),
+  }),
+  offset: z.number().int().describe("Where this page starts in the annex's text"),
+  text: z.string(),
+  notes: z.array(z.string()).optional().describe("Amendment notes inside the annex, with its first page, unless notes was false"),
+  truncated: z.boolean().describe("The annex goes on after this page"),
+  next_offset: z.number().int().optional().describe("The offset of the next page, when truncated"),
 });

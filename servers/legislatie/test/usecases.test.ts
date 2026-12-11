@@ -155,10 +155,14 @@ describe("act_outline", () => {
       article_count: 9,
       first_article: "1",
       last_article: "148",
-      preamble_chars: fiscal.preamble.length,
+      preamble: "Parlamentul României adoptă prezenta lege.",
       annexes_total: 6,
     });
-    expect(a.annexes).toEqual(fiscal.annexes.map((x) => x.label));
+    expect(a.annexes.map((x) => x.label)).toEqual(fiscal.annexes.map((x) => x.label));
+    expect(a.annexes[0]).toEqual({ index: 1, label: "Anexa nr. 1", name: "LISTA SOCIETĂȚILOR", path: ["Titlul II"], chars: fiscal.annexes[0]?.text.length });
+    // An act of articles alone has no points to count.
+    expect(a.point_count).toBeUndefined();
+    expect(a.text_count).toBeUndefined();
     expect(a.authentic_text).toContain("Monitorul Oficial");
     expect(a.versions[0]).toEqual({ doc_id: FISCAL, consolidated_on: "2026-10-25" });
     expect(a.outline[1]).toEqual({ kind: "chapter", label: "Capitolul I", name: "Scopul și sfera de cuprindere a Codului fiscal", depth: 1, first_article: "1", last_article: "2" });

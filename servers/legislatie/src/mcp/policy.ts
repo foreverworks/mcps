@@ -7,5 +7,7 @@ export const POLICY: ToolPolicy = {
   search_acts: { access: "read" },
   act_outline: { access: "read" },
   read_articles: { access: "read" },
+  read_points: { access: "read" },
+  read_annex: { access: "read" },
   search_in_act: { access: "read" },
 };

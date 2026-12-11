@@ -309,7 +309,8 @@ describe("annexes", () => {
 
   it("reads an abrogated annex and one that has no number", () => {
     expect(fiscal.annexes.map((annex) => annex.label)).toEqual(["Anexa nr. 1", "Anexa nr. 2", "Anexa", "Anexa nr. 1", "Anexa nr. 1", "Anexa nr. 2"]);
-    expect(fiscal.annexes[3]).toEqual({ label: "Anexa nr. 1", name: "", text: "Abrogată" });
+    expect(fiscal.annexes[3]).toMatchObject({ label: "Anexa nr. 1", name: "", text: "Abrogată", path: ["Titlul VII"] });
+    expect(fiscal.annexes[3]?.notes[0]).toMatch(/^\(la 01-01-2024, Anexa nr\. 1, Titlul VII a fost abrogată/);
     expect(fiscal.annexes[2]?.text.split("\n")[0]).toBe("Declarație pe propria răspundere");
   });
 
@@ -372,6 +373,7 @@ describe("an unreadable page", () => {
   it("reads an act with no article at all (an annex only, say) rather than failing", () => {
     const doc = parseDocument(pageOf("<span class=\"S_ANX\"><span class=\"S_ANX_TTL\">Anexa nr. 1</span><span class=\"S_ANX_DEN\">Lista</span><span class=\"S_ANX_BDY\"><span class=\"S_PAR\">Unu</span></span></span>"), 1);
     expect(doc.articles).toEqual([]);
-    expect(doc.annexes).toEqual([{ label: "Anexa nr. 1", name: "Lista", text: "Unu" }]);
+    expect(doc.annexes).toEqual([{ label: "Anexa nr. 1", name: "Lista", text: "Unu", notes: [], path: [] }]);
+    expect(doc.points).toEqual([]);
   });
 });
