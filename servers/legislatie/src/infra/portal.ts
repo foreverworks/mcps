@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import { liveFetch, makeHttp, makeThrottle, type HttpFailure, type HttpOptions, type HttpRequest } from "@foreverworks/mcp-kit";
 
 import type { FetchedPage, PortalPort, SearchQuery } from "../app/ports.js";
+import { PORTAL_ORIGIN, pagePath } from "../domain/acts.js";
 import { asAppError, fail, notFound } from "../domain/errors.js";
 import type { ActSummary } from "../domain/types.js";
-import { faultOf, isTokenFault, pageUrl, parseSearch, parseToken, searchEnvelope, soapAction, tokenEnvelope } from "./soap.js";
+import { faultOf, isTokenFault, parseSearch, parseToken, searchEnvelope, soapAction, tokenEnvelope } from "./soap.js";
 
 /**
  * The Portal Legislativ (legislatie.just.ro), measured on 2026-12-11:
@@ -40,7 +41,6 @@ import { faultOf, isTokenFault, pageUrl, parseSearch, parseToken, searchEnvelope
  * quota: about one request a second, whoever asks), retries on 429 and 5xx
  * with the kit's backoff.
  */
-export const PORTAL_BASE = "https://legislatie.just.ro";
 const SOAP_PATH = "/apiws/FreeWebService.svc/SOAP";
 
 /** How long a token is reused: under the shortest lifetime measured (see above), with room for a slow answer. */
@@ -96,7 +96,7 @@ export type PortalOptions = HttpOptions & {
 };
 
 export const makePortal = (now: () => number, options: PortalOptions = {}): PortalPort => {
-  const { fetch: injected, base = PORTAL_BASE, version = packageVersionOf(), pace = PACE, sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)), timeoutMs, random } = options;
+  const { fetch: injected, base = PORTAL_ORIGIN, version = packageVersionOf(), pace = PACE, sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)), timeoutMs, random } = options;
   const send: typeof fetch = injected ?? liveFetch;
   const throttle = makeThrottle(pace, { now, sleep });
   // Every attempt, a retry included, takes its turn in the one queue.
@@ -179,7 +179,7 @@ export const makePortal = (now: () => number, options: PortalOptions = {}): Port
   };
 
   const page = async (docId: number): Promise<FetchedPage> => {
-    const url = pageUrl(docId).replace(PORTAL_BASE, base);
+    const url = `${base}${pagePath(docId)}`;
     const html = await pages<string>(url, { as: "text", headers: { accept: "text/html" } }).catch(async (thrown: unknown) => {
       const known = asAppError(thrown);
       if (known?.kind !== "api" || known.status !== 500) throw thrown;

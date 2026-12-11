@@ -1,10 +1,20 @@
 /** The parsed-page cache (src/app/documents.ts): freshness, size, sharing and failure. */
 import { describe, expect, it } from "vitest";
 
-import { makeDocuments } from "../src/app/documents.js";
+import { makeDocuments, NOT_FOUND_KEPT_MS } from "../src/app/documents.js";
 import type { Deps, FetchedPage, PortalPort } from "../src/app/ports.js";
-import { fail, drift, notFound } from "../src/domain/errors.js";
+import { asAppError, fail, drift, notFound } from "../src/domain/errors.js";
 import type { LegalDocument } from "../src/domain/types.js";
+
+/** The kind of failure a read ends in; "none" when it answers. */
+const kindOf = async (read: Promise<unknown>): Promise<string> => {
+  try {
+    await read;
+    return "none";
+  } catch (thrown) {
+    return asAppError(thrown)?.kind ?? "untagged";
+  }
+};
 
 const docOf = (docId: number, html: string): LegalDocument => ({
   docId,
@@ -133,7 +143,7 @@ describe("makeDocuments", () => {
       gate: true,
       page: () => {
         calls += 1;
-        return calls === 1 ? fail(notFound("no such document")) : "<html>ok</html>";
+        return calls === 1 ? fail({ kind: "api", status: 503, message: "the portal did not answer" }) : "<html>ok</html>";
       },
     });
     const waiting = [k.documents.read(7), k.documents.read(7)];
@@ -162,11 +172,38 @@ describe("makeDocuments", () => {
     expect(k.fetched).toEqual([7, 7]);
   });
 
-  it("serves a kept page while a fresh read of it fails, and keeps the old one", async () => {
+  it("rejects a fresh read that fails, never answering it from the kept page, and keeps the old page for the next plain read", async () => {
     let calls = 0;
     const k = kit({ page: () => (++calls === 2 ? fail(drift("changed")) : `<html>v${calls}</html>`) });
     const first = await k.documents.read(7);
     await expect(k.documents.read(7, { fresh: true })).rejects.toBeDefined();
     expect(await k.documents.read(7)).toBe(first);
+  });
+
+  it("remembers an id the portal does not have for ten minutes, so each read does not cost the portal's whole retry round", async () => {
+    const k = kit({ page: () => fail(notFound("no such document")) });
+    expect(await kindOf(k.documents.read(9))).toBe("not_found");
+    k.advance(NOT_FOUND_KEPT_MS - 1);
+    expect(await kindOf(k.documents.read(9))).toBe("not_found");
+    expect(k.fetched).toEqual([9]);
+    k.advance(1);
+    expect(await kindOf(k.documents.read(9))).toBe("not_found");
+    expect(k.fetched).toEqual([9, 9]);
+  });
+
+  it("asks the portal again for a fresh read of a remembered missing id, and forgets it once the page exists", async () => {
+    let calls = 0;
+    const k = kit({ page: () => (++calls === 1 ? fail(notFound("no such document")) : "<html>now here</html>") });
+    expect(await kindOf(k.documents.read(9))).toBe("not_found");
+    expect((await k.documents.read(9, { fresh: true })).doc.title).toBe("<html>now here</html>");
+    expect((await k.documents.read(9)).doc.title).toBe("<html>now here</html>");
+    expect(k.fetched).toEqual([9, 9]);
+  });
+
+  it("does not remember a failure that is not a missing id", async () => {
+    let calls = 0;
+    const k = kit({ page: () => (++calls === 1 ? fail({ kind: "api", status: 503, message: "the portal did not answer" }) : "<html>ok</html>") });
+    expect(await kindOf(k.documents.read(9))).toBe("api");
+    expect((await k.documents.read(9)).doc.title).toBe("<html>ok</html>");
   });
 });

@@ -22,6 +22,8 @@ export type ActSummary = {
   readonly issuer: string;
   /** Where it was published: "Monitorul Oficial", ... */
   readonly publication: string;
+  /** The year the act is dated, read from the date its title carries; undefined when the title has none. */
+  readonly year: number | undefined;
   /** The portal's DataVigoare: the day the act (in its first form) came into force. */
   readonly inForceFrom: string | undefined;
   /** The canonical page of the act on the portal. */

@@ -17,7 +17,7 @@
           "type": "string"
         },
         "fresh": {
-          "description": "true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today.",
+          "description": "true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today. It fails, and answers the portal's error, when the portal does not answer: it never falls back to the kept copy.",
           "type": "boolean"
         }
       },
@@ -348,7 +348,7 @@
   {
     "name": "read_articles",
     "title": "Read articles",
-    "description": "The text of articles of an act, as plain text, each with its heading, the divisions it sits in and the notes on its amendments. `articles` is a list of numbers and ranges: \"38-39, 582, 6^1\" (an inserted article is written 6^1; a range runs by position in the act). With `neighbours`, the article before and after each one asked for come too, marked requested: false. A call carries at most 25 articles and 60000 characters of article text; when that stops it, the answer says truncated and what to ask for next. Numbers the act does not have are listed in missing. `notes` false leaves out the amendment notes. With `as_of` it reads the act as it stood on that day. Every answer about an act says which form it read, the date that form was consolidated to and when it was fetched, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "The text of articles of an act, as plain text, each with its heading, the divisions it sits in and the notes on its amendments. `articles` is a list of numbers and ranges: \"38-39, 582, 6^1\" (an inserted article is written 6^1; a range runs by position in the act). With `neighbours`, the article before and after each one asked for come too, marked requested: false. A call carries at most 25 articles and 60000 characters of article text and notes; when that stops it, the answer says truncated and what to ask for next. Numbers the act does not have are listed in missing. `notes` false leaves out the amendment notes. With `as_of` it reads the act as it stood on that day. Every answer about an act says which form it read, the date that form was consolidated to and when it was fetched, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -379,7 +379,7 @@
           "type": "string"
         },
         "fresh": {
-          "description": "true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today.",
+          "description": "true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today. It fails, and answers the portal's error, when the portal does not answer: it never falls back to the kept copy.",
           "type": "boolean"
         }
       },
@@ -543,7 +543,7 @@
   {
     "name": "search_acts",
     "title": "Search acts",
-    "description": "Finds acts on the Portal Legislativ by words of the title, words of the text, the act's number or its year; give at least one. Each act comes with its type, number, title, issuer, where it was published, the day it came into force and its document id, which the other tools take as `act`. The portal answers at most 10 acts a page: ask page 1, 2, ... for more. A `type` filter keeps, from the page the portal returned, the acts of that type (`lege`, `hotarare`, `ordonanta de urgenta`), so it can leave a page short.",
+    "description": "Finds acts on the Portal Legislativ by words of the title, words of the text, the act's number or its year; give at least one. Each act comes with its type, number, title, issuer, where it was published, the day it came into force and its document id, which the other tools take as `act`. The portal answers at most 10 acts a page: ask page 1, 2, ... for more (pages count from 0). A `type` filter and `year` keep, from the page the portal returned, the acts of that type (`lege`, `hotarare`, `ordonanta de urgenta`) and of that year, so they can leave a page short: go by maybe_more, not by count.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -563,7 +563,7 @@
           "maxLength": 20
         },
         "year": {
-          "description": "The act's year.",
+          "description": "The year the act is dated (an exact filter: the portal itself only takes a starting year and also returns later ones, which are dropped from the page and counted in the note).",
           "type": "integer",
           "minimum": 1800,
           "maximum": 2100
@@ -626,6 +626,12 @@
               },
               "publication": {
                 "type": "string"
+              },
+              "year": {
+                "description": "The year the act is dated, read from its title",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
               },
               "in_force_from": {
                 "type": "string",
@@ -708,7 +714,7 @@
           "type": "string"
         },
         "fresh": {
-          "description": "true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today.",
+          "description": "true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today. It fails, and answers the portal's error, when the portal does not answer: it never falls back to the kept copy.",
           "type": "boolean"
         }
       },

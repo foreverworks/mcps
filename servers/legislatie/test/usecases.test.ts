@@ -10,13 +10,13 @@ import { describe, expect, it } from "vitest";
 import type { Documents } from "../src/app/documents.js";
 import { makeDocuments } from "../src/app/documents.js";
 import { codes } from "../src/app/usecases/codes.js";
-import { actUrl, readAct } from "../src/app/usecases/common.js";
+import { readAct } from "../src/app/usecases/common.js";
 import { health } from "../src/app/usecases/health.js";
 import { actOutline } from "../src/app/usecases/outline.js";
 import { readArticles } from "../src/app/usecases/readArticles.js";
 import { searchActs } from "../src/app/usecases/searchActs.js";
 import { searchInAct } from "../src/app/usecases/searchInAct.js";
-import { CODES } from "../src/domain/acts.js";
+import { CODES, pageUrl } from "../src/domain/acts.js";
 import { asAppError } from "../src/domain/errors.js";
 import { cutOutline, remainingSpec } from "../src/domain/outline.js";
 import type { Article, Division, LegalDocument } from "../src/domain/types.js";
@@ -94,18 +94,21 @@ describe("readAct", () => {
     expect(portal.fetched).toEqual([CIVIL]);
   });
 
-  it("refuses a day before every consolidation, naming the earliest date and the base page", async () => {
+  it("refuses a day before every consolidation, naming the earliest one's own document, not the base page", async () => {
     const error = await failure(readAct(world().documents, request("cod-fiscal", { asOf: "2015-12-31" })));
     expect(error).toMatchObject({ kind: "not_found" });
-    expect(error?.message).toContain("2016-01-01");
-    expect(error?.message).toContain(actUrl(FISCAL));
+    // The earliest consolidation of the Codul fiscal is document 171769, of 2016-01-01; the base id 171282 serves the newest one.
+    expect(error?.message).toContain("the earliest is 2016-01-01, document 171769");
+    expect(error?.message).toContain(pageUrl(171769));
+    expect(error?.message).not.toContain(pageUrl(FISCAL));
+    expect(error?.message).not.toContain("as first published");
   });
 
   it("refuses as_of for an act the portal never consolidated, and points to its text", async () => {
     const error = await failure(readAct(world().documents, request(String(DECREE), { asOf: "2024-01-01" })));
     expect(error).toMatchObject({ kind: "not_found" });
     expect(error?.message).toContain("lists no consolidation");
-    expect(error?.message).toContain(actUrl(DECREE));
+    expect(error?.message).toContain(pageUrl(DECREE));
   });
 
   it("says when the day is later than the newest consolidation", async () => {
@@ -146,7 +149,7 @@ describe("act_outline", () => {
       ok: true,
       doc_id: FISCAL,
       title: fiscal.title,
-      url: actUrl(FISCAL),
+      url: pageUrl(FISCAL),
       form: "consolidated",
       consolidated_on: "2026-10-25",
       fetched_at: new Date(FETCHED).toISOString(),
@@ -281,6 +284,26 @@ describe("read_articles", () => {
     expect(a.next_articles).toBe("13-30");
   });
 
+  it("counts the notes in the 60,000 characters, as the Codul fiscal's article 76 (24,600 characters of notes) showed", async () => {
+    const withNotes = (ordinal: number): Article => ({ ...articleOfSize(ordinal, "x".repeat(1_000)), notes: Array.from({ length: 3 }, (_, i) => `${i}`.repeat(8_000)) });
+    const documents = staticDocuments(builtAct({ outline: [], articles: Array.from({ length: 10 }, (_, i) => withNotes(i)) }));
+    const a = await readArticles(documents, read("1-10"));
+    // 25,000 characters an article: two fit in 60,000, the third waits for the next call.
+    expect(a).toMatchObject({ truncated: true, count: 2, next_articles: "3-10" });
+    expect(a.note).toContain("characters of article text and notes");
+    const text = JSON.stringify(a.articles);
+    expect(text.length).toBeLessThan(60_000 + 2_000);
+    const without = await readArticles(documents, read("1-10", { notes: false }));
+    expect(without.count).toBe(10);
+    expect(without.truncated).toBe(false);
+  });
+
+  it("tells a note an article repeats once, in order", async () => {
+    const repeated: Article = { ...articleOfSize(0, "text"), notes: ["first", "second", "first", "third", "second"] };
+    const a = await readArticles(staticDocuments(builtAct({ outline: [], articles: [repeated] })), read("1"));
+    expect(a.articles[0]?.notes).toEqual(["first", "second", "third"]);
+  });
+
   it("joins what is left into ranges, and asks again for an article that was cut", async () => {
     const lines = Array.from({ length: 700 }, () => `${"x".repeat(99)}`).join("\n");
     const a = await readArticles(big(1, lines), read("1"));
@@ -297,9 +320,10 @@ describe("search_acts", () => {
     const portal = fakePortal();
     const a = await searchActs(depsOf(portal), { title: " codul fiscal ", text: undefined, number: "227", year: 2015, type: undefined, page: 2 });
     expect(portal.searched).toEqual([{ title: "codul fiscal", number: "227", year: 2015, page: 2 }]);
-    expect(a).toMatchObject({ ok: true, page: 2, count: 10, maybe_more: true });
+    // Of the captured page for 227/2015 only the six acts dated 2015 stay; the portal's own page was full.
+    expect(a).toMatchObject({ ok: true, page: 2, count: 6, maybe_more: true });
     const [first] = SEARCH_227;
-    expect(a.acts[0]).toEqual({ doc_id: first?.docId, type: first?.type, number: first?.number, title: first?.title, issuer: first?.issuer, publication: first?.publication, in_force_from: first?.inForceFrom, url: first?.url });
+    expect(a.acts[0]).toEqual({ doc_id: first?.docId, type: first?.type, number: first?.number, title: first?.title, issuer: first?.issuer, publication: first?.publication, year: first?.year, in_force_from: first?.inForceFrom, url: first?.url });
     expect(a.note).toContain("at most 10 acts a page");
   });
 
@@ -308,6 +332,32 @@ describe("search_acts", () => {
     const a = await searchActs(depsOf(fakePortal(() => (first === undefined ? [] : [{ ...first, inForceFrom: undefined }]))), { title: "x", text: undefined, number: undefined, year: undefined, type: undefined, page: 0 });
     expect("in_force_from" in (a.acts[0] ?? {})).toBe(false);
     expect(a.maybe_more).toBe(false);
+  });
+
+  it("makes the year exact: the portal's year is a starting point, so the acts of other years are dropped and counted", async () => {
+    const portal = fakePortal();
+    const a = await searchActs(depsOf(portal), { title: undefined, text: undefined, number: "227", year: 2015, type: undefined, page: 0 });
+    // The captured page for 227/2015 holds six acts of 2015, one of 2006 (a republished law) and three of 2016.
+    expect(a.acts.map((x) => x.year)).toEqual([2015, 2015, 2015, 2015, 2015, 2015]);
+    expect(a.count).toBe(6);
+    expect(a.note).toContain("4 of this page's 10 acts dated in other years than 2015 were dropped");
+    expect(a.note).toContain("fewer than 10 acts and still not be the last");
+    // The portal's own page was full, so the next page may hold more, however few were kept.
+    expect(a.maybe_more).toBe(true);
+    expect(a.note).toContain("ask for page 1");
+  });
+
+  it("does not drop an act whose title carries no date, and says it could not check it", async () => {
+    const [first] = SEARCH_227;
+    const a = await searchActs(depsOf(fakePortal(() => (first === undefined ? [] : [{ ...first, year: undefined }, { ...first, year: 2016 }]))), { title: undefined, text: undefined, number: "227", year: 2015, type: undefined, page: 0 });
+    expect(a.count).toBe(1);
+    expect(a.note).toContain("1 act whose title carries no date could not be checked");
+  });
+
+  it("does not mention a year filter when none was asked, and keeps every act of the page", async () => {
+    const a = await searchActs(depsOf(), { title: undefined, text: undefined, number: "227", year: undefined, type: undefined, page: 0 });
+    expect(a.count).toBe(10);
+    expect(a.note).not.toContain("dropped");
   });
 
   it("wants at least one of title, text, number and year", async () => {
@@ -384,7 +434,7 @@ describe("codes", () => {
   it("lists every code with its key, act, document id, page and aliases, and reads no portal", () => {
     const answer = codes();
     expect(answer.count).toBe(CODES.length);
-    expect(answer.codes).toEqual(CODES.map((c) => ({ key: c.key, name: c.name, act: c.act, doc_id: c.docId, url: actUrl(c.docId), aliases: [...c.aliases] })));
+    expect(answer.codes).toEqual(CODES.map((c) => ({ key: c.key, name: c.name, act: c.act, doc_id: c.docId, url: pageUrl(c.docId), aliases: [...c.aliases] })));
     expect(answer.codes.find((c) => c.key === "cod-fiscal")).toMatchObject({ act: "Legea nr. 227/2015", doc_id: FISCAL, url: "https://legislatie.just.ro/Public/DetaliiDocument/171282" });
   });
 });

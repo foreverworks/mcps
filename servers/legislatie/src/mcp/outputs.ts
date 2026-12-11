@@ -51,6 +51,7 @@ export const SEARCH_ACTS_OUTPUT = z.strictObject({
       title: z.string(),
       issuer: z.string(),
       publication: z.string(),
+      year: z.number().int().optional().describe("The year the act is dated, read from its title"),
       in_force_from: isoDate.optional(),
       url: z.string(),
     }),

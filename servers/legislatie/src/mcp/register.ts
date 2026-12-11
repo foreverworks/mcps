@@ -24,7 +24,7 @@ const asOf = z
   .refine(isIsoDate, { message: "a calendar date, YYYY-MM-DD" })
   .optional()
   .describe("A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date.");
-const fresh = z.boolean().optional().describe("true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today.");
+const fresh = z.boolean().optional().describe("true: fetch the page from the portal again instead of using the copy this server keeps for a few hours. Use it when an amendment was published today. It fails, and answers the portal's error, when the portal does not answer: it never falls back to the kept copy.");
 
 const AUTHENTIC = "Every answer about an act says which form it read, the date that form was consolidated to and when it was fetched, and that only the text published in Monitorul Oficial is authentic.";
 
@@ -60,12 +60,12 @@ export const registerAll = (server: McpServer, deps: Deps, documents: Documents)
       title: "Search acts",
       description:
         "Finds acts on the Portal Legislativ by words of the title, words of the text, the act's number or its year; give at least one. Each act comes with its type, number, title, issuer, where it was published, the day it came into force and its document id, which the other tools take as `act`. " +
-        `The portal answers at most ${PAGE_SIZE} acts a page: ask page 1, 2, ... for more. A \`type\` filter keeps, from the page the portal returned, the acts of that type (\`lege\`, \`hotarare\`, \`ordonanta de urgenta\`), so it can leave a page short.`,
+        `The portal answers at most ${PAGE_SIZE} acts a page: ask page 1, 2, ... for more (pages count from 0). A \`type\` filter and \`year\` keep, from the page the portal returned, the acts of that type (\`lege\`, \`hotarare\`, \`ordonanta de urgenta\`) and of that year, so they can leave a page short: go by maybe_more, not by count.`,
       inputSchema: {
         title: z.string().trim().max(200).optional().describe("Words of the act's title: \"codul fiscal\", \"protectia datelor\"."),
         text: z.string().trim().max(200).optional().describe("Words that appear in the act's text."),
         number: z.string().trim().max(20).optional().describe("The act's number, e.g. \"227\" for Law 227/2015."),
-        year: z.number().int().min(1800).max(2100).optional().describe("The act's year."),
+        year: z.number().int().min(1800).max(2100).optional().describe("The year the act is dated (an exact filter: the portal itself only takes a starting year and also returns later ones, which are dropped from the page and counted in the note)."),
         type: z.string().trim().max(60).optional().describe("Keep only acts of this type; case and diacritics are ignored."),
         page: z.number().int().min(0).max(1000).default(0).describe("The page of results, from 0."),
       },
@@ -97,7 +97,7 @@ export const registerAll = (server: McpServer, deps: Deps, documents: Documents)
       title: "Read articles",
       description:
         "The text of articles of an act, as plain text, each with its heading, the divisions it sits in and the notes on its amendments. `articles` is a list of numbers and ranges: \"38-39, 582, 6^1\" (an inserted article is written 6^1; a range runs by position in the act). " +
-        `With \`neighbours\`, the article before and after each one asked for come too, marked requested: false. A call carries at most ${MAX_ARTICLES} articles and ${MAX_CHARS} characters of article text; when that stops it, the answer says truncated and what to ask for next. ` +
+        `With \`neighbours\`, the article before and after each one asked for come too, marked requested: false. A call carries at most ${MAX_ARTICLES} articles and ${MAX_CHARS} characters of article text and notes; when that stops it, the answer says truncated and what to ask for next. ` +
         `Numbers the act does not have are listed in missing. \`notes\` false leaves out the amendment notes. With \`as_of\` it reads the act as it stood on that day. ${AUTHENTIC}`,
       inputSchema: {
         act,

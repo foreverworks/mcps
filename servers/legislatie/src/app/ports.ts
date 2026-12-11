@@ -8,9 +8,9 @@ export type SearchQuery = {
   readonly text?: string;
   /** The act's number. */
   readonly number?: string;
-  /** The act's year. */
+  /** The year to search from: the portal takes it as a lower bound, so acts of later years come back too. */
   readonly year?: number;
-  /** The page, from 0; the portal returns at most 10 acts a page. */
+  /** The page, from 0 (the portal itself counts from 1; the client adds one); at most 10 acts a page. */
   readonly page: number;
 };
 

@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { asAppError } from "../src/domain/errors.js";
-import { faultOf, isTokenFault, issuerOf, pageUrl, parseSearch, parseToken, searchEnvelope, soapAction, tokenEnvelope } from "../src/infra/soap.js";
+import { pageUrl } from "../src/domain/acts.js";
+import { faultOf, isTokenFault, issuerOf, parseSearch, parseToken, searchEnvelope, soapAction, tokenEnvelope, yearOf } from "../src/infra/soap.js";
 
 const fixture = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
@@ -39,7 +40,7 @@ describe("envelopes", () => {
 
   it("writes the search model in the order WCF reads it, nil where a field is not asked", () => {
     const xml = searchEnvelope({ number: "227", year: 2015, page: 2 }, "TOKEN123");
-    expect(xml).toContain("<a:NumarPagina>2</a:NumarPagina><a:RezultatePagina>10</a:RezultatePagina>");
+    expect(xml).toContain("<a:NumarPagina>3</a:NumarPagina><a:RezultatePagina>10</a:RezultatePagina>");
     expect(xml).toContain('<a:SearchAn>2015</a:SearchAn><a:SearchNumar>227</a:SearchNumar><a:SearchText i:nil="true"/><a:SearchTitlu i:nil="true"/>');
     expect(xml).toContain("<tokenKey>TOKEN123</tokenKey>");
     expect(xml).toContain('xmlns:a="http://schemas.datacontract.org/2004/07/FreeWebService"');
@@ -52,9 +53,14 @@ describe("envelopes", () => {
     expect(xml).toContain('<a:SearchAn i:nil="true"/>');
   });
 
+  it("asks the portal for pages counted from 1, from a query counted from 0 (the portal answers 0 and 1 alike)", () => {
+    expect(searchEnvelope({ title: "a", page: 0 }, "T")).toContain("<a:NumarPagina>1</a:NumarPagina>");
+    expect(searchEnvelope({ title: "a", page: 1 }, "T")).toContain("<a:NumarPagina>2</a:NumarPagina>");
+  });
+
   it("never asks for a negative or fractional page", () => {
-    expect(searchEnvelope({ page: -3 }, "T")).toContain("<a:NumarPagina>0</a:NumarPagina>");
-    expect(searchEnvelope({ page: 1.9 }, "T")).toContain("<a:NumarPagina>1</a:NumarPagina>");
+    expect(searchEnvelope({ page: -3 }, "T")).toContain("<a:NumarPagina>1</a:NumarPagina>");
+    expect(searchEnvelope({ page: 1.9 }, "T")).toContain("<a:NumarPagina>2</a:NumarPagina>");
   });
 });
 
@@ -102,10 +108,11 @@ describe("parseSearch", () => {
       title: "LEGE nr. 227 din 8 septembrie 2015 privind Codul fiscal",
       issuer: "Parlamentul",
       publication: "Monitorul Oficial",
+      year: 2015,
       inForceFrom: "2016-01-01",
       url: "https://legislatie.just.ro/Public/DetaliiDocument/171280",
     });
-    for (const act of acts) expect(Object.keys(act).sort()).toEqual(["docId", "inForceFrom", "issuer", "number", "publication", "title", "type", "url"]);
+    for (const act of acts) expect(Object.keys(act).sort()).toEqual(["docId", "inForceFrom", "issuer", "number", "publication", "title", "type", "url", "year"]);
   });
 
   it("cuts the issuer and publication lines off the title and collapses its whitespace", () => {
@@ -210,6 +217,24 @@ describe("parseSearch", () => {
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(acts).toHaveLength(10);
     expect(JSON.stringify(acts)).not.toContain("Articolul 1 Articolul 1");
+  });
+});
+
+describe("yearOf", () => {
+  it("reads the year from the date a title carries, not from the numbers around it", () => {
+    expect(yearOf("LEGE nr. 227 din 8 septembrie 2015 privind Codul fiscal")).toBe(2015);
+    expect(yearOf("LEGE nr. 227 din 7 iunie 2006 (*republicată*) privind prevenirea dopajului")).toBe(2006);
+    expect(yearOf("CODUL CIVIL din 26 noiembrie 1864")).toBe(1864);
+    expect(yearOf("DECIZIE nr. 5 din 1 martie 2016 referitoare la Legea nr. 63/2011")).toBe(2016);
+  });
+
+  it("is undefined for a title with no date", () => {
+    expect(yearOf("Regulamentul de organizare")).toBeUndefined();
+    expect(yearOf("")).toBeUndefined();
+  });
+
+  it("is the year of every act of the captured searches, so the year filter can act on all of them", () => {
+    for (const name of ["search-227-2015.xml", "search-codul-civil.xml"]) for (const act of parseSearch(fixture(name))) expect(act.year).toBeDefined();
   });
 });
 

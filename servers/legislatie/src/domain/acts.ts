@@ -63,6 +63,18 @@ const docIdOf = (digits: string): number | undefined => {
   return Number.isSafeInteger(id) && id >= 1 && id <= MAX_DOC_ID ? id : undefined;
 };
 
+/**
+ * Where the Portal Legislativ lives and how it addresses a document: the one
+ * place that knows it, for every layer (the page URL is the act's canonical,
+ * stable identifier, so it belongs to the domain, not to the HTTP client).
+ */
+export const PORTAL_ORIGIN = "https://legislatie.just.ro";
+export const PORTAL_HOME = `${PORTAL_ORIGIN}/`;
+/** The path of a document's page, under any origin. */
+export const pagePath = (docId: number): string => `/Public/DetaliiDocument/${docId}`;
+/** The canonical page of a document id. */
+export const pageUrl = (docId: number): string => `${PORTAL_ORIGIN}${pagePath(docId)}`;
+
 const PORTAL_HOST = /^(?:www\.)?legislatie\.just\.ro$/i;
 const PORTAL_PATH = /^\/Public\/DetaliiDocument(?:Afis)?\/(\d+)(?:\/.*)?$/i;
 
