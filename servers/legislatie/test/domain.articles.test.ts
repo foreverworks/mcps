@@ -79,7 +79,7 @@ describe("parseArticleSpec", () => {
 
 describe("selectArticles", () => {
   const civil = parsedFixture("cod-civil-130143", 130143);
-  const roomy: SelectionLimits = { neighbours: false, maxArticles: 100, maxChars: 1_000_000 };
+  const roomy: SelectionLimits = { neighbours: false, maxArticles: 100, maxChars: 1_000_000, notes: false };
   const numbers = (picked: readonly { readonly article: { readonly number: string } }[]) => picked.map((entry) => entry.article.number);
 
   it("answers in document order, whatever order the spec asks in, once each", () => {
@@ -137,7 +137,7 @@ describe("selectArticles", () => {
 
   it("stops before the article that would pass the character limit, truncated", () => {
     const doc = documentOf([{ number: "1", text: "a".repeat(40) }, { number: "2", text: "b".repeat(40) }, { number: "3", text: "c".repeat(40) }]);
-    const selection = selectArticles(doc, parseArticleSpec("1-3"), { neighbours: false, maxArticles: 10, maxChars: 100 });
+    const selection = selectArticles(doc, parseArticleSpec("1-3"), { neighbours: false, maxArticles: 10, maxChars: 100, notes: false });
     expect(numbers(selection.picked)).toEqual(["1", "2"]);
     expect(selection).toMatchObject({ truncated: true, missing: [] });
     expect(selection.picked.every((entry) => !entry.cut)).toBe(true);
@@ -146,7 +146,7 @@ describe("selectArticles", () => {
   it("cuts an article longer than the whole limit at a line boundary, flags it, and is truncated", () => {
     const text = ["(1) " + "x".repeat(30), "(2) " + "y".repeat(30), "(3) " + "z".repeat(30)].join("\n");
     const doc = documentOf([{ number: "7", heading: "Lung", text }, { number: "8", text: "scurt" }]);
-    const selection = selectArticles(doc, parseArticleSpec("7, 8"), { neighbours: true, maxArticles: 10, maxChars: 80 });
+    const selection = selectArticles(doc, parseArticleSpec("7, 8"), { neighbours: true, maxArticles: 10, maxChars: 80, notes: false });
     expect(selection.truncated).toBe(true);
     expect(selection.picked).toHaveLength(1);
     const [only] = selection.picked;
@@ -159,7 +159,7 @@ describe("selectArticles", () => {
 
   it("answers the first line of an article whose first line alone is longer than the limit", () => {
     const doc = documentOf([{ number: "7", text: `${"x".repeat(200)}\nsecond` }]);
-    const selection = selectArticles(doc, parseArticleSpec("7"), { neighbours: false, maxArticles: 10, maxChars: 50 });
+    const selection = selectArticles(doc, parseArticleSpec("7"), { neighbours: false, maxArticles: 10, maxChars: 50, notes: false });
     expect(selection.picked[0]).toMatchObject({ cut: true });
     expect(selection.picked[0]?.article.text).toBe("x".repeat(200));
     expect(selection.truncated).toBe(true);
@@ -167,22 +167,22 @@ describe("selectArticles", () => {
 
   it("does not cut an article that fits exactly, and leaves a later one that is too long for another request", () => {
     const doc = documentOf([{ number: "1", text: "a".repeat(50) }, { number: "2", text: "b".repeat(500) }]);
-    const exact = selectArticles(doc, parseArticleSpec("1"), { neighbours: false, maxArticles: 5, maxChars: 50 });
+    const exact = selectArticles(doc, parseArticleSpec("1"), { neighbours: false, maxArticles: 5, maxChars: 50, notes: false });
     expect(exact.picked[0]?.cut).toBe(false);
     expect(exact.truncated).toBe(false);
-    const both = selectArticles(doc, parseArticleSpec("1, 2"), { neighbours: false, maxArticles: 5, maxChars: 100 });
+    const both = selectArticles(doc, parseArticleSpec("1, 2"), { neighbours: false, maxArticles: 5, maxChars: 100, notes: false });
     expect(numbers(both.picked)).toEqual(["1"]);
     expect(both.truncated).toBe(true);
   });
 
   it("adds neighbours only while there is room, and none once the selection was cut short", () => {
     const doc = documentOf([{ number: "1", text: "a".repeat(30) }, { number: "2", text: "b".repeat(30) }, { number: "3", text: "c".repeat(30) }, { number: "4", text: "d".repeat(500) }]);
-    const roomFor = selectArticles(doc, parseArticleSpec("2"), { neighbours: true, maxArticles: 3, maxChars: 100 });
+    const roomFor = selectArticles(doc, parseArticleSpec("2"), { neighbours: true, maxArticles: 3, maxChars: 100, notes: false });
     expect(numbers(roomFor.picked)).toEqual(["1", "2", "3"]);
-    const noRoom = selectArticles(doc, parseArticleSpec("2"), { neighbours: true, maxArticles: 2, maxChars: 100 });
+    const noRoom = selectArticles(doc, parseArticleSpec("2"), { neighbours: true, maxArticles: 2, maxChars: 100, notes: false });
     expect(numbers(noRoom.picked)).toEqual(["1", "2"]);
     expect(noRoom.truncated).toBe(false);
-    const cut = selectArticles(doc, parseArticleSpec("3, 4"), { neighbours: true, maxArticles: 5, maxChars: 100 });
+    const cut = selectArticles(doc, parseArticleSpec("3, 4"), { neighbours: true, maxArticles: 5, maxChars: 100, notes: false });
     expect(numbers(cut.picked)).toEqual(["3"]);
     expect(cut.truncated).toBe(true);
   });
@@ -192,8 +192,53 @@ describe("selectArticles", () => {
     expect(selectArticles(doc, parseArticleSpec("1"), roomy).picked.map((entry) => entry.article.ordinal)).toEqual([0, 2]);
   });
 
-  it("reads the real articles it picks", () => {
-    const [picked] = selectArticles(civil, parseArticleSpec("1385"), roomy).picked;
-    expect(picked?.article).toBe(articleOf(civil, "1385"));
+  it("reads the real articles it picks, telling a note the article repeats once", () => {
+    const real = articleOf(civil, "1385");
+    expect(real.notes).toHaveLength(2);
+    expect(real.notes[0]).toBe(real.notes[1]);
+    const [picked] = selectArticles(civil, parseArticleSpec("1385"), { ...roomy, notes: true }).picked;
+    expect(picked?.article).toEqual({ ...real, notes: [real.notes[0]] });
+    const [other] = selectArticles(civil, parseArticleSpec("1"), { ...roomy, notes: true }).picked;
+    expect(other?.article).toBe(articleOf(civil, "1"));
+  });
+
+  describe("with notes counted", () => {
+    const withNotes = (notes: readonly string[]) => documentOf([{ number: "1", text: "t".repeat(40), notes }, { number: "2", text: "u".repeat(40), notes: ["n".repeat(30)] }]);
+
+    it("counts an article's notes against the limit when they are sent, and not when they are not", () => {
+      const doc = withNotes(["a".repeat(30), "b".repeat(30)]);
+      const spec = parseArticleSpec("1-2");
+      const limits = { neighbours: false, maxArticles: 10, maxChars: 100 };
+      const sent = selectArticles(doc, spec, { ...limits, notes: true });
+      expect(numbers(sent.picked)).toEqual(["1"]);
+      expect(sent).toMatchObject({ truncated: true });
+      const left = selectArticles(doc, spec, { ...limits, notes: false });
+      expect(numbers(left.picked)).toEqual(["1", "2"]);
+      expect(left.truncated).toBe(false);
+    });
+
+    it("counts a repeated note once, and keeps the first of each in order", () => {
+      const doc = withNotes(["x".repeat(30), "y".repeat(30), "x".repeat(30)]);
+      const selection = selectArticles(doc, parseArticleSpec("1"), { neighbours: false, maxArticles: 10, maxChars: 100, notes: true });
+      expect(selection.truncated).toBe(false);
+      expect(selection.picked[0]?.cut).toBe(false);
+      expect(selection.picked[0]?.article.notes).toEqual(["x".repeat(30), "y".repeat(30)]);
+    });
+
+    it("cuts an article whose notes alone pass the limit: the text whole, the notes that fit, cut true", () => {
+      const doc = withNotes(["a".repeat(30), "b".repeat(30), "c".repeat(30)]);
+      const selection = selectArticles(doc, parseArticleSpec("1"), { neighbours: false, maxArticles: 10, maxChars: 100, notes: true });
+      expect(selection.truncated).toBe(true);
+      const [only] = selection.picked;
+      expect(only?.cut).toBe(true);
+      expect(only?.article.text).toBe("t".repeat(40));
+      expect(only?.article.notes).toEqual(["a".repeat(30), "b".repeat(30)]);
+    });
+
+    it("counts the notes of a neighbour too", () => {
+      const doc = documentOf([{ number: "1", text: "a".repeat(10) }, { number: "2", text: "b".repeat(10) }, { number: "3", text: "c".repeat(10), notes: ["n".repeat(100)] }]);
+      const near = selectArticles(doc, parseArticleSpec("2"), { neighbours: true, maxArticles: 5, maxChars: 60, notes: true });
+      expect(numbers(near.picked)).toEqual(["1", "2"]);
+    });
   });
 });

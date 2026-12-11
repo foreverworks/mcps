@@ -1,15 +1,10 @@
 import { compact, isIsoDate } from "@foreverworks/mcp-kit";
 
 import { fail, inputError, notFound } from "../../domain/errors.js";
-import { resolveAct } from "../../domain/acts.js";
+import { pageUrl, resolveAct } from "../../domain/acts.js";
 import type { LegalDocument, Version } from "../../domain/types.js";
 import { versionOn } from "../../domain/versions.js";
 import type { Documents, Read } from "../documents.js";
-
-export const PORTAL_HOME = "https://legislatie.just.ro/";
-
-/** The canonical page of a document on the portal. */
-export const actUrl = (docId: number): string => `https://legislatie.just.ro/Public/DetaliiDocument/${docId}`;
 
 /** Said with every answer about an act's text. */
 export const AUTHENTIC_TEXT =
@@ -45,12 +40,12 @@ export const readAct = async (documents: Documents, request: ActRequest): Promis
   if (!isIsoDate(request.asOf)) return fail(inputError(`as_of is a calendar date, YYYY-MM-DD, not "${request.asOf}"`));
   const chosen = versionOn(versions, request.asOf);
   if (chosen === undefined) {
-    const earliest = versions.map((v) => v.consolidatedOn).sort()[0];
+    const earliest = [...versions].sort((a, b) => (a.consolidatedOn < b.consolidatedOn ? -1 : a.consolidatedOn > b.consolidatedOn ? 1 : 0))[0];
     return fail(
       notFound(
         earliest === undefined
-          ? `The portal lists no consolidation of "${base.doc.title}", so there is no form of it as of ${request.asOf}. Read it without as_of: ${actUrl(docId)}`
-          : `${request.asOf} is earlier than every consolidation the portal lists for "${base.doc.title}": the earliest is ${earliest}. The text before it is the act as first published, at ${actUrl(docId)}`,
+          ? `The portal lists no consolidation of "${base.doc.title}", so there is no form of it as of ${request.asOf}. Read it without as_of (the page of document ${docId}, ${pageUrl(docId)}, is the form the portal serves now).`
+          : `${request.asOf} is earlier than every consolidation the portal lists for "${base.doc.title}": the earliest is ${earliest.consolidatedOn}, document ${earliest.docId} (${pageUrl(earliest.docId)}), the oldest form the portal serves. Use as_of ${earliest.consolidatedOn} or later; the portal has nothing older to read.`,
       ),
     );
   }
@@ -77,7 +72,7 @@ export const actFields = (r: Resolved, ...extra: readonly (string | undefined)[]
     ok: true as const,
     doc_id: r.doc.docId,
     title: r.doc.title,
-    url: actUrl(r.doc.docId),
+    url: pageUrl(r.doc.docId),
     form: r.doc.form.kind,
     consolidated_on: r.doc.form.kind === "consolidated" ? r.doc.form.consolidatedOn : undefined,
     as_of: r.asOf,

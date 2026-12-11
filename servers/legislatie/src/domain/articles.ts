@@ -6,8 +6,9 @@ export type ArticleWanted = { readonly kind: "one"; readonly number: string } | 
 export type ArticleSpec = readonly ArticleWanted[];
 
 /**
- * One article answered, and whether it was asked for (false: a neighbour). `cut` is true when the article's own
- * text alone is longer than the character limit: its text then ends at a line boundary and the selection is truncated.
+ * One article answered, and whether it was asked for (false: a neighbour). `cut` is true when the article alone
+ * (its text, and its notes when they are counted) is longer than the character limit: its text then ends at a line
+ * boundary, its notes keep what room is left, and the selection is truncated.
  */
 export type Picked = { readonly article: Article; readonly requested: boolean; readonly cut: boolean };
 
@@ -19,7 +20,14 @@ export type Selection = {
   readonly truncated: boolean;
 };
 
-export type SelectionLimits = { readonly neighbours: boolean; readonly maxArticles: number; readonly maxChars: number };
+export type SelectionLimits = {
+  readonly neighbours: boolean;
+  readonly maxArticles: number;
+  /** The most characters of text, and of notes when `notes` is set, one selection carries. */
+  readonly maxChars: number;
+  /** Whether the answer carries the notes: they then count against `maxChars`. */
+  readonly notes: boolean;
+};
 
 /** The most items one spec may hold. */
 export const MAX_SPEC_ITEMS = 50;
@@ -76,8 +84,11 @@ export const parseArticleSpec = (spec: string): ArticleSpec => {
   });
 };
 
-/** The size an article counts for against the character limit. */
-const sizeOf = (article: Article): number => article.text.length;
+/** The notes of an article, in order, each once: an amendment an article repeats under several of its parts is told once. */
+const distinctNotes = (notes: readonly string[]): readonly string[] => [...new Set(notes)];
+
+/** The size an article counts for against the character limit: its text, and its notes when they are sent. */
+const sizeOf = (article: Article, withNotes: boolean): number => article.text.length + (withNotes ? distinctNotes(article.notes).reduce((sum, note) => sum + note.length, 0) : 0);
 
 /** The text cut after the last whole line that fits, keeping at least the first line. */
 const cutText = (text: string, maxChars: number): string => {
@@ -93,6 +104,20 @@ const cutText = (text: string, maxChars: number): string => {
   return kept.join("\n");
 };
 
+/** The article cut to `maxChars`: its text at a line, then as many whole notes, in order, as the room left holds. */
+const cutArticle = (article: Article, maxChars: number, withNotes: boolean): Article => {
+  const text = cutText(article.text, maxChars);
+  if (!withNotes) return { ...article, text };
+  const notes: string[] = [];
+  let used = text.length;
+  for (const note of distinctNotes(article.notes)) {
+    if (used + note.length > maxChars) break;
+    notes.push(note);
+    used += note.length;
+  }
+  return { ...article, text, notes };
+};
+
 type Positions = { readonly first: ReadonlyMap<string, number>; readonly last: ReadonlyMap<string, number> };
 
 const positionsOf = (articles: readonly Article[]): Positions => {
@@ -103,6 +128,12 @@ const positionsOf = (articles: readonly Article[]): Positions => {
     last.set(article.number, index);
   });
   return { first, last };
+};
+
+/** The article with its repeated notes told once; the article itself when it has none. */
+const once = (article: Article): Article => {
+  const notes = distinctNotes(article.notes);
+  return notes.length === article.notes.length ? article : { ...article, notes };
 };
 
 /** The articles a spec asks for, in document order, within the limits. */
@@ -143,7 +174,7 @@ export const selectArticles = (doc: LegalDocument, spec: ArticleSpec, limits: Se
       truncated = true;
       break;
     }
-    const size = sizeOf(article);
+    const size = sizeOf(article, limits.notes);
     if (used + size <= limits.maxChars) {
       chosen.set(index, false);
       used += size;
@@ -160,9 +191,9 @@ export const selectArticles = (doc: LegalDocument, spec: ArticleSpec, limits: Se
     for (const index of inOrder) for (const near of [index - 1, index + 1]) if (near >= 0 && near < doc.articles.length && !requested.has(near)) neighbours.add(near);
     for (const index of [...neighbours].sort((a, b) => a - b)) {
       const article = doc.articles[index];
-      if (article === undefined || chosen.size >= limits.maxArticles || used + sizeOf(article) > limits.maxChars) continue;
+      if (article === undefined || chosen.size >= limits.maxArticles || used + sizeOf(article, limits.notes) > limits.maxChars) continue;
       chosen.set(index, false);
-      used += sizeOf(article);
+      used += sizeOf(article, limits.notes);
     }
   }
 
@@ -171,7 +202,7 @@ export const selectArticles = (doc: LegalDocument, spec: ArticleSpec, limits: Se
     .flatMap(([index, cut]): Picked[] => {
       const article = doc.articles[index];
       if (article === undefined) return [];
-      return [{ article: cut ? { ...article, text: cutText(article.text, limits.maxChars) } : article, requested: requested.has(index), cut }];
+      return [{ article: cut ? cutArticle(article, limits.maxChars, limits.notes) : once(article), requested: requested.has(index), cut }];
     });
   return { picked, missing, truncated };
 };

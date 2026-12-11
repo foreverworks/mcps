@@ -1,6 +1,7 @@
 import { isIsoDate } from "@foreverworks/mcp-kit";
 
 import type { SearchQuery } from "../app/ports.js";
+import { pageUrl } from "../domain/acts.js";
 import { drift, fail } from "../domain/errors.js";
 import type { ActSummary } from "../domain/types.js";
 
@@ -14,6 +15,9 @@ import type { ActSummary } from "../domain/types.js";
  *   members in alphabetical order, which is the order below) and the token,
  *   and answers a `SearchResult` holding up to `RezultatePagina` (at most 10)
  *   `Legi` records, or an empty `SearchResult` for no match.
+ * - NumarPagina is 1-based: 0 and 1 both answer the first ten acts (measured
+ *   2026-12-11, number 905). The query's page is 0-based, so one is added here.
+ *   SearchAn is a lower bound, not the year: year 2017 answers 2017 to 2020.
  * - Each `Legi` carries DataVigoare, Emitent, LinkHtml, Numar, Publicatie,
  *   Text, TipAct and Titlu. Text is the act's FULL text (up to 1.4 MB a
  *   record, 6 MB for a title search), which this server never uses: it is cut
@@ -51,7 +55,7 @@ const member = (name: string, value: string | number | undefined): string =>
 export const searchEnvelope = (query: SearchQuery, token: string): string =>
   envelope(
     `<Search xmlns="${SOAP_NAMESPACE}"><SearchModel xmlns:a="${CONTRACT_NAMESPACE}" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">` +
-      `<a:NumarPagina>${Math.max(0, Math.trunc(query.page))}</a:NumarPagina><a:RezultatePagina>10</a:RezultatePagina>` +
+      `<a:NumarPagina>${Math.max(0, Math.trunc(query.page)) + 1}</a:NumarPagina><a:RezultatePagina>10</a:RezultatePagina>` +
       `${member("SearchAn", query.year)}${member("SearchNumar", query.number)}${member("SearchText", query.text)}${member("SearchTitlu", query.title)}` +
       `</SearchModel><tokenKey>${escapeXml(token)}</tokenKey></Search>`,
   );
@@ -98,11 +102,6 @@ export const parseToken = (xml: string): string => {
   const token = field(xml, "GetTokenResult")?.trim();
   return token !== undefined && /^[A-Za-z0-9]{8,200}$/.test(token) ? token : fail(drift("the Portal Legislativ's GetToken answer holds no token (no GetTokenResult of letters and digits)"));
 };
-
-const PORTAL_BASE = "https://legislatie.just.ro";
-
-/** The canonical page of a document id. */
-export const pageUrl = (docId: number): string => `${PORTAL_BASE}/Public/DetaliiDocument/${docId}`;
 
 /** What follows the title in Titlu: the issuer and the publication, labelled "EMITENT:" and "PUBLICAT ÎN:" (colons absent in some records). */
 const TITLE_END = /\s(?:EMITENT|PUBLICAT\s+[ÎI]N)\b/;
@@ -155,6 +154,12 @@ const dateOf = (text: string | undefined): string | undefined => {
   return day !== undefined && isIsoDate(day) ? day : undefined;
 };
 
+/** The year an act is dated, from the date its title carries ("LEGE nr. 227 din 8 septembrie 2015 ..."); undefined when the title has no such date. */
+export const yearOf = (title: string): number | undefined => {
+  const year = /\bdin\s+\d{1,2}\s+\p{L}+\s+(\d{4})\b/u.exec(title)?.[1];
+  return year === undefined ? undefined : Number(year);
+};
+
 const RECORD = /<(?:[\w.-]+:)?Legi>([\s\S]*?)<\/(?:[\w.-]+:)?Legi>/g;
 const TEXT = /<(?:[\w.-]+:)?Text(?:\s[^>/]*)?>[\s\S]*?<\/(?:[\w.-]+:)?Text>/g;
 
@@ -171,13 +176,15 @@ export const parseSearch = (xml: string): readonly ActSummary[] => {
     if (id === undefined) fail(drift(`the Portal Legislativ listed an act whose LinkHtml "${link}" holds no document id`));
     const docId = Number(id);
     const titlu = field(body, "Titlu") ?? "";
+    const title = titleOf(titlu);
     return {
       docId,
       type: collapse(field(body, "TipAct") ?? ""),
       number: collapse(field(body, "Numar") ?? ""),
-      title: titleOf(titlu),
+      title,
       issuer: issuerOf(field(body, "Emitent") ?? "", titlu),
       publication: collapse(field(body, "Publicatie") ?? ""),
+      year: yearOf(title),
       inForceFrom: dateOf(field(body, "DataVigoare")),
       url: pageUrl(docId),
     };

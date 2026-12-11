@@ -2,7 +2,7 @@
 
 ## 0.1.0
 
-The first release. Romanian legislation from the Ministry of Justice's Portal Legislativ, in its consolidated form (the text with every amendment worked in), read article by article: the codes by name, any act found by title, text, number or year, an act's outline with its divisions and article ranges, the text of articles by number and range with their path and amendment notes, and a search inside one act. Every earlier consolidation the portal keeps can be read by date with `as_of`. Answers are bounded (25 articles and 60,000 characters of text a call), say which form they read and when it was fetched, and remind that only the text published in Monitorul Oficial is authentic.
+The first release. Romanian legislation from the Ministry of Justice's Portal Legislativ, in its consolidated form (the text with every amendment worked in), read article by article: the codes by name, any act found by title, text, number or year, an act's outline with its divisions and article ranges, the text of articles by number and range with their path and amendment notes, and a search inside one act. Every earlier consolidation the portal keeps can be read by date with `as_of`. Answers are bounded (25 articles and 60,000 characters of text and notes a call), say which form they read and when it was fetched, and remind that only the text published in Monitorul Oficial is authentic.
 
 Every tool is `read`, and it needs no account or key. Nothing here writes: no tool is `money`.
 

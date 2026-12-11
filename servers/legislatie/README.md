@@ -99,7 +99,7 @@ instead of using the copy kept for a few hours.
 | `codes` | read | The codes known by name: key, name, act, document id and page. Reads nothing from the portal. |
 | `search_acts` | read | Acts by words of the title, words of the text, number or year, with an optional type filter, a page at a time (the portal answers at most 10 acts a page). |
 | `act_outline` | read | An act's shape: its divisions with their article ranges (cut when long), article count, first and last article, annexes, and its newest 30 consolidations with the total. |
-| `read_articles` | read | Articles by number and range (`38-39, 582, 6^1`), at most 25 articles and 60,000 characters of text a call, each with heading, path, text and amendment notes; optionally the neighbours of each. Lists missing numbers and says what to ask next when it stops short. |
+| `read_articles` | read | Articles by number and range (`38-39, 582, 6^1`), at most 25 articles and 60,000 characters of text and notes a call, each with heading, path, text and amendment notes; optionally the neighbours of each. Lists missing numbers and says what to ask next when it stops short. |
 | `search_in_act` | read | The articles of one act that hold every word of a query, best first, with an excerpt around the first match; 10 by default, 25 at most. |
 
 Every answer about an act's text carries `doc_id`, `title`, `url` (the page
@@ -114,12 +114,13 @@ on (it turns away some networks, mostly outside the EU). Try again in a few
 minutes; if it never answers, run the server from a machine in the EU.
 
 **`not_found`: "... is earlier than every consolidation the portal lists".**
-`as_of` is before the oldest consolidation. The error names that date. The text
-before it is the act as first published, on the page the error gives; call
-without `as_of` to read the oldest form the portal serves.
+`as_of` is before the oldest consolidation. The error names that date and the
+earliest consolidation's own document id and page, the oldest form the portal
+serves; use `as_of` on that date or later. Without `as_of` a call reads the
+newest consolidation, never the oldest.
 
 **An answer says `truncated`.** A call carries at most 25 articles and 60,000
-characters of text. The answer's `next_articles` is what to ask for next. An
+characters of text and notes. The answer's `next_articles` is what to ask for next. An
 article marked `cut` was longer than the limit; ask for it on its own.
 
 **An amendment from the last days is missing.** The portal consolidates after
@@ -147,7 +148,10 @@ which returns at most 10 acts a page.
 **Parsing and limits.** A page is parsed once into an outline and plain-text
 articles, kept for six hours (`LEGISLATIE_FRESH_HOURS`) and only a few at a time
 (`LEGISLATIE_KEEP`), because a code's page is several MB. Concurrent reads of
-one page share one fetch. An answer is bounded (25 articles, 60,000 characters,
+one page share one fetch. An id the portal does not have is remembered as
+missing for ten minutes (finding out costs about 11 seconds); `fresh: true` asks
+again and fails when the portal does not answer. An answer is bounded (25
+articles, 60,000 characters of text and notes,
 200 divisions, 30 consolidations, 50 annexes), so a large act never fills a
 conversation, and each cut says what to ask for next.
 
@@ -164,8 +168,11 @@ its date, and never presents it as more.
   into force; between two consolidation dates the earlier one is read.
 - `search_in_act` finds articles that hold every word of the query, ignoring
   case and diacritics. It does not rank by meaning.
-- `search_acts` is the portal's own search: at most 10 acts a page, and a type
-  filter applies to the page the portal returned, so it can leave a page short.
+- `search_acts` is the portal's own search: at most 10 acts a page, and the type
+  and year filters apply to the page the portal returned, so they can leave a
+  page short (go by `maybe_more`, not by `count`). The portal takes the year as
+  a starting year and also returns later ones; the server drops the acts dated
+  in other years and says how many.
 - An act the portal never consolidated has only its text as published.
 - The portal refuses some networks, and the server cannot reach it from them.
 
@@ -176,20 +183,24 @@ portal's own documentation). The Ministry of Justice publishes no MCP server of
 its own. What was found, and why this one is still needed:
 
 - [rboarescu/legislatie-ro-mcp](https://github.com/rboarescu/legislatie-ro-mcp)
-  (MIT, Python, stdio). The closest in purpose, and its findings about the
-  portal's SOAP service were the starting point for how this server reaches the
-  portal: thank you. Its cache never refreshes consolidated text, it has no
-  tests, and its output is not bounded, so a large act can fill a conversation.
+  (MIT, Python, stdio, and a Cloudflare Worker). The closest in purpose, and its
+  findings about the portal's SOAP service were the starting point for how this
+  server reaches the portal: thank you. Read in its `server.py` on 2026-12-11:
+  it fetches an act's consolidated page once and keeps the articles in SQLite
+  with no expiry, so that text is never fetched again (only its search results
+  expire, after a day); it has no test folder. It does bound its answers (an
+  excerpt is capped at 2,500 characters and an article search at 15 articles).
 - [matematicsolutions/ro-eli-mcp](https://github.com/matematicsolutions/ro-eli-mcp)
-  (Apache-2.0). Returns whole acts only, with no article-level reading and no
-  earlier consolidations.
-- [mirceabatranu/justitie-mcp](https://github.com/mirceabatranu/justitie-mcp)
-  covers court records, not legislation.
+  (Apache-2.0, Python, stdio). Read in its source on 2026-12-11: `ro_get_text`
+  returns the whole text of one act, as the portal's search carries it, in one
+  answer with no size bound and no reading by article, and it neither lists the
+  consolidations of an act nor chooses one by date. It has tests.
+- `mirceabatranu/justitie-mcp` was found on 2026-12-11 and is no longer public.
 - The HowToRomania hosted connector is hosted only, so it cannot be run on your
   own machine or inside your own network.
 - [Ansvar-Systems/Romanian-law-mcp](https://github.com/Ansvar-Systems/Romanian-law-mcp)
-  is a static snapshot of the law aimed at cybersecurity compliance, not the
-  portal's current text.
+  is archived (its last push was in July 2026). It is a static snapshot of the
+  law aimed at cybersecurity compliance, not the portal's current text.
 - [legalize-dev/legalize-ro](https://github.com/legalize-dev/legalize-ro) keeps
   Romanian laws as Markdown in git, which is a good way to diff them; it was last
   updated in June 2026 and is not a server.

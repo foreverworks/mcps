@@ -75,6 +75,20 @@ describe("search", () => {
     for (const s of h.sent) expect(s.headers["user-agent"]).toBe("mcps-legislatie/9.9.9 (+https://github.com/foreverworks/mcps)");
   });
 
+  it("counts pages from 0 and sends the portal's own 1-based number, so page 0 and page 1 are different pages", async () => {
+    // The portal answers NumarPagina 0 and 1 with the same first ten acts (measured 2026-12-11, number 905); 2 is the second page.
+    const h = harness((s) => {
+      if (isToken(s)) return { body: fixture("token.xml") };
+      const asked = Number(/<a:NumarPagina>(\d+)<\/a:NumarPagina>/.exec(s.body)?.[1]);
+      return { body: fixture(asked <= 1 ? "search-227-2015.xml" : "search-codul-civil.xml") };
+    });
+    const first = await h.portal.search({ number: "905", page: 0 });
+    const second = await h.portal.search({ number: "905", page: 1 });
+    expect(first[0]?.docId).not.toBe(second[0]?.docId);
+    const pages = h.sent.filter(isSearch).map((s) => /<a:NumarPagina>(\d+)<\/a:NumarPagina>/.exec(s.body)?.[1]);
+    expect(pages).toEqual(["1", "2"]);
+  });
+
   it("names itself after the package when no version is given", () => {
     expect(userAgent("0.1.0")).toBe("mcps-legislatie/0.1.0 (+https://github.com/foreverworks/mcps)");
   });
