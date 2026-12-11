@@ -248,6 +248,13 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
       expect([...results].sort()).toEqual(["ok", "stale"]);
     });
 
+    it("refuses a rename as stale when an archive got there first", async () => {
+      await putNote(deps, { layer: "shared", path: "race/d.md", content: "d", baseVersion: 0 });
+      await archiveNote(deps, { layer: "shared", path: "race/d.md", baseVersion: 1 });
+      const lost = await renameNote(deps, { layer: "shared", path: "race/d.md", newPath: "race/d2.md", baseVersion: 1 }).then(() => "ok", (thrown: unknown) => asAppError(thrown)?.kind);
+      expect(lost).toBe("stale");
+    });
+
     it("gives every change its own seq, in the order they became visible", async () => {
       await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((n) => putNote(deps, { layer: "shared", path: `race/many-${n}.md`, content: String(n), baseVersion: 0 })));
       const rows = await sql<{ seq: string; updated_at: Date }>("SELECT seq, updated_at FROM notes WHERE path LIKE 'race/many-%' ORDER BY seq");

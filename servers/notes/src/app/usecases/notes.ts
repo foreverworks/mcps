@@ -100,8 +100,10 @@ export const renameNote = async (deps: Deps, a: { readonly layer: string; readon
   const ctx = writeContext(deps, who, a.layer);
   return deps.store.transaction(async (tx) => {
     const current = await tx.current(a.layer, a.path);
-    if (current === undefined || current.archived) return fail(notFound(`no live note ${a.path} in layer ${a.layer}`));
+    if (current === undefined) return fail(notFound(`no note ${a.path} in layer ${a.layer}`));
+    // The version comes first: a writer that lost a race to an archive learns it is stale, with the current note.
     if (current.version !== a.baseVersion) return fail(stale(`${a.path} is at version ${current.version}, not ${a.baseVersion}`, toView(current)));
+    if (current.archived) return fail(notFound(`no live note ${a.path} in layer ${a.layer}`));
     const target = await tx.current(a.layer, a.newPath);
     if (target !== undefined && !target.archived) return fail(exists(`${a.newPath} already exists in layer ${a.layer} at version ${target.version}`, toView(target)));
     await saveNote(tx, ctx, { path: a.path, content: current.content, op: "rename", archived: true, previous: current });
