@@ -680,7 +680,7 @@
   {
     "name": "search_in_act",
     "title": "Search inside an act",
-    "description": "Finds the articles of one act that hold every word of a query, best first, each with an excerpt around the first match and its place in the act. Diacritics and case are ignored (ş and ș, ţ and ț alike). Read the articles it finds with read_articles. With `as_of` it searches the act as it stood on that day. Every answer about an act says which form it read, the date that form was consolidated to and when it was fetched, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "Finds the articles of one act that hold every word of a query, best first, each with an excerpt around the best match and its place in the act. Diacritics and case are ignored (ş and ș, ţ and ț alike), and the endings of Romanian are forgiven (\"cota\" finds \"cotele\"). Rare words weigh more than common ones, words that stand close together and words in an article's heading count for more, and a very long article does not win by volume. If no article holds every word (a query of three or more), it returns the ones that hold most of them and says `partial`. Read the articles it finds with read_articles. With `as_of` it searches the act as it stood on that day. Every answer about an act says which form it read, the date that form was consolidated to and when it was fetched, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -770,6 +770,10 @@
         "query": {
           "type": "string"
         },
+        "partial": {
+          "type": "boolean",
+          "description": "true when no article holds every word and the hits are the ones that hold most of them"
+        },
         "count": {
           "type": "integer",
           "minimum": -9007199254740991,
@@ -823,6 +827,7 @@
         "fetched_at",
         "authentic_text",
         "query",
+        "partial",
         "count",
         "hits"
       ],

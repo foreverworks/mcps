@@ -105,6 +105,7 @@ export const READ_ARTICLES_OUTPUT = z.strictObject({
 export const SEARCH_IN_ACT_OUTPUT = z.strictObject({
   ...ACT,
   query: z.string(),
+  partial: z.boolean().describe("true when no article holds every word and the hits are the ones that hold most of them"),
   count: z.number().int(),
   hits: z.array(z.strictObject({ number: z.string(), label: z.string(), heading: z.string(), path: z.array(z.string()), excerpt: z.string(), score: z.number() })),
 });

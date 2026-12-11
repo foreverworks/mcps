@@ -348,6 +348,16 @@ describe("search_in_act", () => {
     expect(a.note).toContain("No article holds every word");
   });
 
+  it("says when the hits are only partial matches, and not when every word is held", async () => {
+    const full = await searchInAct(world().documents, { act: "cod-fiscal", query: "Principiile fiscalitatii", limit: 10, asOf: undefined, fresh: undefined });
+    expect(full).toMatchObject({ partial: false });
+    expect(full.note).toBeUndefined();
+    const partial = await searchInAct(world().documents, { act: "cod-fiscal", query: "principiile fiscalitatii zmeura", limit: 10, asOf: undefined, fresh: undefined });
+    expect(partial).toMatchObject({ partial: true });
+    expect(partial.hits[0]).toMatchObject({ number: "3" });
+    expect(partial.note).toContain("these hold most of them");
+  });
+
   it("refuses a query with no words", async () => {
     expect(await failure(searchInAct(world().documents, { act: "cod-fiscal", query: "  ", limit: 10, asOf: undefined, fresh: undefined }))).toMatchObject({ kind: "input" });
   });
