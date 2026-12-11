@@ -25,7 +25,7 @@ export const remedyFor = (error: AppError): string => {
     case "not_found":
       return "check the act (search_acts finds its document id) and the article numbers (act_outline lists them)";
     case "api":
-      return "the Portal Legislativ did not answer; retry in a few minutes, and if it never answers, check that this host may reach legislatie.just.ro (it refuses some networks)";
+      return "the Portal Legislativ did not answer; retry in a few minutes, and if it never answers, check that this host may reach legislatie.just.ro (the portal refuses some networks, mostly outside the EU)";
     case "drift":
       return "the Portal Legislativ's page or SOAP answer is not what this server expects: compare https://legislatie.just.ro/ with the server's README and fix the parser";
   }
