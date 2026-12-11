@@ -1,10 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { buildApp, DEFAULT_KEEP } from "../src/composition.js";
-import { fakePortal } from "./fixtures.js";
-
-// The documents are the portal slice's; here only the settings the root passes to them are looked at.
-vi.mock("../src/app/documents.js", () => ({ makeDocuments: (deps: unknown) => ({ read: async () => ({ deps }) }) }));
+import { CIVIL, FETCHED, fakePortal } from "./portalFake.js";
 
 describe("buildApp", () => {
   const portal = fakePortal();
@@ -29,5 +26,17 @@ describe("buildApp", () => {
 
   it("treats a blank setting as unset", () => {
     expect(buildApp({ env: { LEGISLATIE_KEEP: " " }, portal }).deps.keep).toBe(DEFAULT_KEEP);
+  });
+
+  it("builds documents that read the portal's page and keep it for the freshness it was given", async () => {
+    const fake = fakePortal();
+    let now = FETCHED;
+    const { documents } = buildApp({ env: { LEGISLATIE_FRESH_HOURS: "1" }, portal: fake, now: () => now });
+    expect((await documents.read(CIVIL)).doc.title).toContain("CODUL CIVIL");
+    await documents.read(CIVIL);
+    expect(fake.fetched).toEqual([CIVIL]);
+    now += 3_600_001;
+    await documents.read(CIVIL);
+    expect(fake.fetched).toEqual([CIVIL, CIVIL]);
   });
 });
