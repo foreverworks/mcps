@@ -1,0 +1,311 @@
+import { once } from "@foreverworks/mcp-kit";
+import pg from "pg";
+
+import type { Change, ListItem, Op, Store, Version, WriteTx } from "../app/ports.js";
+import { asAppError, fail } from "../domain/errors.js";
+import type { Frontmatter } from "../domain/frontmatter.js";
+import { resolveLink, type Candidate } from "../domain/links.js";
+import type { LinkView, NoteRecord } from "../domain/note.js";
+import type { Pool } from "./database.js";
+import { SCHEMA } from "./schema.js";
+
+type Db = Pool | pg.PoolClient;
+
+const query = <R extends pg.QueryResultRow = pg.QueryResultRow>(db: Db, sql: string, params: readonly unknown[] = []): Promise<pg.QueryResult<R>> => db.query<R>(sql, params as unknown[]);
+
+/** The one lock every write takes first, so `seq` follows the order changes become visible. */
+const WRITE_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('notes_write', 0))";
+const SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('notes_schema', 0))";
+
+const inTransaction = async <T>(db: Pool, work: (client: pg.PoolClient) => Promise<T>, lock: string): Promise<T> => {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(lock);
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (thrown) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw thrown;
+  } finally {
+    client.release();
+  }
+};
+
+/** A failure of ours passes; anything else from the driver becomes a `database` failure carrying Postgres's own message. */
+const guarded = async <T>(work: () => Promise<T>): Promise<T> => {
+  try {
+    return await work();
+  } catch (thrown) {
+    if (asAppError(thrown) !== undefined) throw thrown;
+    const code = typeof thrown === "object" && thrown !== null && "code" in thrown && typeof thrown.code === "string" ? thrown.code : undefined;
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    return fail(code === undefined ? { kind: "database", message } : { kind: "database", message, code });
+  }
+};
+
+type NoteRow = {
+  layer: string;
+  path: string;
+  content: string;
+  sha256: string;
+  frontmatter: Frontmatter | null;
+  name: string | null;
+  description: string | null;
+  type: string | null;
+  body: string;
+  version: number;
+  seq: string;
+  archived: boolean;
+  created_at: Date;
+  updated_at: Date;
+  updated_by: string;
+};
+
+const NOTE_COLUMNS = "layer, path, content, sha256, frontmatter, name, description, type, body, version, seq, archived, created_at, updated_at, updated_by";
+
+const recordOf = (row: NoteRow, links: readonly LinkView[]): NoteRecord => ({
+  layer: row.layer,
+  path: row.path,
+  content: row.content,
+  sha256: row.sha256,
+  version: row.version,
+  seq: Number(row.seq),
+  archived: row.archived,
+  createdAt: row.created_at.toISOString(),
+  updatedAt: row.updated_at.toISOString(),
+  updatedBy: row.updated_by,
+  name: row.name,
+  description: row.description,
+  type: row.type,
+  frontmatter: row.frontmatter,
+  body: row.body,
+  links,
+});
+
+const linksOf = async (db: Db, layer: string, path: string): Promise<LinkView[]> => {
+  const rows = await query<{ target: string; to_path: string | null }>(db, "SELECT target, to_path FROM links WHERE layer = $1 AND from_path = $2 ORDER BY position", [layer, path]);
+  return rows.rows.map((r) => ({ target: r.target, resolved: r.to_path }));
+};
+
+const readNote = async (db: Db, layer: string, path: string, lock: boolean): Promise<NoteRecord | undefined> => {
+  const found = await query<NoteRow>(db, `SELECT ${NOTE_COLUMNS} FROM notes WHERE layer = $1 AND path = $2${lock ? " FOR UPDATE" : ""}`, [layer, path]);
+  const row = found.rows[0];
+  return row === undefined ? undefined : recordOf(row, await linksOf(db, layer, path));
+};
+
+const candidatesOf = async (db: Db, layer: string, texts: readonly string[]): Promise<Candidate[]> =>
+  (await query<Candidate>(db, "SELECT path, name, stem FROM notes WHERE layer = $1 AND NOT archived AND (name = ANY($2) OR stem = ANY($2))", [layer, texts])).rows;
+
+const writeTx = (client: pg.PoolClient): WriteTx => ({
+  current: (layer, path) => readNote(client, layer, path, true),
+  candidates: (layer, texts) => candidatesOf(client, layer, texts),
+
+  save: async (change: Change): Promise<NoteRecord> => {
+    const d = change.derived;
+    const saved = await query<{ seq: string; created_at: Date }>(
+      client,
+      `INSERT INTO notes (layer, path, content, sha256, frontmatter, name, description, type, body, stem, version, seq, archived, created_at, updated_at, updated_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, nextval('notes_seq'), $12, $13, $13, $14)
+       ON CONFLICT (layer, path) DO UPDATE SET
+         content = EXCLUDED.content, sha256 = EXCLUDED.sha256, frontmatter = EXCLUDED.frontmatter, name = EXCLUDED.name,
+         description = EXCLUDED.description, type = EXCLUDED.type, body = EXCLUDED.body, stem = EXCLUDED.stem,
+         version = EXCLUDED.version, seq = EXCLUDED.seq, archived = EXCLUDED.archived,
+         updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by
+       RETURNING seq, created_at`,
+      [change.layer, change.path, change.content, d.sha256, d.frontmatter === null ? null : JSON.stringify(d.frontmatter), d.name, d.description, d.type, d.body, d.stem, change.version, change.archived, change.at.toISOString(), change.by],
+    );
+    await query(
+      client,
+      "INSERT INTO note_versions (layer, path, version, content, sha256, archived, op, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+      [change.layer, change.path, change.version, change.content, d.sha256, change.archived, change.op, change.at.toISOString(), change.by],
+    );
+    await query(client, "DELETE FROM links WHERE layer = $1 AND from_path = $2", [change.layer, change.path]);
+    if (change.links.length > 0) {
+      await query(
+        client,
+        `INSERT INTO links (layer, from_path, position, target, to_layer, to_path)
+         SELECT $1::text, $2::text, t.position, t.target, CASE WHEN t.to_path IS NULL THEN NULL ELSE $1::text END, t.to_path
+         FROM unnest($3::text[], $4::text[]) WITH ORDINALITY AS t(target, to_path, position)`,
+        [change.layer, change.path, change.links.map((l) => l.target), change.links.map((l) => l.path)],
+      );
+    }
+    const row = saved.rows[0];
+    if (row === undefined) return fail({ kind: "database", message: "the note was not saved" });
+    return {
+      layer: change.layer,
+      path: change.path,
+      content: change.content,
+      sha256: d.sha256,
+      version: change.version,
+      seq: Number(row.seq),
+      archived: change.archived,
+      createdAt: row.created_at.toISOString(),
+      updatedAt: change.at.toISOString(),
+      updatedBy: change.by,
+      name: d.name,
+      description: d.description,
+      type: d.type,
+      frontmatter: d.frontmatter,
+      body: d.body,
+      links: change.links.map((l) => ({ target: l.target, resolved: l.path })),
+    };
+  },
+
+  reresolve: async (layer, texts) => {
+    const links = await query<{ from_path: string; target: string; to_path: string | null }>(client, "SELECT from_path, target, to_path FROM links WHERE layer = $1 AND target = ANY($2)", [layer, texts]);
+    if (links.rows.length === 0) return;
+    const candidates = await candidatesOf(client, layer, texts);
+    const moved = links.rows
+      .map((l) => ({ ...l, now: resolveLink(l.target, candidates) }))
+      .filter((l) => l.now !== l.to_path);
+    if (moved.length === 0) return;
+    await query(
+      client,
+      `UPDATE links l SET to_layer = CASE WHEN u.to_path IS NULL THEN NULL ELSE l.layer END, to_path = u.to_path
+       FROM unnest($2::text[], $3::text[], $4::text[]) AS u(from_path, target, to_path)
+       WHERE l.layer = $1 AND l.from_path = u.from_path AND l.target = u.target`,
+      [layer, moved.map((l) => l.from_path), moved.map((l) => l.target), moved.map((l) => l.now)],
+    );
+  },
+});
+
+export const makeStore = (pool: () => Promise<Pool>): Store => {
+  /** The tables exist: made once per process, by one process at a time. */
+  const ready = once(async (): Promise<Pool> => {
+    const db = await pool();
+    await inTransaction(
+      db,
+      async (client) => {
+        for (const statement of SCHEMA) await client.query(statement);
+      },
+      SCHEMA_LOCK,
+    );
+    return db;
+  });
+
+  return {
+    get: (layer, path) =>
+      guarded(async () => {
+        const db = await ready();
+        return readNote(db, layer, path, false);
+      }),
+
+    list: (q) =>
+      guarded(async () => {
+        const db = await ready();
+        const rows = await query<{
+          layer: string;
+          path: string;
+          name: string | null;
+          description: string | null;
+          type: string | null;
+          version: number;
+          sha256: string;
+          archived: boolean;
+          seq: string;
+          bytes: number;
+          updated_at: Date;
+          updated_by: string;
+        }>(
+          db,
+          `SELECT layer, path, name, description, type, version, sha256, archived, seq, octet_length(content) AS bytes, updated_at, updated_by
+           FROM notes
+           WHERE layer = ANY($1) AND ($2::text IS NULL OR type = $2) AND ($3::text IS NULL OR starts_with(path, $3))
+             AND ($4::bigint IS NULL OR seq > $4) AND ($5 OR NOT archived)
+           ORDER BY seq LIMIT $6`,
+          [q.layers, q.type ?? null, q.prefix ?? null, q.since ?? null, q.includeArchived, q.limit + 1],
+        );
+        const items: ListItem[] = rows.rows.slice(0, q.limit).map((r) => ({
+          layer: r.layer,
+          path: r.path,
+          name: r.name,
+          description: r.description,
+          type: r.type,
+          version: r.version,
+          sha256: r.sha256,
+          archived: r.archived,
+          seq: Number(r.seq),
+          bytes: r.bytes,
+          updatedAt: r.updated_at.toISOString(),
+          updatedBy: r.updated_by,
+        }));
+        return { items, hasMore: rows.rows.length > q.limit };
+      }),
+
+    search: (q) =>
+      guarded(async () => {
+        const db = await ready();
+        const rows = await query<{ layer: string; path: string; name: string | null; description: string | null; type: string | null; version: number; score: number; snippet: string }>(
+          db,
+          `WITH q AS (SELECT websearch_to_tsquery('simple', $1) AS tsq),
+                hits AS (
+                  SELECT n.layer, n.path, n.name, n.description, n.type, n.version, n.body, ts_rank_cd(n.search, q.tsq)::float8 AS score
+                  FROM notes n, q
+                  WHERE n.layer = ANY($2) AND NOT n.archived AND n.search @@ q.tsq AND ($3::text IS NULL OR n.type = $3)
+                  ORDER BY score DESC, n.layer, n.path LIMIT $4)
+           SELECT h.layer, h.path, h.name, h.description, h.type, h.version, h.score,
+                  ts_headline('simple', h.body, q.tsq, 'StartSel=[[, StopSel=]], MaxWords=30, MinWords=10, MaxFragments=1') AS snippet
+           FROM hits h, q ORDER BY h.score DESC, h.layer, h.path`,
+          [q.query, q.layers, q.type ?? null, q.limit],
+        );
+        return rows.rows.map((r) => ({ ...r }));
+      }),
+
+    history: (layer, path, limit) =>
+      guarded(async () => {
+        const db = await ready();
+        const rows = await query<{ version: number; content: string; sha256: string; archived: boolean; op: Op; updated_at: Date; updated_by: string }>(
+          db,
+          "SELECT version, content, sha256, archived, op, updated_at, updated_by FROM note_versions WHERE layer = $1 AND path = $2 ORDER BY version DESC LIMIT $3",
+          [layer, path, limit],
+        );
+        return rows.rows.map((r): Version => ({ version: r.version, content: r.content, sha256: r.sha256, archived: r.archived, op: r.op, updatedAt: r.updated_at.toISOString(), updatedBy: r.updated_by }));
+      }),
+
+    exportPage: (layer, since, limit, budgetBytes) =>
+      guarded(async () => {
+        const db = await ready();
+        const rows = await query<{ path: string; content: string; sha256: string; version: number; archived: boolean; seq: string; page_size: string }>(
+          db,
+          `WITH page AS (
+             SELECT path, seq, octet_length(content) AS size FROM notes
+             WHERE layer = $1 AND ($2::bigint IS NULL OR seq > $2) ORDER BY seq LIMIT $3),
+           sized AS (
+             SELECT path, seq, coalesce(sum(size) OVER (ORDER BY seq ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before FROM page)
+           SELECT n.path, n.content, n.sha256, n.version, n.archived, n.seq, (SELECT count(*) FROM page) AS page_size
+           FROM sized s JOIN notes n ON n.layer = $1 AND n.path = s.path
+           WHERE s.before < $4 ORDER BY s.seq`,
+          [layer, since ?? null, limit + 1, budgetBytes],
+        );
+        const files = rows.rows.slice(0, limit).map((r) => ({ path: r.path, content: r.content, sha256: r.sha256, version: r.version, archived: r.archived, seq: Number(r.seq) }));
+        const pageSize = Number(rows.rows[0]?.page_size ?? 0);
+        return { files, hasMore: pageSize > files.length };
+      }),
+
+    livePaths: (layer, prefix) =>
+      guarded(async () => {
+        const db = await ready();
+        const rows = await query<{ path: string }>(db, "SELECT path FROM notes WHERE layer = $1 AND NOT archived AND starts_with(path, $2) ORDER BY path", [layer, prefix]);
+        return rows.rows.map((r) => r.path);
+      }),
+
+    unresolved: (layer, paths) =>
+      guarded(async () => {
+        const db = await ready();
+        const rows = await query<{ from_path: string; targets: string[] }>(
+          db,
+          "SELECT from_path, array_agg(target ORDER BY position) AS targets FROM links WHERE layer = $1 AND from_path = ANY($2) AND to_path IS NULL GROUP BY from_path",
+          [layer, paths],
+        );
+        return new Map(rows.rows.map((r) => [r.from_path, r.targets] as const));
+      }),
+
+    transaction: (work) =>
+      guarded(async () => {
+        const db = await ready();
+        return inTransaction(db, (client) => work(writeTx(client)), WRITE_LOCK);
+      }),
+  };
+};
