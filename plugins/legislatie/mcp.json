@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "legislatie": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@foreverworks/mcp-legislatie@0.1.0"
+      ]
+    }
+  }
+}

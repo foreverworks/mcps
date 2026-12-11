@@ -65,6 +65,10 @@
       "source": "home-assistant"
     },
     {
+      "name": "foreverworks-legislatie",
+      "source": "legislatie"
+    },
+    {
       "name": "foreverworks-mobbin",
       "source": "mobbin"
     },
