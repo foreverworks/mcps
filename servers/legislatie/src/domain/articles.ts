@@ -5,8 +5,8 @@ import type { Article, LegalDocument } from "./types.js";
 export type ArticleWanted = { readonly kind: "one"; readonly number: string } | { readonly kind: "range"; readonly from: string; readonly to: string };
 export type ArticleSpec = readonly ArticleWanted[];
 
-/** One article answered, and whether it was asked for (false: a neighbour). */
-export type Picked = { readonly article: Article; readonly requested: boolean };
+/** One article answered, whether it was asked for (false: a neighbour), and whether its text was cut at the character limit. */
+export type Picked = { readonly article: Article; readonly requested: boolean; readonly cut: boolean };
 
 export type Selection = {
   readonly picked: readonly Picked[];

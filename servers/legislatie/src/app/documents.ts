@@ -1,4 +1,5 @@
 // CONTRACT STUB, owned by the portal slice: keep every exported name and signature.
+import { parseDocument } from "../domain/page.js";
 import type { LegalDocument } from "../domain/types.js";
 import type { Deps } from "./ports.js";
 
@@ -10,7 +11,8 @@ export type Documents = {
   readonly read: (docId: number, options?: { readonly fresh?: boolean }) => Promise<Read>;
 };
 
-export const makeDocuments = (deps: Deps): Documents => {
+export const makeDocuments = (deps: Deps, parse: (html: string, docId: number) => LegalDocument = parseDocument): Documents => {
   void deps;
+  void parse;
   throw new Error("not implemented");
 };
