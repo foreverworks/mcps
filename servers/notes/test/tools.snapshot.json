@@ -128,7 +128,7 @@
   {
     "name": "history",
     "title": "History of a note",
-    "description": "The versions of one note, newest first, each with its full text, sha256, whether it was archived, what made it (create, update, restore, rename or archive), when and by which client.",
+    "description": "The versions of one note, newest first, each with its full text, sha256, whether it was archived, what made it (create, revive when a new note took an archived path, update, restore, rename or archive), when and by which client. A page holds at most about 4 MiB of text; has_more says older versions remain, and a smaller limit gets them.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -172,7 +172,7 @@
   {
     "name": "import",
     "title": "Import files into a layer",
-    "description": "Make a layer hold these files: the files are the truth, there is no base version. A file whose text is already stored is unchanged and gets no new version, a new path is created, a changed one is updated, an archived one is brought back. deleted lists paths to archive. complete_prefix says the files are every note under that prefix (one full sync of a folder): live notes under it that are not in files are archived. Answers counts (created, updated, unchanged, archived), refused (path and reason, for a bad path, a note over the size limit or a strict layer's dangling link) and warnings (notes with unresolved links). Running the same call twice changes nothing the second time.",
+    "description": "Make a layer hold these files: the files are the truth, there is no base version. A file whose text is already stored is unchanged and gets no new version, a new path is created, a changed one is updated, an archived one is brought back. deleted lists paths to archive. complete_prefix, a folder ending in / such as notes/ (or an empty string for the whole layer), says the files are every note under that prefix (one full sync of a folder): live notes under it that are not in files are archived. Answers counts (created, updated, unchanged, archived), refused (path and reason, for a bad path, a note over the size limit or a strict layer's dangling link) and warnings (notes with unresolved links). One call takes at most 8 MiB of text in all its files, else it is refused (too_large) as a whole. Running the same call twice changes nothing the second time.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -219,7 +219,7 @@
           }
         },
         "complete_prefix": {
-          "description": "A path prefix such as notes/: the files are all of its live notes. An empty string means the whole layer.",
+          "description": "A folder ending in /, such as notes/: the files are all of its live notes. An empty string means the whole layer. Any other prefix is refused.",
           "type": "string"
         }
       },

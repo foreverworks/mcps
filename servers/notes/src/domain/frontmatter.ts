@@ -15,10 +15,14 @@ export type Split = {
 
 const FENCED = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/u;
 
+const BOM = "\uFEFF";
+
+/** A leading byte order mark does not hide the frontmatter; it stays in `head`, so nothing is lost. */
 export const splitFrontmatter = (content: string): Split => {
-  const found = FENCED.exec(content);
+  const bom = content.startsWith(BOM) ? BOM.length : 0;
+  const found = FENCED.exec(content.slice(bom));
   if (found === null) return { yaml: undefined, head: "", body: content };
-  const head = found[0];
+  const head = content.slice(0, bom) + found[0];
   return { yaml: found[1] ?? "", head, body: content.slice(head.length) };
 };
 

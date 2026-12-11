@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { classifyFiles, missingUnderPrefix, planFile } from "../src/domain/importing.js";
-import { pathProblem, prefixProblem, stemOf } from "../src/domain/path.js";
+import { withinBudget } from "../src/domain/budget.js";
+import { folderPrefixProblem, pathProblem, prefixProblem, stemOf } from "../src/domain/path.js";
 import { allows, readableLayers, rightOf } from "../src/domain/rights.js";
 import type { NotesConfig } from "../src/domain/config.js";
 import { checkBase } from "../src/domain/versioning.js";
@@ -78,6 +79,14 @@ describe("paths", () => {
     expect(prefixProblem("a/../")).toContain("..");
   });
 
+  it("asks a full sync for a folder: empty, or ending in /", () => {
+    expect(folderPrefixProblem("")).toBeUndefined();
+    expect(folderPrefixProblem("notes/")).toBeUndefined();
+    expect(folderPrefixProblem("a/b/")).toBeUndefined();
+    expect(folderPrefixProblem("notes")).toContain("end in /");
+    expect(folderPrefixProblem("notes/a")).toContain("end in /");
+  });
+
   it("names a note by its file stem", () => {
     expect(stemOf("a/b/boiler.md")).toBe("boiler");
     expect(stemOf("boiler.md")).toBe("boiler");
@@ -135,5 +144,15 @@ describe("import planning", () => {
     const live = ["notes/a.md", "notes/b.md", "other/c.md", "notesx/d.md"];
     expect(missingUnderPrefix("notes/", live, new Set(["notes/a.md"]))).toEqual(["notes/b.md"]);
     expect(missingUnderPrefix("", live, new Set(["notes/a.md"]))).toEqual(["notes/b.md", "other/c.md", "notesx/d.md"]);
+  });
+});
+
+describe("byte budgets", () => {
+  const sizes = (items: readonly number[], budget: number) => withinBudget(items, (n) => n, budget);
+  it("keeps items while the ones before them are under the budget, and always the first", () => {
+    expect(sizes([5, 5, 5, 5], 10)).toEqual([5, 5]);
+    expect(sizes([100, 1], 10)).toEqual([100]);
+    expect(sizes([3, 3, 3], 100)).toEqual([3, 3, 3]);
+    expect(sizes([], 10)).toEqual([]);
   });
 });

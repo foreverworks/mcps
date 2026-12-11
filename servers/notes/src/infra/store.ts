@@ -17,8 +17,10 @@ const query = <R extends pg.QueryResultRow = pg.QueryResultRow>(db: Db, sql: str
 const WRITE_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('notes_write', 0))";
 const SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('notes_schema', 0))";
 
-const inTransaction = async <T>(db: Pool, work: (client: pg.PoolClient) => Promise<T>, lock: string): Promise<T> => {
+export const inTransaction = async <T>(db: Pool, work: (client: pg.PoolClient) => Promise<T>, lock: string): Promise<T> => {
   const client = await db.connect();
+  /** Set when the connection can no longer be trusted: it is closed instead of going back to the pool. */
+  let broken: Error | undefined;
   try {
     await client.query("BEGIN");
     await client.query(lock);
@@ -26,10 +28,12 @@ const inTransaction = async <T>(db: Pool, work: (client: pg.PoolClient) => Promi
     await client.query("COMMIT");
     return result;
   } catch (thrown) {
-    await client.query("ROLLBACK").catch(() => undefined);
+    await client.query("ROLLBACK").catch((cause: unknown) => {
+      broken = cause instanceof Error ? cause : new Error(String(cause));
+    });
     throw thrown;
   } finally {
-    client.release();
+    client.release(broken);
   }
 };
 
@@ -253,15 +257,23 @@ export const makeStore = (pool: () => Promise<Pool>): Store => {
         return rows.rows.map((r) => ({ ...r }));
       }),
 
-    history: (layer, path, limit) =>
+    history: (layer, path, limit, budgetBytes) =>
       guarded(async () => {
         const db = await ready();
-        const rows = await query<{ version: number; content: string; sha256: string; archived: boolean; op: Op; updated_at: Date; updated_by: string }>(
+        const rows = await query<{ version: number; content: string; sha256: string; archived: boolean; op: Op; updated_at: Date; updated_by: string; page_size: string }>(
           db,
-          "SELECT version, content, sha256, archived, op, updated_at, updated_by FROM note_versions WHERE layer = $1 AND path = $2 ORDER BY version DESC LIMIT $3",
-          [layer, path, limit],
+          `WITH page AS (
+             SELECT version, octet_length(content) AS size FROM note_versions
+             WHERE layer = $1 AND path = $2 ORDER BY version DESC LIMIT $3),
+           sized AS (
+             SELECT version, coalesce(sum(size) OVER (ORDER BY version DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before FROM page)
+           SELECT v.version, v.content, v.sha256, v.archived, v.op, v.updated_at, v.updated_by, (SELECT count(*) FROM page) AS page_size
+           FROM sized s JOIN note_versions v ON v.layer = $1 AND v.path = $2 AND v.version = s.version
+           WHERE s.before < $4 ORDER BY v.version DESC`,
+          [layer, path, limit + 1, budgetBytes],
         );
-        return rows.rows.map((r): Version => ({ version: r.version, content: r.content, sha256: r.sha256, archived: r.archived, op: r.op, updatedAt: r.updated_at.toISOString(), updatedBy: r.updated_by }));
+        const versions = rows.rows.slice(0, limit).map((r): Version => ({ version: r.version, content: r.content, sha256: r.sha256, archived: r.archived, op: r.op, updatedAt: r.updated_at.toISOString(), updatedBy: r.updated_by }));
+        return { versions, hasMore: Number(rows.rows[0]?.page_size ?? 0) > versions.length };
       }),
 
     exportPage: (layer, since, limit, budgetBytes) =>

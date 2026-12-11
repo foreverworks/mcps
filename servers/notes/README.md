@@ -127,7 +127,7 @@ that names it. Every failure is a typed code (`forbidden`, `not_found`,
 | `get` | read | One note: its exact text, version, sha256, archived flag, the frontmatter, name, description and type worked out from it, and its links with where each points. |
 | `list` | read | Notes without their text, in order of change, narrowed by layer, type, path prefix or a cursor, with a page cursor. |
 | `search` | read | Full-text search over names, descriptions and bodies in the layers the client may read, with a snippet for each hit. |
-| `history` | read | A note's versions, newest first, each with its text, what made it and who. |
+| `history` | read | A note's versions, newest first, in pages of about 4 MiB, each with its text, what made it and who. |
 | `export` | read | A layer's notes with their full text and sha256, in order of change and in pages, archived ones included so a folder mirror can delete them. |
 | `put` | write | Creates a note (`base_version` 0) or replaces it from the version you read; refuses a write that is not based on the current version, returning the current note. |
 | `rename` | write | Moves a note to a new path, keeping its text; the old path becomes an archived note. |
@@ -172,9 +172,22 @@ old path and a new note at the new one.
 the `next_cursor` of the last page as `since` to receive only what changed after
 it. `import` takes files as the truth. A file whose text is already stored is
 unchanged and makes no version, so a full sync is cheap and can be repeated. With
-`complete_prefix` set to a folder such as `notes/`, every live note under it that
+`complete_prefix` set to a folder ending in `/`, such as `notes/` (a prefix that does not end in `/` is refused, so `notes` cannot sweep up `notes-old/`; an empty prefix is the whole layer), every live note under it that
 is not among the files is archived, which is how a deleted file reaches the
 store.
+
+**Limits of a call.** An `import` takes at most 8 MiB of text in all its files and
+is refused as a whole beyond that, so send a big folder in several calls. `export`
+and `history` pages stop at about 4 MiB of text and say `has_more`.
+
+**Text encoding.** The server stores the text it receives, and cannot see what it
+was before it became text. A client that reads files must decode them as strict
+UTF-8 and refuse a file that does not decode, rather than let a replacement
+character (U+FFFD) stand in for bytes it could not read: that character would be
+stored and exported as it is, and the file would change.
+
+**A byte order mark** at the start of a note does not hide its frontmatter; it is
+kept in the stored text like every other character.
 
 **Search** is Postgres full text with the `simple` configuration over name,
 description (weighted higher) and body, queried with `websearch_to_tsquery`. It

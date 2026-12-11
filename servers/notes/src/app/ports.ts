@@ -3,7 +3,7 @@ import type { Candidate, Resolution } from "../domain/links.js";
 import type { Derived, NoteRecord } from "../domain/note.js";
 
 /** Why a version exists. */
-export type Op = "create" | "update" | "restore" | "rename" | "archive";
+export type Op = "create" | "revive" | "update" | "restore" | "rename" | "archive";
 
 /** One change to one note: the next version of it. */
 export type Change = {
@@ -102,7 +102,7 @@ export type Store = {
   readonly list: (query: ListQuery) => Promise<{ readonly items: readonly ListItem[]; readonly hasMore: boolean }>;
   readonly search: (query: SearchQuery) => Promise<readonly Hit[]>;
   /** Newest first. */
-  readonly history: (layer: string, path: string, limit: number) => Promise<readonly Version[]>;
+  readonly history: (layer: string, path: string, limit: number, budgetBytes: number) => Promise<{ readonly versions: readonly Version[]; readonly hasMore: boolean }>;
   /** Notes of a layer after a seq, in seq order, archived ones included, stopping early once the content passes `budgetBytes`. */
   readonly exportPage: (layer: string, since: number | undefined, limit: number, budgetBytes: number) => Promise<{ readonly files: readonly Exported[]; readonly hasMore: boolean }>;
   /** The paths of the live notes of a layer that start with a prefix. */

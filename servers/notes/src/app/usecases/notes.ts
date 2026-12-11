@@ -8,6 +8,8 @@ import { requireNote, saveNote, type WriteContext } from "./save.js";
 
 export const DEFAULT_LIST = 100;
 export const MAX_LIST = 500;
+/** A page of history stops once the versions in it pass this many bytes of text (the newest is always sent). */
+export const HISTORY_BUDGET_BYTES = 4 * 1024 * 1024;
 
 const writeContext = (deps: Deps, who: Caller, layer: string): WriteContext => ({
   layer,
@@ -53,11 +55,11 @@ export const searchNotes = async (deps: Deps, a: { readonly query: string; reado
   return { hits: await deps.store.search({ query: a.query, layers, type: a.type, limit: Math.min(a.limit ?? 20, 100) }) };
 };
 
-export const noteHistory = async (deps: Deps, a: { readonly layer: string; readonly path: string; readonly limit?: number }): Promise<{ readonly layer: string; readonly path: string; readonly versions: readonly Version[] }> => {
+export const noteHistory = async (deps: Deps, a: { readonly layer: string; readonly path: string; readonly limit?: number }): Promise<{ readonly layer: string; readonly path: string; readonly versions: readonly Version[]; readonly has_more: boolean }> => {
   const who = await caller(deps);
   requireRight(who, a.layer, "read");
-  const versions = await deps.store.history(a.layer, a.path, Math.min(a.limit ?? 10, 100));
-  return versions.length === 0 ? fail(notFound(`no note ${a.path} in layer ${a.layer}`)) : { layer: a.layer, path: a.path, versions };
+  const { versions, hasMore } = await deps.store.history(a.layer, a.path, Math.min(a.limit ?? 10, 100), HISTORY_BUDGET_BYTES);
+  return versions.length === 0 ? fail(notFound(`no note ${a.path} in layer ${a.layer}`)) : { layer: a.layer, path: a.path, versions, has_more: hasMore };
 };
 
 const summary = (note: NoteRecord, changed: boolean, unresolved: readonly string[]) => ({
@@ -83,7 +85,7 @@ export const putNote = async (deps: Deps, a: { readonly layer: string; readonly 
     if (verdict === "stale" && current !== undefined) return fail(stale(`${a.path} is at version ${current.version}, not ${a.baseVersion}`, toView(current)));
     if (verdict === "not_found") return fail(notFound(`no note ${a.path} in layer ${a.layer} to change; use base_version 0 to create it`));
     if (verdict === "change" && current !== undefined && !current.archived && current.content === a.content) return summary(current, false, unresolvedNow(current));
-    const op = verdict === "create" ? "create" : current?.archived === true ? "restore" : "update";
+    const op = verdict === "create" ? (current === undefined ? "create" : "revive") : current?.archived === true ? "restore" : "update";
     const saved = await saveNote(tx, ctx, { path: a.path, content: a.content, op, archived: false, previous: current });
     return summary(saved.note, true, saved.unresolved);
   });
@@ -103,7 +105,8 @@ export const renameNote = async (deps: Deps, a: { readonly layer: string; readon
     const target = await tx.current(a.layer, a.newPath);
     if (target !== undefined && !target.archived) return fail(exists(`${a.newPath} already exists in layer ${a.layer} at version ${target.version}`, toView(target)));
     await saveNote(tx, ctx, { path: a.path, content: current.content, op: "rename", archived: true, previous: current });
-    const saved = await saveNote(tx, ctx, { path: a.newPath, content: current.content, op: "rename", archived: false, previous: target });
+    // The moved note keeps the links it had: a strict layer does not refuse a rename for them.
+    const saved = await saveNote(tx, ctx, { path: a.newPath, content: current.content, op: "rename", archived: false, previous: target, alreadyLinked: current.links.map((l) => l.target) });
     return { ...summary(saved.note, true, saved.unresolved), renamed_from: a.path };
   });
 };

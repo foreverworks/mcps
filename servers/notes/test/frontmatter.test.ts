@@ -51,6 +51,13 @@ describe("splitting frontmatter", () => {
     expect(splitFrontmatter("\n---\nname: A\n---\nx").yaml).toBeUndefined();
   });
 
+  it("ignores a leading byte order mark when looking for frontmatter, and keeps it in the head", () => {
+    const split = splitFrontmatter("\uFEFF---\nname: A\n---\nbody\n");
+    expect(split).toEqual({ yaml: "name: A", head: "\uFEFF---\nname: A\n---\n", body: "body\n" });
+    expect(splitFrontmatter("\uFEFFplain").yaml).toBeUndefined();
+    expect(splitFrontmatter("\uFEFF\uFEFF---\nname: A\n---\n").yaml).toBeUndefined();
+  });
+
   it("gives back the exact content from head and body, for every shape", () => {
     const shapes = [
       "",
@@ -62,6 +69,8 @@ describe("splitting frontmatter", () => {
       "---\nname: A\n---\n---\nb\n---\n",
       "---  \nname: A\n---\t\nbody",
       "no fence\n---\nname: A\n---\n",
+      "\uFEFF---\r\nname: A\r\n---\r\nbody",
+      "\uFEFF",
     ];
     for (const shape of shapes) roundTrips(shape);
   });
@@ -79,6 +88,12 @@ describe("what is derived from a note", () => {
   it("takes the type from metadata.type when there is no type", () => {
     expect(note("---\nname: A\nmetadata:\n  type: feedback\n---\n").type).toBe("feedback");
     expect(note("---\ntype: user\nmetadata:\n  type: feedback\n---\n").type).toBe("user");
+  });
+
+  it("derives from a note that starts with a byte order mark, hashing the mark too", () => {
+    const content = "\uFEFF---\nname: Boiler\ntype: fact\n---\nBody\n";
+    expect(deriveNote("a.md", content)).toMatchObject({ name: "Boiler", type: "fact", body: "Body\n", sha256: sha256Of(content) });
+    expect(sha256Of(content)).not.toBe(sha256Of(content.slice(1)));
   });
 
   it("gives nulls for a note without frontmatter", () => {

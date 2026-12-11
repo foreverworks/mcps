@@ -37,3 +37,7 @@ export const stemOf = (path: string): string => {
 
 /** Whether a text has an unpaired surrogate, which is not valid UTF-8 text and which a client's JSON may carry. */
 export const hasLoneSurrogate = (text: string): boolean => /\p{Surrogate}/u.test(text);
+
+/** A full sync names a folder: a non-empty prefix ends in /, so notes/ does not also take notes-old/. An empty prefix is the whole layer. */
+export const folderPrefixProblem = (prefix: string): string | undefined =>
+  prefix === "" || prefix.endsWith("/") ? undefined : "a prefix that is not empty must end in / (a folder such as notes/), or notes/a.md would sweep up notes-old/b.md";

@@ -120,7 +120,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     "history",
     {
       title: "History of a note",
-      description: "The versions of one note, newest first, each with its full text, sha256, whether it was archived, what made it (create, update, restore, rename or archive), when and by which client.",
+      description: "The versions of one note, newest first, each with its full text, sha256, whether it was archived, what made it (create, revive when a new note took an archived path, update, restore, rename or archive), when and by which client. A page holds at most about 4 MiB of text; has_more says older versions remain, and a smaller limit gets them.",
       inputSchema: { layer, path, limit: z.number().int().min(1).max(100).optional().describe("How many versions at most. Default 10.") },
     },
     handled((a) => noteHistory(deps, { layer: a.layer, path: a.path, ...(a.limit === undefined ? {} : { limit: a.limit }) })),
@@ -145,15 +145,16 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       title: "Import files into a layer",
       description:
         "Make a layer hold these files: the files are the truth, there is no base version. A file whose text is already stored is unchanged and gets no new version, " +
-        "a new path is created, a changed one is updated, an archived one is brought back. deleted lists paths to archive. complete_prefix says the files are every note under " +
+        "a new path is created, a changed one is updated, an archived one is brought back. deleted lists paths to archive. complete_prefix, a folder ending in / such as notes/ (or an empty string for the whole layer), says the files are every note under " +
         "that prefix (one full sync of a folder): live notes under it that are not in files are archived. Answers counts (created, updated, unchanged, archived), " +
         "refused (path and reason, for a bad path, a note over the size limit or a strict layer's dangling link) and warnings (notes with unresolved links). " +
+        "One call takes at most 8 MiB of text in all its files, else it is refused (too_large) as a whole. " +
         "Running the same call twice changes nothing the second time.",
       inputSchema: {
         layer,
         files: z.array(FILE).max(1000).describe("The files, with the path each has in the layer. At most 1000 per call."),
         deleted: z.array(path).max(1000).optional().describe("Paths to archive."),
-        complete_prefix: z.string().optional().describe("A path prefix such as notes/: the files are all of its live notes. An empty string means the whole layer."),
+        complete_prefix: z.string().optional().describe("A folder ending in /, such as notes/: the files are all of its live notes. An empty string means the whole layer. Any other prefix is refused."),
       },
     },
     handled((a) => importFiles(deps, { layer: a.layer, files: a.files, ...(a.deleted === undefined ? {} : { deleted: a.deleted }), ...(a.complete_prefix === undefined ? {} : { completePrefix: a.complete_prefix }) })),

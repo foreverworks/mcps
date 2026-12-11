@@ -199,6 +199,7 @@ describe("writing", () => {
     await s.call("put", put("a.md", "one"));
     await s.call("archive", { layer: "shared", path: "a.md", base_version: 1 });
     expect(await s.call("put", put("a.md", "fresh"))).toMatchObject({ version: 3 });
+    expect((await s.call("history", { layer: "shared", path: "a.md" })).versions.map((v: { op: string }) => v.op)).toEqual(["revive", "archive", "create"]);
   });
 
   it("renames a note, archiving the old path and refusing a taken one or a stale base", async () => {
@@ -240,6 +241,15 @@ describe("links", () => {
     expect(await linkOf()).toBe("elsewhere/later.md");
     await s.call("archive", { layer: "shared", path: "elsewhere/later.md", base_version: 1 });
     expect(await linkOf()).toBeNull();
+  });
+
+  it("lets a strict layer rename a note whose links already dangled, but still refuses a new one", async () => {
+    const s = await connected();
+    await s.call("put", put("b.md", "b", 0, "tidy"));
+    await s.call("put", put("a.md", "[[b]]\n", 0, "tidy"));
+    await s.call("archive", { layer: "tidy", path: "b.md", base_version: 1 });
+    expect(await s.call("rename", { layer: "tidy", path: "a.md", new_path: "moved/a.md", base_version: 1 })).toMatchObject({ path: "moved/a.md", unresolved_links: ["b"] });
+    expect(await s.call("put", put("moved/a.md", "[[b]] [[new-dangling]]\n", 1, "tidy"))).toMatchObject({ error: { kind: "unresolved_links", unresolved_links: ["new-dangling"] } });
   });
 
   it("refuses in a strict layer a write that adds a dangling link, but not one it already had", async () => {
@@ -312,6 +322,25 @@ describe("export and import", () => {
     expect(await s.call("import", { layer: "shared", files: [{ path: "x/1.md", content: "x/1.md" }, { path: "x/3.md", content: "new" }], complete_prefix: "x/" })).toMatchObject({ unchanged: 2, archived: 0, updated: 0 });
   });
 
+  it("refuses a complete_prefix that is not a folder, and a call with more text than one import takes, doing nothing", async () => {
+    const s = await connected({ config: { ...CONFIG, maxNoteBytes: 6 * 1024 * 1024 } });
+    await s.call("import", { layer: "shared", files: [{ path: "x/1.md", content: "1" }] });
+    expect((await s.call("import", { layer: "shared", files: [], complete_prefix: "x" })).error).toMatchObject({ kind: "input" });
+    expect((await s.call("get", { layer: "shared", path: "x/1.md" })).archived).toBe(false);
+    const big = "z".repeat(5 * 1024 * 1024);
+    const out = await s.call("import", { layer: "shared", files: [{ path: "p.md", content: big }, { path: "q.md", content: big }] });
+    expect(out.error).toMatchObject({ kind: "too_large", limit: 8 * 1024 * 1024 });
+    expect((await s.call("get", { layer: "shared", path: "p.md" })).error.kind).toBe("not_found");
+    expect(await s.call("import", { layer: "shared", files: [{ path: "p.md", content: big }] })).toMatchObject({ created: 1 });
+  });
+
+  it("keeps a leading byte order mark, and still reads the frontmatter after it", async () => {
+    const s = await connected();
+    const content = "\uFEFF---\nname: With mark\n---\nBody\n";
+    await s.call("put", put("bom.md", content));
+    expect(await s.call("get", { layer: "shared", path: "bom.md" })).toMatchObject({ content, name: "With mark" });
+  });
+
   it("does not archive a note whose file was named but refused", async () => {
     const s = await connected();
     await s.call("import", { layer: "shared", files: [{ path: "x/1.md", content: "ok" }] });
@@ -368,6 +397,14 @@ describe("search and list", () => {
     const rest = await s.call("list", { since: first.next_cursor });
     expect(rest.items.map((i: { path: string }) => i.path)).toEqual(["n3.md"]);
     expect((await s.call("list", { prefix: "/x" })).error.kind).toBe("input");
+  });
+
+  it("pages a history by a byte budget, newest first, and says when older versions remain", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "one"));
+    await s.call("put", put("a.md", "two", 1));
+    expect(await s.call("history", { layer: "shared", path: "a.md", limit: 1 })).toMatchObject({ has_more: true });
+    expect(await s.call("history", { layer: "shared", path: "a.md" })).toMatchObject({ has_more: false });
   });
 
   it("gives not_found for the history and the note of a path nobody wrote", async () => {

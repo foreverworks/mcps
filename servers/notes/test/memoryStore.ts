@@ -1,5 +1,6 @@
 import type { Change, Hit, ListItem, Store, Version, WriteTx } from "../src/app/ports.js";
 import { resolveLink, type Candidate } from "../src/domain/links.js";
+import { withinBudget } from "../src/domain/budget.js";
 import type { NoteRecord } from "../src/domain/note.js";
 
 /** The store in memory: the same answers as the Postgres one, for tests of everything above it. A failed transaction leaves nothing behind. */
@@ -88,7 +89,11 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
         .map((n) => ({ layer: n.layer, path: n.path, name: n.name, description: n.description, type: n.type, version: n.version, score: 1, snippet: n.body.slice(0, 60) }));
       return hits.slice(0, q.limit);
     },
-    history: async (layer, path, limit) => [...(versions.get(key(layer, path)) ?? [])].reverse().slice(0, limit),
+    history: async (layer, path, limit, budgetBytes) => {
+      const all = [...(versions.get(key(layer, path)) ?? [])].reverse();
+      const versionsOut = withinBudget(all.slice(0, limit), (v) => Buffer.byteLength(v.content), budgetBytes);
+      return { versions: versionsOut, hasMore: all.length > versionsOut.length };
+    },
     exportPage: async (layer, since, limit) => {
       const rows = [...notes.values()].filter((n) => n.layer === layer && (since === undefined || n.seq > since)).sort((a, b) => a.seq - b.seq);
       return { files: rows.slice(0, limit).map((n) => ({ path: n.path, content: n.content, sha256: n.sha256, version: n.version, archived: n.archived, seq: n.seq })), hasMore: rows.length > limit };

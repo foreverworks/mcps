@@ -32,7 +32,7 @@ const adminUrl = inject("notesTestDatabaseUrl");
 const CONFIG: NotesConfig = {
   layers: { shared: { links: "report" }, strict: { links: "strict" } },
   clients: { laptop: { shared: "write", strict: "write" }, indexer: { shared: "read" } },
-  maxNoteBytes: 1024 * 1024,
+  maxNoteBytes: 4 * 1024 * 1024,
 };
 
 const sha = (text: string): string => createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
@@ -274,11 +274,39 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
       expect(await sql("SELECT 1 FROM notes WHERE layer = 'strict'")).toEqual([]);
       expect(await sql("SELECT 1 FROM note_versions WHERE layer = 'strict'")).toEqual([]);
     });
+
+    it("lets a strict layer rename a note whose links already dangled", async () => {
+      await putNote(deps, { layer: "strict", path: "s/b.md", content: "b", baseVersion: 0 });
+      await putNote(deps, { layer: "strict", path: "s/a.md", content: "[[b]]", baseVersion: 0 });
+      await archiveNote(deps, { layer: "strict", path: "s/b.md", baseVersion: 1 });
+      expect(await renameNote(deps, { layer: "strict", path: "s/a.md", newPath: "s/moved/a.md", baseVersion: 1 })).toMatchObject({ version: 1, unresolved_links: ["b"] });
+    });
   });
 
   describe("what the database refuses", () => {
     it("refuses a note with a NUL character as input, without touching the database", async () => {
       expect(await refusal(putNote(deps, { layer: "shared", path: "nul.md", content: "a\u0000b", baseVersion: 0 }))).toMatchObject({ kind: "input" });
+    });
+
+    it("pages a long history by a byte budget: the newest versions that fit, then has_more", async () => {
+      const text = (c: string): string => c.repeat(2_500_000);
+      await putNote(deps, { layer: "shared", path: "hist/big.md", content: text("a"), baseVersion: 0 });
+      await putNote(deps, { layer: "shared", path: "hist/big.md", content: text("b"), baseVersion: 1 });
+      await putNote(deps, { layer: "shared", path: "hist/big.md", content: text("c"), baseVersion: 2 });
+      const page = await noteHistory(deps, { layer: "shared", path: "hist/big.md" });
+      expect(page.versions.map((v) => v.version)).toEqual([3, 2]);
+      expect(page.has_more).toBe(true);
+      expect((await noteHistory(deps, { layer: "shared", path: "hist/big.md", limit: 1 })).versions.map((v) => v.version)).toEqual([3]);
+    });
+
+    it("logs a new note over an archived path as a revive, and a put of the archived version as a restore", async () => {
+      await putNote(deps, { layer: "shared", path: "hist/rev.md", content: "one", baseVersion: 0 });
+      await archiveNote(deps, { layer: "shared", path: "hist/rev.md", baseVersion: 1 });
+      await putNote(deps, { layer: "shared", path: "hist/rev.md", content: "two", baseVersion: 0 });
+      await archiveNote(deps, { layer: "shared", path: "hist/rev.md", baseVersion: 3 });
+      await putNote(deps, { layer: "shared", path: "hist/rev.md", content: "three", baseVersion: 4 });
+      const { versions } = await noteHistory(deps, { layer: "shared", path: "hist/rev.md" });
+      expect(versions.map((v) => v.op)).toEqual(["restore", "archive", "revive", "archive", "create"]);
     });
 
     it("keeps a note's history with every version's text, newest first", async () => {

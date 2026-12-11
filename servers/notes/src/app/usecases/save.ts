@@ -35,7 +35,7 @@ const asCandidate = (path: string, name: string | null, stem: string): Candidate
 export const saveNote = async (
   tx: WriteTx,
   ctx: WriteContext,
-  args: { readonly path: string; readonly content: string; readonly op: Op; readonly archived: boolean; readonly previous: NoteRecord | undefined; readonly batch?: readonly Candidate[] },
+  args: { readonly path: string; readonly content: string; readonly op: Op; readonly archived: boolean; readonly previous: NoteRecord | undefined; readonly batch?: readonly Candidate[]; readonly alreadyLinked?: readonly string[] },
 ): Promise<{ readonly note: NoteRecord; readonly unresolved: readonly string[] }> => {
   const { path, content, op, archived, previous } = args;
   const derived = deriveNote(path, content);
@@ -48,7 +48,7 @@ export const saveNote = async (
   const links = resolveLinks(targets, known);
 
   if (ctx.links === "strict" && !archived) {
-    const already = new Set((previous?.archived === false ? previous.links : []).map((l) => l.target));
+    const already = new Set(args.alreadyLinked ?? (previous?.archived === false ? previous.links : []).map((l) => l.target));
     const dangling = unresolvedOf(resolveLinks(targets, [...known, ...(args.batch ?? [])])).filter((t) => !already.has(t));
     if (dangling.length > 0) return fail(unresolvedLinks(`layer "${ctx.layer}" is strict and ${path} links to notes that do not exist: ${dangling.join(", ")}`, dangling));
   }

@@ -1,9 +1,9 @@
 import type { LinkMode } from "../../domain/config.js";
-import { asAppError, fail, inputError } from "../../domain/errors.js";
+import { asAppError, fail, inputError, tooLarge } from "../../domain/errors.js";
 import { classifyFiles, missingUnderPrefix, planFile, type FileIn, type Refusal } from "../../domain/importing.js";
 import type { Candidate } from "../../domain/links.js";
-import { deriveNote } from "../../domain/note.js";
-import { pathProblem, prefixProblem, stemOf } from "../../domain/path.js";
+import { byteLength, deriveNote } from "../../domain/note.js";
+import { folderPrefixProblem, pathProblem, prefixProblem, stemOf } from "../../domain/path.js";
 import { caller, requireRight } from "../access.js";
 import type { Deps, Exported, WriteTx } from "../ports.js";
 import { saveNote, type WriteContext } from "./save.js";
@@ -12,6 +12,8 @@ export const DEFAULT_EXPORT = 100;
 export const MAX_EXPORT = 500;
 /** An export page stops once the notes in it pass this many bytes (the first note is always sent). */
 export const EXPORT_BUDGET_BYTES = 4 * 1024 * 1024;
+/** One import call takes at most this many bytes of text in all its files. */
+export const IMPORT_BUDGET_BYTES = 8 * 1024 * 1024;
 
 export const exportLayer = async (deps: Deps, a: { readonly layer: string; readonly since?: number; readonly limit?: number }) => {
   const who = await caller(deps);
@@ -57,9 +59,11 @@ export const importFiles = async (
   const who = await caller(deps);
   requireRight(who, a.layer, "write");
   if (a.completePrefix !== undefined) {
-    const problem = prefixProblem(a.completePrefix);
+    const problem = prefixProblem(a.completePrefix) ?? folderPrefixProblem(a.completePrefix);
     if (problem !== undefined) return fail(inputError(`complete_prefix: ${problem}`));
   }
+  const total = a.files.reduce((sum, f) => sum + (typeof f.content === "string" ? byteLength(f.content) : 0), 0);
+  if (total > IMPORT_BUDGET_BYTES) return fail(tooLarge(`the files hold ${total} bytes; one import takes at most ${IMPORT_BUDGET_BYTES}: send them in several calls`, IMPORT_BUDGET_BYTES));
   const links: LinkMode = who.config.layers[a.layer]?.links ?? "report";
   const ctx: WriteContext = { layer: a.layer, links, by: who.client, at: deps.now(), maxBytes: who.config.maxNoteBytes };
   const { accepted, refused } = classifyFiles(a.files, ctx.maxBytes);
