@@ -1,0 +1,82 @@
+{
+  "name": "@foreverworks/mcp-notes",
+  "version": "0.0.0",
+  "private": true,
+  "description": "MCP server for a shared note store: markdown notes in Postgres, with versions, links, layers with per-client rights, full-text search, and export and import for mirroring a folder",
+  "mcp": {
+    "title": "Notes",
+    "audience": "extras",
+    "maturity": "beta",
+    "tagline": "Share markdown notes between assistants, with versions, links, per-client rights and folder sync.",
+    "inputs": {
+      "NOTES_DATABASE_URL": {
+        "title": "Database URL",
+        "type": "text",
+        "required": true,
+        "description": "postgresql:// URL of the database that holds the notes; the password may be left out of it."
+      },
+      "NOTES_DATABASE_PASSWORD_FILE": {
+        "title": "Database password file",
+        "type": "file",
+        "required": false,
+        "description": "Path of a file holding the database password, when the URL does not carry it."
+      },
+      "NOTES_CONFIG": {
+        "title": "Notes config",
+        "type": "file",
+        "required": true,
+        "description": "Path of the JSON file that names the layers, what each client may do in them, and the size limit of a note."
+      }
+    }
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "notes",
+    "markdown",
+    "postgres"
+  ],
+  "license": "MIT",
+  "author": "Forever Works",
+  "homepage": "https://foreverworks.github.io/mcps/servers/notes/",
+  "bugs": "https://github.com/foreverworks/mcps/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foreverworks/mcps.git",
+    "directory": "servers/notes"
+  },
+  "type": "module",
+  "bin": {
+    "mcp-notes": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "icons",
+    "!dist/**/*.map",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "prebuild": "node ../../scripts/clean-dist.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "dependencies": {
+    "@foreverworks/mcp-kit": "^0.4.0",
+    "pg": "8.23.1",
+    "pg-connection-string": "2.14.1",
+    "yaml": "2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}

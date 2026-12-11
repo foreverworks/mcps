@@ -1,0 +1,415 @@
+/**
+ * The server as a client sees it, through the kit's guard, over an in-memory
+ * store: the tools, their rights and their typed refusals. The SQL is held to
+ * the same answers by store.pg.test.ts.
+ */
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { checkPolicy, connectInMemory, guard, idempotentWrites, McpServer, requestContext } from "@foreverworks/mcp-kit";
+import { describe, expect, it } from "vitest";
+
+import type { Deps } from "../src/app/ports.js";
+import type { NotesConfig } from "../src/domain/config.js";
+import { buildDeps } from "../src/composition.js";
+import { loadConfig } from "../src/infra/config.js";
+import { POLICY } from "../src/mcp/policy.js";
+import { registerAll } from "../src/mcp/register.js";
+import { memoryStore } from "./memoryStore.js";
+
+const CONFIG: NotesConfig = {
+  layers: { shared: { links: "report" }, "box-a": { links: "report" }, tidy: { links: "strict" } },
+  clients: {
+    laptop: { shared: "write", "box-a": "write", tidy: "write" },
+    indexer: { shared: "read" },
+  },
+  maxNoteBytes: 200,
+};
+
+const connected = async (over: { readonly client?: string; readonly config?: NotesConfig } = {}) => {
+  const store = memoryStore();
+  let client = over.client ?? "laptop";
+  let tick = 0;
+  const deps: Deps = { config: async () => over.config ?? CONFIG, store, client: () => client, now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)) };
+  const server = new McpServer({ name: "notes", version: "test" });
+  registerAll(guard(server, { service: "notes", policy: POLICY, log: () => undefined }), deps);
+  const mcp = await connectInMemory(server);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const call = async (name: string, args: Record<string, unknown> = {}): Promise<any> => {
+    const result = (await mcp.callTool({ name, arguments: args })) as { content: { text: string }[] };
+    return JSON.parse(result.content[0]?.text ?? "{}");
+  };
+  return { call, as: (name: string) => void (client = name), store, mcp };
+};
+
+const put = (path: string, content: string, base = 0, layer = "shared") => ({ layer, path, content, base_version: base });
+
+describe("the tool surface", () => {
+  it("lists the tools, arguments and descriptions of the snapshot, every one classified", async () => {
+    const { mcp } = await connected();
+    const { tools } = await mcp.listTools();
+    await expect(`${JSON.stringify(tools, null, 2)}\n`).toMatchFileSnapshot("./tools.snapshot.json");
+    expect(() => checkPolicy("notes", (s) => registerAll(s, buildDeps({})), POLICY)).not.toThrow();
+    expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual(["export", "get", "history", "list", "search"]);
+    expect(idempotentWrites(POLICY)).toEqual(["import"]);
+  });
+
+  it("answers a tool that needs the config or the database with a config error naming the variable, from an empty environment", async () => {
+    const server = new McpServer({ name: "notes", version: "test" });
+    registerAll(guard(server, { service: "notes", policy: POLICY, log: () => undefined }), buildDeps({}));
+    const mcp = await connectInMemory(server);
+    const result = (await mcp.callTool({ name: "get", arguments: { layer: "shared", path: "a.md" } })) as { isError?: boolean; content: { text: string }[] };
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]?.text ?? "{}").error).toMatchObject({ kind: "config", variable: "NOTES_CONFIG" });
+  });
+
+  it("takes the caller from the request's client, and stdio outside one", () => {
+    const deps = buildDeps({});
+    expect(deps.client()).toBe("stdio");
+    expect(requestContext.run({ client: "indexer" }, () => deps.client())).toBe("indexer");
+  });
+});
+
+describe("the config file", () => {
+  const write = async (text: string): Promise<string> => {
+    const path = join(await mkdtemp(join(tmpdir(), "notes-config-")), "notes.json");
+    await writeFile(path, text);
+    return path;
+  };
+  const failure = async (promise: Promise<unknown>): Promise<unknown> => promise.then(() => undefined, (thrown: unknown) => thrown);
+
+  it("reads layers, rights and the limit, with the defaults", async () => {
+    const config = await loadConfig(await write(JSON.stringify({ layers: { shared: { links: "strict" }, "box-a": {} }, clients: { "box-a": { shared: "write" } } })));
+    expect(config).toEqual({ layers: { shared: { links: "strict" }, "box-a": { links: "report" } }, clients: { "box-a": { shared: "write" } }, maxNoteBytes: 2 * 1024 * 1024 });
+  });
+
+  it("refuses a client that names a layer the file does not define, and says which", async () => {
+    const thrown = await failure(loadConfig(await write(JSON.stringify({ layers: { shared: {} }, clients: { laptop: { sharde: "read" } } }))));
+    expect(JSON.stringify(thrown)).toContain("sharde");
+  });
+
+  it("refuses an unknown right, a missing file and no path, naming the variable", async () => {
+    expect(JSON.stringify(await failure(loadConfig(await write(JSON.stringify({ layers: { a: {} }, clients: { c: { a: "admin" } } })))))).toContain("NOTES_CONFIG");
+    expect(JSON.stringify(await failure(loadConfig(join(tmpdir(), "no-such-notes.json"))))).toContain("NOTES_CONFIG");
+    expect(JSON.stringify(await failure(loadConfig(undefined)))).toContain("NOTES_CONFIG");
+  });
+});
+
+describe("rights", () => {
+  it("refuses a read, a write and a list in a layer the client has no right to, as forbidden", async () => {
+    const s = await connected({ client: "indexer" });
+    for (const [name, args] of [
+      ["get", { layer: "box-a", path: "a.md" }],
+      ["history", { layer: "box-a", path: "a.md" }],
+      ["export", { layer: "box-a" }],
+      ["list", { layer: "box-a" }],
+      ["search", { query: "x", layer: "box-a" }],
+      ["put", put("a.md", "x", 0, "box-a")],
+      ["import", { layer: "box-a", files: [] }],
+    ] as const) {
+      expect((await s.call(name, args)).error, name).toMatchObject({ kind: "forbidden" });
+    }
+  });
+
+  it("lets a reader read and refuses it every write, even in a layer that exists", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "text"));
+    s.as("indexer");
+    expect((await s.call("get", { layer: "shared", path: "a.md" })).version).toBe(1);
+    for (const [name, args] of [
+      ["put", put("b.md", "x")],
+      ["rename", { layer: "shared", path: "a.md", new_path: "c.md", base_version: 1 }],
+      ["archive", { layer: "shared", path: "a.md", base_version: 1 }],
+      ["import", { layer: "shared", files: [{ path: "z.md", content: "z" }] }],
+    ] as const) {
+      expect((await s.call(name, args)).error, name).toMatchObject({ kind: "forbidden" });
+    }
+  });
+
+  it("gives an unknown client and an unknown layer nothing, and lists and searches only the layers a client reads", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "shared words"));
+    await s.call("put", put("b.md", "private words", 0, "box-a"));
+    expect((await s.call("get", { layer: "nowhere", path: "a.md" })).error.kind).toBe("forbidden");
+    expect((await s.call("list")).items.map((i: { layer: string }) => i.layer).sort()).toEqual(["box-a", "shared"]);
+    expect((await s.call("search", { query: "words" })).hits).toHaveLength(2);
+    s.as("indexer");
+    expect((await s.call("list")).items.map((i: { layer: string }) => i.layer)).toEqual(["shared"]);
+    expect((await s.call("search", { query: "words" })).hits.map((h: { layer: string }) => h.layer)).toEqual(["shared"]);
+    s.as("stranger");
+    expect(await s.call("list")).toMatchObject({ items: [], has_more: false });
+    expect((await s.call("put", put("x.md", "x"))).error.kind).toBe("forbidden");
+  });
+});
+
+describe("writing", () => {
+  it("creates a note, reads it back byte for byte, and keeps the version", async () => {
+    const s = await connected();
+    const content = "---\r\nname: Boiler\r\ntype: fact\r\n---\r\nBody\r\n";
+    expect(await s.call("put", put("n/boiler.md", content))).toMatchObject({ version: 1, changed: true, unresolved_links: [] });
+    const note = await s.call("get", { layer: "shared", path: "n/boiler.md" });
+    expect(note).toMatchObject({ content, version: 1, archived: false, name: "Boiler", type: "fact", updated_by: "laptop" });
+    expect(note.sha256).toHaveLength(64);
+  });
+
+  it("refuses base 0 on a live note as exists, and a wrong base as stale, each with the current note", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "one"));
+    const exists = await s.call("put", put("a.md", "two"));
+    expect(exists.error).toMatchObject({ kind: "exists", current: { content: "one", version: 1 } });
+    await s.call("put", put("a.md", "two", 1));
+    const stale = await s.call("put", put("a.md", "three", 1));
+    expect(stale.error).toMatchObject({ kind: "stale", current: { content: "two", version: 2 } });
+    expect((await s.call("put", put("a.md", "three", 9))).error.kind).toBe("stale");
+    expect((await s.call("put", put("missing.md", "x", 1))).error.kind).toBe("not_found");
+  });
+
+  it("treats the same content as no change, with no new version", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "same"));
+    expect(await s.call("put", put("a.md", "same", 1))).toMatchObject({ version: 1, changed: false });
+    expect((await s.call("history", { layer: "shared", path: "a.md" })).versions).toHaveLength(1);
+  });
+
+  it("refuses a bad path, a bad text and a note over the limit with their own codes", async () => {
+    const s = await connected();
+    for (const path of ["/a.md", "a/../b.md", "a.txt", "a//b.md", "a\\b.md"]) expect((await s.call("put", put(path, "x"))).error.kind, path).toBe("input");
+    expect((await s.call("put", put("a.md", "nul\u0000"))).error.kind).toBe("input");
+    expect((await s.call("put", put("a.md", "x".repeat(201)))).error).toMatchObject({ kind: "too_large", limit: 200 });
+    expect(await s.call("put", put("a.md", "x".repeat(200)))).toMatchObject({ version: 1 });
+  });
+
+  it("archives a note, hides it, and brings it back with its own version", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "text"));
+    expect(await s.call("archive", { layer: "shared", path: "a.md", base_version: 1 })).toMatchObject({ version: 2, archived: true, changed: true });
+    expect((await s.call("list")).items).toEqual([]);
+    expect((await s.call("list", { include_archived: true })).items).toHaveLength(1);
+    expect((await s.call("search", { query: "text" })).hits).toEqual([]);
+    expect(await s.call("get", { layer: "shared", path: "a.md" })).toMatchObject({ archived: true, version: 2 });
+    expect(await s.call("archive", { layer: "shared", path: "a.md", base_version: 2 })).toMatchObject({ version: 2, changed: false });
+    expect((await s.call("put", put("a.md", "back", 1))).error.kind).toBe("stale");
+    expect(await s.call("put", put("a.md", "back", 2))).toMatchObject({ version: 3, archived: false });
+    expect((await s.call("history", { layer: "shared", path: "a.md" })).versions.map((v: { op: string }) => v.op)).toEqual(["restore", "archive", "create"]);
+  });
+
+  it("allows a new note over an archived path with base 0, continuing the history", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "one"));
+    await s.call("archive", { layer: "shared", path: "a.md", base_version: 1 });
+    expect(await s.call("put", put("a.md", "fresh"))).toMatchObject({ version: 3 });
+    expect((await s.call("history", { layer: "shared", path: "a.md" })).versions.map((v: { op: string }) => v.op)).toEqual(["revive", "archive", "create"]);
+  });
+
+  it("renames a note, archiving the old path and refusing a taken one or a stale base", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "text"));
+    await s.call("put", put("taken.md", "x"));
+    expect((await s.call("rename", { layer: "shared", path: "a.md", new_path: "taken.md", base_version: 1 })).error).toMatchObject({ kind: "exists", current: { path: "taken.md" } });
+    expect((await s.call("rename", { layer: "shared", path: "a.md", new_path: "b.md", base_version: 5 })).error.kind).toBe("stale");
+    expect((await s.call("rename", { layer: "shared", path: "a.md", new_path: "b/../c.md", base_version: 1 })).error.kind).toBe("input");
+    expect((await s.call("rename", { layer: "shared", path: "nope.md", new_path: "c.md", base_version: 1 })).error.kind).toBe("not_found");
+    expect(await s.call("rename", { layer: "shared", path: "a.md", new_path: "b.md", base_version: 1 })).toMatchObject({ path: "b.md", version: 1, renamed_from: "a.md" });
+    expect(await s.call("get", { layer: "shared", path: "a.md" })).toMatchObject({ archived: true, version: 2 });
+    expect(await s.call("get", { layer: "shared", path: "b.md" })).toMatchObject({ archived: false, content: "text" });
+  });
+});
+
+describe("links", () => {
+  it("resolves a link by name, then by file name, and reports the ones that name nothing", async () => {
+    const s = await connected();
+    await s.call("put", put("people/ana.md", "---\nname: Ana Popescu\n---\nHi\n"));
+    await s.call("put", put("topics/roof.md", "Roof\n"));
+    const out = await s.call("put", put("hub.md", "See [[Ana Popescu]], [[roof|the roof]] and [[missing]].\n"));
+    expect(out.unresolved_links).toEqual(["missing"]);
+    expect((await s.call("get", { layer: "shared", path: "hub.md" })).links).toEqual([
+      { target: "Ana Popescu", resolved: "people/ana.md" },
+      { target: "roof", resolved: "topics/roof.md" },
+      { target: "missing", resolved: null },
+    ]);
+  });
+
+  it("settles a link again when its target appears, is renamed or is archived", async () => {
+    const s = await connected();
+    await s.call("put", put("hub.md", "[[later]]\n"));
+    const linkOf = async () => (await s.call("get", { layer: "shared", path: "hub.md" })).links[0].resolved;
+    expect(await linkOf()).toBeNull();
+    await s.call("put", put("later.md", "x"));
+    expect(await linkOf()).toBe("later.md");
+    await s.call("rename", { layer: "shared", path: "later.md", new_path: "elsewhere/later.md", base_version: 1 });
+    expect(await linkOf()).toBe("elsewhere/later.md");
+    await s.call("archive", { layer: "shared", path: "elsewhere/later.md", base_version: 1 });
+    expect(await linkOf()).toBeNull();
+  });
+
+  it("lets a strict layer rename a note whose links already dangled, but still refuses a new one", async () => {
+    const s = await connected();
+    await s.call("put", put("b.md", "b", 0, "tidy"));
+    await s.call("put", put("a.md", "[[b]]\n", 0, "tidy"));
+    await s.call("archive", { layer: "tidy", path: "b.md", base_version: 1 });
+    expect(await s.call("rename", { layer: "tidy", path: "a.md", new_path: "moved/a.md", base_version: 1 })).toMatchObject({ path: "moved/a.md", unresolved_links: ["b"] });
+    expect(await s.call("put", put("moved/a.md", "[[b]] [[new-dangling]]\n", 1, "tidy"))).toMatchObject({ error: { kind: "unresolved_links", unresolved_links: ["new-dangling"] } });
+  });
+
+  it("refuses in a strict layer a write that adds a dangling link, but not one it already had", async () => {
+    const s = await connected();
+    const refused = await s.call("put", put("a.md", "[[nowhere]]\n", 0, "tidy"));
+    expect(refused.error).toMatchObject({ kind: "unresolved_links", unresolved_links: ["nowhere"] });
+    expect((await s.call("get", { layer: "tidy", path: "a.md" })).error.kind).toBe("not_found");
+    await s.call("put", put("b.md", "b", 0, "tidy"));
+    expect(await s.call("put", put("a.md", "[[b]]\n", 0, "tidy"))).toMatchObject({ version: 1, unresolved_links: [] });
+    await s.call("archive", { layer: "tidy", path: "b.md", base_version: 1 });
+    // The link is dangling now, and editing the note around it is fine.
+    expect(await s.call("put", put("a.md", "[[b]] and more\n", 1, "tidy"))).toMatchObject({ version: 2, unresolved_links: ["b"] });
+  });
+});
+
+describe("export and import", () => {
+  it("pages an export by cursor, archived notes included, every note once", async () => {
+    const s = await connected();
+    for (const n of [1, 2, 3, 4, 5]) await s.call("put", put(`n${n}.md`, `note ${n}`));
+    await s.call("archive", { layer: "shared", path: "n2.md", base_version: 1 });
+    await s.call("put", put("n3.md", "note 3 again", 1));
+    const seen: string[] = [];
+    let since: number | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const out = await s.call("export", { layer: "shared", limit: 2, ...(since === undefined ? {} : { since }) });
+      seen.push(...out.files.map((f: { path: string }) => f.path));
+      since = out.next_cursor;
+      if (!out.has_more) break;
+    }
+    expect(seen.sort()).toEqual(["n1.md", "n2.md", "n3.md", "n4.md", "n5.md"]);
+    const tail = await s.call("export", { layer: "shared", since });
+    expect(tail).toMatchObject({ files: [], has_more: false, next_cursor: since });
+    const all = await s.call("export", { layer: "shared" });
+    expect(all.files.find((f: { path: string }) => f.path === "n2.md")).toMatchObject({ archived: true });
+    expect(Object.keys(all.files[0]).sort()).toEqual(["archived", "content", "path", "sha256", "version"]);
+  });
+
+  it("imports files, and the same call again changes nothing", async () => {
+    const s = await connected();
+    expect(idempotentWrites(POLICY)).toContain("import");
+    const files = [
+      { path: "a.md", content: "---\nname: A\n---\n[[b]]\n" },
+      { path: "b.md", content: "B\r\nno newline" },
+    ];
+    expect(await s.call("import", { layer: "shared", files })).toMatchObject({ created: 2, updated: 0, unchanged: 0, archived: 0, refused: [], warnings: [] });
+    const before = s.store.notes().map((n) => [n.path, n.version, n.seq]);
+    expect(await s.call("import", { layer: "shared", files })).toMatchObject({ created: 0, updated: 0, unchanged: 2, archived: 0, refused: [] });
+    expect(s.store.notes().map((n) => [n.path, n.version, n.seq])).toEqual(before);
+    expect((await s.call("get", { layer: "shared", path: "a.md" })).links).toEqual([{ target: "b", resolved: "b.md" }]);
+  });
+
+  it("updates changed files, archives deleted ones, and brings back an archived one", async () => {
+    const s = await connected();
+    await s.call("import", { layer: "shared", files: [{ path: "a.md", content: "1" }, { path: "b.md", content: "1" }, { path: "c.md", content: "1" }] });
+    const out = await s.call("import", { layer: "shared", files: [{ path: "a.md", content: "2" }], deleted: ["b.md", "never.md"] });
+    expect(out).toMatchObject({ created: 0, updated: 1, unchanged: 0, archived: 1, refused: [] });
+    expect((await s.call("get", { layer: "shared", path: "b.md" })).archived).toBe(true);
+    expect(await s.call("import", { layer: "shared", files: [{ path: "b.md", content: "1" }] })).toMatchObject({ updated: 1 });
+    expect((await s.call("get", { layer: "shared", path: "b.md" })).archived).toBe(false);
+    expect(await s.call("import", { layer: "shared", files: [{ path: "b.md", content: "1" }], deleted: ["b.md"] })).toMatchObject({ unchanged: 1, archived: 0, refused: [{ path: "b.md" }] });
+  });
+
+  it("archives exactly the live notes under complete_prefix that the files leave out", async () => {
+    const s = await connected();
+    await s.call("import", { layer: "shared", files: ["x/1.md", "x/2.md", "x/3.md", "y/1.md", "xx.md"].map((path) => ({ path, content: path })) });
+    const out = await s.call("import", { layer: "shared", files: [{ path: "x/1.md", content: "x/1.md" }, { path: "x/3.md", content: "new" }], complete_prefix: "x/" });
+    expect(out).toMatchObject({ created: 0, updated: 1, unchanged: 1, archived: 1 });
+    const live = (await s.call("list", { layer: "shared" })).items.map((i: { path: string }) => i.path).sort();
+    expect(live).toEqual(["x/1.md", "x/3.md", "xx.md", "y/1.md"]);
+    expect(await s.call("import", { layer: "shared", files: [{ path: "x/1.md", content: "x/1.md" }, { path: "x/3.md", content: "new" }], complete_prefix: "x/" })).toMatchObject({ unchanged: 2, archived: 0, updated: 0 });
+  });
+
+  it("refuses a complete_prefix that is not a folder, and a call with more text than one import takes, doing nothing", async () => {
+    const s = await connected({ config: { ...CONFIG, maxNoteBytes: 6 * 1024 * 1024 } });
+    await s.call("import", { layer: "shared", files: [{ path: "x/1.md", content: "1" }] });
+    expect((await s.call("import", { layer: "shared", files: [], complete_prefix: "x" })).error).toMatchObject({ kind: "input" });
+    expect((await s.call("get", { layer: "shared", path: "x/1.md" })).archived).toBe(false);
+    const big = "z".repeat(5 * 1024 * 1024);
+    const out = await s.call("import", { layer: "shared", files: [{ path: "p.md", content: big }, { path: "q.md", content: big }] });
+    expect(out.error).toMatchObject({ kind: "too_large", limit: 8 * 1024 * 1024 });
+    expect((await s.call("get", { layer: "shared", path: "p.md" })).error.kind).toBe("not_found");
+    expect(await s.call("import", { layer: "shared", files: [{ path: "p.md", content: big }] })).toMatchObject({ created: 1 });
+  });
+
+  it("keeps a leading byte order mark, and still reads the frontmatter after it", async () => {
+    const s = await connected();
+    const content = "\uFEFF---\nname: With mark\n---\nBody\n";
+    await s.call("put", put("bom.md", content));
+    expect(await s.call("get", { layer: "shared", path: "bom.md" })).toMatchObject({ content, name: "With mark" });
+  });
+
+  it("does not archive a note whose file was named but refused", async () => {
+    const s = await connected();
+    await s.call("import", { layer: "shared", files: [{ path: "x/1.md", content: "ok" }] });
+    const out = await s.call("import", { layer: "shared", files: [{ path: "x/1.md", content: "z".repeat(500) }], complete_prefix: "x/" });
+    expect(out.archived).toBe(0);
+    expect(out.refused).toHaveLength(1);
+    expect((await s.call("get", { layer: "shared", path: "x/1.md" })).archived).toBe(false);
+  });
+
+  it("refuses what cannot be a note, one file at a time, and warns about dangling links", async () => {
+    const s = await connected();
+    const out = await s.call("import", {
+      layer: "shared",
+      files: [{ path: "ok.md", content: "[[gone]]" }, { path: "../bad.md", content: "x" }, { path: "big.md", content: "x".repeat(300) }, { path: "nul.md", content: "a\u0000" }],
+    });
+    expect(out).toMatchObject({ created: 1 });
+    expect(out.refused.map((r: { path: string }) => r.path)).toEqual(["../bad.md", "big.md", "nul.md"]);
+    expect(out.warnings).toEqual([{ path: "ok.md", unresolved_links: ["gone"] }]);
+    expect((await s.call("import", { layer: "shared", files: [], complete_prefix: "/abs" })).error.kind).toBe("input");
+  });
+
+  it("lets a strict layer's import link notes of the same call, in any order, and refuses a true dangling link", async () => {
+    const s = await connected();
+    const out = await s.call("import", {
+      layer: "tidy",
+      files: [{ path: "a.md", content: "[[b]]" }, { path: "b.md", content: "[[a]] [[c]]" }, { path: "c.md", content: "c" }],
+    });
+    expect(out).toMatchObject({ created: 3, refused: [], warnings: [] });
+    expect((await s.call("get", { layer: "tidy", path: "a.md" })).links[0].resolved).toBe("b.md");
+    const bad = await s.call("import", { layer: "tidy", files: [{ path: "d.md", content: "[[nothing]]" }] });
+    expect(bad).toMatchObject({ created: 0, refused: [{ path: "d.md" }] });
+    expect(bad.refused[0].reason).toContain("unresolved_links");
+  });
+});
+
+describe("search and list", () => {
+  it("finds notes by words of name, description and body, and narrows by type", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "---\nname: Heating\ntype: fact\n---\nThe boiler is serviced in autumn.\n"));
+    await s.call("put", put("b.md", "---\ntype: person\n---\nThe boiler engineer is Ana.\n"));
+    expect((await s.call("search", { query: "boiler" })).hits).toHaveLength(2);
+    expect((await s.call("search", { query: "boiler", type: "person" })).hits.map((h: { path: string }) => h.path)).toEqual(["b.md"]);
+    expect((await s.call("search", { query: "heating" })).hits.map((h: { path: string }) => h.path)).toEqual(["a.md"]);
+    expect((await s.call("list", { type: "fact" })).items.map((i: { path: string }) => i.path)).toEqual(["a.md"]);
+    expect((await s.call("list", { prefix: "b" })).items.map((i: { path: string }) => i.path)).toEqual(["b.md"]);
+  });
+
+  it("lists in order of change with a cursor, and says when there is more", async () => {
+    const s = await connected();
+    for (const n of [1, 2, 3]) await s.call("put", put(`n${n}.md`, `${n}`));
+    const first = await s.call("list", { limit: 2 });
+    expect(first).toMatchObject({ has_more: true });
+    expect(first.items.map((i: { path: string }) => i.path)).toEqual(["n1.md", "n2.md"]);
+    const rest = await s.call("list", { since: first.next_cursor });
+    expect(rest.items.map((i: { path: string }) => i.path)).toEqual(["n3.md"]);
+    expect((await s.call("list", { prefix: "/x" })).error.kind).toBe("input");
+  });
+
+  it("pages a history by a byte budget, newest first, and says when older versions remain", async () => {
+    const s = await connected();
+    await s.call("put", put("a.md", "one"));
+    await s.call("put", put("a.md", "two", 1));
+    expect(await s.call("history", { layer: "shared", path: "a.md", limit: 1 })).toMatchObject({ has_more: true });
+    expect(await s.call("history", { layer: "shared", path: "a.md" })).toMatchObject({ has_more: false });
+  });
+
+  it("gives not_found for the history and the note of a path nobody wrote", async () => {
+    const s = await connected();
+    expect((await s.call("history", { layer: "shared", path: "no.md" })).error.kind).toBe("not_found");
+    expect((await s.call("get", { layer: "shared", path: "no.md" })).error.kind).toBe("not_found");
+  });
+});

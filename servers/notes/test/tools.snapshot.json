@@ -1,0 +1,447 @@
+[
+  {
+    "name": "archive",
+    "title": "Archive a note",
+    "description": "Take a note out of search and listings without losing it: its versions stay and it can be put back. A mirror sees it as deleted. Refused (stale) when base_version is not the note's current version. Archiving a note that is already archived changes nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The note's path inside its layer: relative, with / between folders, ending in .md, at most 512 characters, no .. segment (notes/ideas.md)."
+        },
+        "base_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "The version you read. A note that exists has at least 1."
+        }
+      },
+      "required": [
+        "layer",
+        "path",
+        "base_version"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Archive a note",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
+    "name": "export",
+    "title": "Export a layer",
+    "description": "Every note of a layer with its full text, in order of change, to keep a folder in step with the layer. Archived notes are included, marked archived, so the mirror can delete them. Each file has path, content, sha256 (of the content's bytes), version and archived. Pass the next_cursor of the last page as since to get only what changed after it; has_more says another page follows. A page holds at most 500 notes and about 4 MiB.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "since": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "A cursor: the next_cursor of an earlier call. Only notes changed after it are returned."
+        },
+        "limit": {
+          "description": "How many notes at most. Default 100.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "layer"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Export a layer",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "get",
+    "title": "Get a note",
+    "description": "Read one note: its content exactly as stored, its version (pass it as base_version to change the note), sha256, whether it is archived, the frontmatter, name, description and type worked out from the content, and its [[links]] with the path each resolves to (null when it names no note). An archived note is returned too, marked archived.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The note's path inside its layer: relative, with / between folders, ending in .md, at most 512 characters, no .. segment (notes/ideas.md)."
+        }
+      },
+      "required": [
+        "layer",
+        "path"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Get a note",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "history",
+    "title": "History of a note",
+    "description": "The versions of one note, newest first, each with its full text, sha256, whether it was archived, what made it (create, revive when a new note took an archived path, update, restore, rename or archive), when and by which client. A page holds at most about 4 MiB of text; has_more says older versions remain, and a smaller limit gets them.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The note's path inside its layer: relative, with / between folders, ending in .md, at most 512 characters, no .. segment (notes/ideas.md)."
+        },
+        "limit": {
+          "description": "How many versions at most. Default 10.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "layer",
+        "path"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "History of a note",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "import",
+    "title": "Import files into a layer",
+    "description": "Make a layer hold these files: the files are the truth, there is no base version. A file whose text is already stored is unchanged and gets no new version, a new path is created, a changed one is updated, an archived one is brought back. deleted lists paths to archive. complete_prefix, a folder ending in / such as notes/ (or an empty string for the whole layer), says the files are every note under that prefix (one full sync of a folder): live notes under it that are not in files are archived. Answers counts (created, updated, unchanged, archived), refused (path and reason, for a bad path, a note over the size limit or a strict layer's dangling link) and warnings (notes with unresolved links). One call takes at most 8 MiB of text in all its files, else it is refused (too_large) as a whole. Running the same call twice changes nothing the second time.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "files": {
+          "maxItems": 1000,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "description": "The note's path inside its layer: relative, with / between folders, ending in .md, at most 512 characters, no .. segment (notes/ideas.md)."
+              },
+              "content": {
+                "type": "string",
+                "description": "The file's whole text, exactly as it is on disk: frontmatter, line endings and a final newline included."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The files, with the path each has in the layer. At most 1000 per call."
+        },
+        "deleted": {
+          "description": "Paths to archive.",
+          "maxItems": 1000,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "The note's path inside its layer: relative, with / between folders, ending in .md, at most 512 characters, no .. segment (notes/ideas.md)."
+          }
+        },
+        "complete_prefix": {
+          "description": "A folder ending in /, such as notes/: the files are all of its live notes. An empty string means the whole layer. Any other prefix is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer",
+        "files"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Import files into a layer",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
+    "name": "list",
+    "title": "List notes",
+    "description": "Notes without their content, oldest change first: layer, path, name, description, type, version, sha256, size and when and by whom it last changed. Without a layer it covers every layer this client may read. Narrow by type (the frontmatter type), by a path prefix such as notes/, or by since, the next_cursor of an earlier call, to see only what changed after it. Archived notes are left out unless include_archived. Returns at most 500 notes, next_cursor to continue from and has_more.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "type": {
+          "description": "Only notes whose frontmatter type (or metadata.type) is this.",
+          "type": "string",
+          "minLength": 1
+        },
+        "prefix": {
+          "description": "Only paths that start with this, such as notes/ or projects/alpha/.",
+          "type": "string"
+        },
+        "since": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "A cursor: the next_cursor of an earlier call. Only notes changed after it are returned."
+        },
+        "include_archived": {
+          "description": "Also list archived notes. Default false.",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "How many notes at most. Default 100.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "List notes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "put",
+    "title": "Write a note",
+    "description": "Create or replace a note with its whole text. base_version 0 creates it and is refused (exists) when a live note is already there; any other base_version must be the note's current version, or the write is refused (stale) with the current note in the error, so you can merge and put again. Putting the text the note already has changes nothing and keeps its version. An archived note is brought back by putting it with its own version. Frontmatter, name, type and links are worked out from the text. Answers the new version and unresolved_links, the [[links]] that name no note; a layer set to strict refuses a write that adds one (unresolved_links error).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The note's path inside its layer: relative, with / between folders, ending in .md, at most 512 characters, no .. segment (notes/ideas.md)."
+        },
+        "content": {
+          "type": "string",
+          "description": "The note's whole text, exactly as it should be stored."
+        },
+        "base_version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The version you read (the version of get or list). 0 creates a new note."
+        }
+      },
+      "required": [
+        "layer",
+        "path",
+        "content",
+        "base_version"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Write a note",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
+    "name": "rename",
+    "title": "Rename a note",
+    "description": "Move a note to a new path in the same layer, keeping its text. The old path becomes an archived note (so a mirror removes the old file) and the new path starts a history of its own. Links by name or file name are settled again. Refused (stale) when base_version is not the note's current version, and (exists) when a live note is already at new_path.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The note's path inside its layer: relative, with / between folders, ending in .md, at most 512 characters, no .. segment (notes/ideas.md)."
+        },
+        "new_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "The new path, by the same rules as path."
+        },
+        "base_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "The version you read. A note that exists has at least 1."
+        }
+      },
+      "required": [
+        "layer",
+        "path",
+        "new_path",
+        "base_version"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Rename a note",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
+    "name": "search",
+    "title": "Search notes",
+    "description": "Full-text search over the name, description and body of live notes, best match first, each hit with a snippet around the match. Words are matched as written, with no stemming, so search the form the note uses. Quote a phrase, put - before a word to exclude it, and use or between alternatives. Only layers this client may read are searched.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "What to look for, in web-search syntax: words, \"a phrase\", -excluded, a or b."
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "type": {
+          "description": "Only notes of this frontmatter type.",
+          "type": "string",
+          "minLength": 1
+        },
+        "limit": {
+          "description": "How many hits at most. Default 20.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Search notes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  }
+]

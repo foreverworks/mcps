@@ -1,0 +1,222 @@
+# <img src="icons/icon.svg" width="36" height="36" alt="Notes icon"> Notes MCP server
+
+Give several AI assistants one shared set of markdown notes that they can
+search, read, write and sync with a folder. Every note is a markdown file kept
+byte for byte in Postgres, with a version number, a history, `[[links]]` to
+other notes, full-text search, and rights per client and per layer, so one
+assistant can write a layer that another may only read. Export and import
+mirror a layer with a folder of `.md` files and back, and importing what you
+just exported changes nothing. It writes only its own database; nothing here
+touches money or sends anything out.
+
+**You need** a Postgres database the server may create tables in (any recent
+version, no extensions), and a small JSON file that names the layers and what
+each client may do ([below](#the-config-file)).
+
+## What you can ask
+
+- "Search the shared notes for everything about the boiler service."
+- "Read notes/heating.md, add the date of the last visit, and save it." (The
+  assistant passes the version it read, so a note someone else changed meanwhile
+  is never overwritten.)
+- "Which notes link to the Maintenance Plan note, and which links point nowhere?"
+- "What did notes/heating.md say three versions ago?"
+- "Move notes/heating.md to home/heating.md and keep its history."
+- "Export the shared layer so I can copy it into my folder of notes."
+- "Import this folder into the team layer and archive what is no longer in it."
+
+## Install
+
+<!-- install:begin -->
+> [!NOTE]
+> Notes is one of this repository's [extras](../../README.md#extras), which run from a clone and are not published to npm, the MCP Registry or as desktop bundles. Run it on Node 22.19 or newer.
+
+With Claude Code:
+
+```bash
+git clone https://github.com/foreverworks/mcps.git && cd mcps
+npm ci && npm run build
+claude mcp add notes -e NOTES_DATABASE_URL="<Database URL>" -e NOTES_CONFIG="<path to Notes config>" -- node "$PWD/servers/notes/dist/index.js"
+```
+
+Claude Desktop (Settings, Developer, Edit Config) and most other clients read the same command as JSON, with the full path of `servers/notes/dist/index.js` in your clone:
+
+```json
+{
+  "mcpServers": {
+    "notes": {
+      "command": "node",
+      "args": ["<path to the clone>/servers/notes/dist/index.js"],
+      "env": {
+        "NOTES_DATABASE_URL": "<Database URL>",
+        "NOTES_CONFIG": "<path to Notes config>"
+      }
+    }
+  }
+}
+```
+
+The commands above set only what is required; [Configuration](#configuration) has the rest. To share one running copy between several clients over HTTP, see [docs/deploying.md](../../docs/deploying.md).
+<!-- install:end -->
+
+## Configuration
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `NOTES_DATABASE_URL` | yes | `postgresql://user@host:port/database` of the database that holds the notes. The password may be left out and given by the next variable. |
+| `NOTES_DATABASE_PASSWORD_FILE` | no | File holding the database password. For a local run, `NOTES_DATABASE_PASSWORD` may hold it instead. |
+| `NOTES_CONFIG` | yes | Path of the JSON config file described below. |
+
+The server starts and lists its tools with none of these set; a tool that needs
+one answers with a `config` error that names it. The tables are created on the
+first call that needs them, by one process at a time, and only if they do not
+exist. Where `MCP_EGRESS_ALLOW` is set, the database host must be listed in it
+([docs/configuration.md](../../docs/configuration.md)).
+
+### The config file
+
+```json
+{
+  "layers": { "shared": { "links": "report" }, "box-a": {} },
+  "clients": {
+    "box-a": { "shared": "write", "box-a": "write" },
+    "indexer": { "shared": "read" }
+  },
+  "maxNoteBytes": 2097152
+}
+```
+
+- **`layers`** lists the layers that exist. A layer is a separate namespace of
+  paths: the same path in two layers is two notes. A layer named in a call but
+  not listed here does not exist. `links` is `report` (the default: dangling
+  links are returned as warnings) or `strict` (a write that adds a link to
+  nothing is refused).
+- **`clients`** says what each client may do in each layer: `none`, `read` or
+  `write` (write includes read). A client that is not listed, or a layer a
+  client does not name, has no right. The client is the name of the bearer token
+  it called with (`token-<client>` in `MCP_HTTP_TOKENS_DIR`, see
+  [docs/configuration.md](../../docs/configuration.md)); over stdio it is
+  `stdio`, and it takes its rights from the same file. A layer that `clients`
+  names but `layers` does not define stops the server's first call with a
+  `config` error.
+- **`maxNoteBytes`** is the largest note, in bytes of UTF-8 text. Default 2 MiB.
+
+The file is read on the first call that needs it, and a restart picks up a
+change.
+
+## First run
+
+1. Write the config file with one layer and one client, and set the three
+   variables above. A local stdio run is the client `stdio`.
+2. Ask the assistant to list notes. An empty list and no error means the
+   database answered and the file was read.
+3. Ask it to write a note, then to read it back, and to write it again from the
+   version it read. A second write from the old version is refused as `stale`,
+   which is the check that two assistants cannot overwrite each other.
+
+## Tools
+
+**read** changes nothing; **write** changes this server's own database. A
+client without the right to a layer gets a `forbidden` error from every tool
+that names it. Every failure is a typed code (`forbidden`, `not_found`,
+`exists`, `stale`, `too_large`, `unresolved_links`, `input`, `config`,
+`database`) with a remedy.
+
+| Tool | Access | What it does |
+|---|---|---|
+| `get` | read | One note: its exact text, version, sha256, archived flag, the frontmatter, name, description and type worked out from it, and its links with where each points. |
+| `list` | read | Notes without their text, in order of change, narrowed by layer, type, path prefix or a cursor, with a page cursor. |
+| `search` | read | Full-text search over names, descriptions and bodies in the layers the client may read, with a snippet for each hit. |
+| `history` | read | A note's versions, newest first, in pages of about 4 MiB, each with its text, what made it and who. |
+| `export` | read | A layer's notes with their full text and sha256, in order of change and in pages, archived ones included so a folder mirror can delete them. |
+| `put` | write | Creates a note (`base_version` 0) or replaces it from the version you read; refuses a write that is not based on the current version, returning the current note. |
+| `rename` | write | Moves a note to a new path, keeping its text; the old path becomes an archived note. |
+| `archive` | write | Takes a note out of search and listings, keeping every version; `put` brings it back. |
+| `import` | write | Makes a layer hold the given files, with no base version: unchanged files change nothing, `deleted` and `complete_prefix` archive what is gone. Running it twice changes nothing the second time. |
+
+## How it works
+
+**A note is a file.** The text is stored exactly as sent: frontmatter, line
+endings (CRLF too), trailing spaces and a missing final newline included. The
+sha256 is of its UTF-8 bytes, so a folder that is exported and imported again is
+unchanged by construction. Text with a NUL character or an unpaired surrogate is
+refused, because a text column cannot keep it.
+
+**What is worked out from the text.** If the first line is `---`, the YAML up to
+the next `---` line is the frontmatter, stored as JSON. `name`, `description`
+and `type` come from it (`type` also from `metadata.type`; any string). Frontmatter
+that is missing, not a mapping or not valid YAML is simply absent: the note is
+stored all the same. Clients never send these fields.
+
+**Versions.** A note starts at version 1 and gains one with every change that
+alters it. `put`, `rename` and `archive` take the `base_version` the client read;
+if the note has moved on, the call is refused as `stale` and the error carries the
+current note, so the client can merge and try again. Two writers starting from
+the same version cannot both win: writes run one at a time inside the database.
+That also gives every change a number (`seq`) in the order changes become visible,
+so a cursor never skips a change that was committed late.
+
+**Links.** Each `[[target]]` or `[[target|shown text]]` in the body is a link to
+a note of the same layer: first the note whose `name` is the target, then the one
+whose file name without `.md` is. A link to nothing is kept, marked unresolved,
+and settles by itself when the note it names appears, is renamed or is archived.
+In a `strict` layer a write that adds a new dangling link is refused; links a
+note already had do not block editing it.
+
+**Archiving.** An archived note keeps its path and its history. It is left out
+of search and listings, appears in `export` marked archived so a mirror deletes
+the file, and can be put again with its own version. `rename` is an archive of the
+old path and a new note at the new one.
+
+**Mirroring a folder.** `export` pages through a layer in order of change; pass
+the `next_cursor` of the last page as `since` to receive only what changed after
+it. `import` takes files as the truth. A file whose text is already stored is
+unchanged and makes no version, so a full sync is cheap and can be repeated. With
+`complete_prefix` set to a folder ending in `/`, such as `notes/` (a prefix that does not end in `/` is refused, so `notes` cannot sweep up `notes-old/`; an empty prefix is the whole layer), every live note under it that
+is not among the files is archived, which is how a deleted file reaches the
+store.
+
+**Limits of a call.** An `import` takes at most 8 MiB of text in all its files and
+is refused as a whole beyond that, so send a big folder in several calls. `export`
+and `history` pages stop at about 4 MiB of text and say `has_more`.
+
+**Text encoding.** The server stores the text it receives, and cannot see what it
+was before it became text. A client that reads files must decode them as strict
+UTF-8 and refuse a file that does not decode, rather than let a replacement
+character (U+FFFD) stand in for bytes it could not read: that character would be
+stored and exported as it is, and the file would change.
+
+**A byte order mark** at the start of a note does not hide its frontmatter; it is
+kept in the stored text like every other character.
+
+**Search** is Postgres full text with the `simple` configuration over name,
+description (weighted higher) and body, queried with `websearch_to_tsquery`. It
+does not stem or drop words, so it behaves the same in any language, and it needs
+no extension.
+
+## Limitations
+
+- **No semantic search.** Search matches the words a note uses. Meaning-based
+  search needs embeddings, which this server does not make.
+- **One note, one writer at a time.** A stale write is refused, not merged; the
+  client merges.
+- **Old versions are read through `history`.** There is no tool to restore one:
+  put its text as the new current version.
+- **Writes are serialised.** All writers share one lock inside the database, which
+  suits a store of notes and would not suit a high write rate.
+- **No binary files and no attachments.** A note is text.
+- **No per-note rights.** Rights are per client and layer.
+
+## Other servers for notes
+
+Searched 2026-12-11 (the MCP registry, GitHub). Most notes servers work on a
+folder of markdown files or an Obsidian vault and keep an index beside it:
+[Basic Memory](https://github.com/basicmachines-co/basic-memory) (Python,
+markdown files with a local index) and several Obsidian servers, one of which,
+[maxkuminov/obsidian-mcp](https://github.com/maxkuminov/obsidian-mcp), indexes a
+vault into Postgres. Those keep the files as the source of truth on one machine.
+
+This one keeps the notes themselves in Postgres, so several assistants on
+different machines share one store, with a version number that stops one from
+overwriting another, rights per client and layer, and an export and import that
+mirror a folder exactly.

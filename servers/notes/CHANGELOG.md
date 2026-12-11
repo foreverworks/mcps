@@ -1,0 +1,1 @@
+# @foreverworks/mcp-notes
