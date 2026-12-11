@@ -34,7 +34,8 @@ export const readArticles = async (documents: Documents, args: ReadArticlesArgs)
   let next: string | undefined;
   if (selection.truncated) {
     const wanted = selectArticles(doc, spec, { neighbours: false, maxArticles: Number.MAX_SAFE_INTEGER, maxChars: Number.MAX_SAFE_INTEGER, notes: args.notes }).picked.filter((p) => p.requested);
-    const done = new Set(selection.picked.filter((p) => p.requested && !p.cut).map((p) => p.article.number));
+    // A cut article counts as done: asking for it again would cut it at the same place. Its rest comes from export_act.
+    const done = new Set(selection.picked.filter((p) => p.requested).map((p) => p.article.number));
     next = remainingSpec(
       wanted.map((p) => p.article),
       done,
@@ -43,7 +44,7 @@ export const readArticles = async (documents: Documents, args: ReadArticlesArgs)
   }
   const notes = [
     selection.truncated ? `A call carries at most ${MAX_ARTICLES} articles and ${MAX_CHARS} characters of article text${args.notes ? " and notes" : ""}, and that stopped the answer before every article asked for.${next === undefined ? "" : ` Ask next for "${next}".`}` : undefined,
-    cut ? "An article marked cut stops at the character limit (its notes too, when they were asked for); ask for it on its own to read as much of it as a call allows." : undefined,
+    cut ? "An article marked cut is longer than one call carries and stops at the character limit (its notes too, when they were asked for): export_act reads it whole, in pieces." : undefined,
     selection.missing.length > 0 ? `The act has no article ${selection.missing.join(", ")}.` : undefined,
   ];
   return compact({

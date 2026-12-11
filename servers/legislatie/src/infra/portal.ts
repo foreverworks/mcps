@@ -33,8 +33,10 @@ import { faultOf, isTokenFault, parseSearch, parseToken, searchEnvelope, soapAct
  *   small act's page 0.4 s. A SOAP search of ten acts carries their full text
  *   and takes 2.4 to 6.6 s (a title search answered 6 MB).
  * - A garbage token string can make the gateway answer 502 (a retryable status).
- * - The portal is reported to refuse some networks outside the EU (403); not
- *   seen from here, but the failure says so when it happens.
+ * - The portal refuses some networks: on 2026-12-11, from GitHub's hosted runners
+ *   (in the US), the TLS handshake completed and the server then closed the
+ *   connection without an HTTP answer, over HTTP/2 and HTTP/1.1 alike. Others
+ *   report a 403. Either way the failure says the network may be refused.
  *
  * Requests: an honest User-Agent (curl's default gets a 403), one shared
  * throttle (the portal is a public service of one ministry, not an API with a
@@ -65,7 +67,7 @@ const packageVersionOf = (): string => {
 /** Thrown inside this module when the portal refuses a token, so the call can be made again with a fresh one. */
 const TOKEN_REJECTED = Symbol("token rejected");
 
-const failureFor = (failure: HttpFailure): never => {
+const failureFor = (proxied: boolean) => (failure: HttpFailure): never => {
   switch (failure.kind) {
     case "transport":
       return fail({ kind: "api", status: 0, message: failure.message });
@@ -80,7 +82,12 @@ const failureFor = (failure: HttpFailure): never => {
       return fail({
         kind: "api",
         status: failure.status,
-        message: failure.status === 403 ? `${said}; the Portal Legislativ refuses some networks outside the EU` : said,
+        message:
+          proxied && (failure.status === 401 || failure.status === 403)
+            ? `${said}; the proxy in front of the portal (LEGISLATIE_PORTAL_URL) refused the request: check LEGISLATIE_PORTAL_TOKEN`
+            : failure.status === 403
+              ? `${said}; the Portal Legislativ refuses some networks`
+              : said,
       });
     }
   }
@@ -107,7 +114,7 @@ export const makePortal = (now: () => number, options: PortalOptions = {}): Port
 
   const policy = {
     service: "the Portal Legislativ",
-    fail: failureFor,
+    fail: failureFor(base !== PORTAL_ORIGIN),
     fetch: paced,
     sleep,
     ...(random === undefined ? {} : { random }),

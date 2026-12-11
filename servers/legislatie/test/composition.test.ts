@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildApp, DEFAULT_KEEP } from "../src/composition.js";
+import { buildApp, DEFAULT_KEEP, portalOptionsFrom } from "../src/composition.js";
 import { CIVIL, FETCHED, fakePortal } from "./portalFake.js";
 
 describe("buildApp", () => {
@@ -28,6 +28,17 @@ describe("buildApp", () => {
     expect(() => buildApp({ env: { LEGISLATIE_PORTAL_URL: "http://proxy.example.org" } })).toThrow("LEGISLATIE_PORTAL_URL must be an https address");
     expect(() => buildApp({ env: { LEGISLATIE_PORTAL_URL: "not a url" } })).toThrow("LEGISLATIE_PORTAL_URL");
     expect(() => buildApp({ env: { LEGISLATIE_PORTAL_URL: "https://proxy.example.org/legis/", LEGISLATIE_PORTAL_TOKEN: "t" } })).not.toThrow();
+  });
+
+  it("sends a proxy's token only to the proxy, and refuses a token with no proxy address", () => {
+    expect(portalOptionsFrom({})).toEqual({});
+    expect(portalOptionsFrom({ LEGISLATIE_PORTAL_URL: "https://proxy.example.org/legis/" })).toEqual({ base: "https://proxy.example.org/legis" });
+    expect(portalOptionsFrom({ LEGISLATIE_PORTAL_URL: "https://proxy.example.org", LEGISLATIE_PORTAL_TOKEN: " t0ken " })).toEqual({
+      base: "https://proxy.example.org",
+      headers: { authorization: "Bearer t0ken" },
+    });
+    expect(() => buildApp({ env: { LEGISLATIE_PORTAL_TOKEN: "t0ken" } })).toThrow("LEGISLATIE_PORTAL_TOKEN is set without LEGISLATIE_PORTAL_URL");
+    expect(portalOptionsFrom({ LEGISLATIE_PORTAL_TOKEN: " " })).toEqual({});
   });
 
   it("treats a blank setting as unset", () => {

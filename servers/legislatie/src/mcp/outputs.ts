@@ -143,7 +143,7 @@ export const READ_POINTS_OUTPUT = z.strictObject({
   count: z.number().int(),
   points: z.array(
     z.strictObject({
-      position: z.number().int().describe("Its position among the act's points and passages, from 1: points takes it as #12"),
+      position: z.number().int().describe("Its position among the act's points and passages, from 1: read_points takes it as #12"),
       kind: z.enum(["point", "text"]).describe("point: a numbered point; text: paragraphs outside any point"),
       number: z.string().optional().describe("Canonical number: 13, 5^1, 1.1"),
       label: z.string().optional().describe("As the act writes it: 13."),

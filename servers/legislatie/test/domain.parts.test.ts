@@ -214,8 +214,8 @@ describe("choosing points", () => {
     expect(cut.picked[0]?.cut).toBe(true);
     expect(cut.picked[0]?.point.text.length).toBeLessThanOrEqual(500);
     expect(long.text.startsWith(cut.picked[0]?.point.text ?? "x")).toBe(true);
-    // The cut point is not done: the next request starts with it.
-    expect(cut.next).toBe("#6-#7");
+    // The cut point is done: asking again would cut it at the same place (export_act reads its rest).
+    expect(cut.next).toBe("#7");
   });
 
   it("counts a point's notes against the limit when they are sent, as read_articles does", () => {

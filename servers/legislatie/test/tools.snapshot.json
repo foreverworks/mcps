@@ -585,7 +585,7 @@
   {
     "name": "health",
     "title": "Health",
-    "description": "Checks that the Portal Legislativ's search service answers, and how long it took. If it does not, the answer carries what the portal said. The portal turns away some networks, mostly outside the EU: a server running on one of them cannot read the portal until it runs somewhere else.",
+    "description": "Checks that the Portal Legislativ's search service answers, and how long it took. If it does not, the answer carries what the portal said. The portal refuses some networks (it dropped every connection from GitHub's hosted runners in the US when tested): a server running on one of them cannot read the portal until it runs somewhere else or goes through a proxy.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -1135,7 +1135,7 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991,
-                "description": "Its position among the act's points and passages, from 1: points takes it as #12"
+                "description": "Its position among the act's points and passages, from 1: read_points takes it as #12"
               },
               "kind": {
                 "type": "string",
@@ -1378,7 +1378,7 @@
   {
     "name": "search_in_act",
     "title": "Search inside an act",
-    "description": "Finds the places in one act that hold every word of a query, best first, each with an excerpt around the best match: articles, and also the numbered points and passages of an act written in points (the Normele metodologice of the Codul fiscal) and the text of its annexes. Diacritics and case are ignored (ş and ș, ţ and ț alike), and the endings of Romanian are forgiven (\"cota\" finds \"cotele\"). Rare words weigh more than common ones, words that stand close together and words in a heading count for more, and a very long article does not win by volume. If nothing holds every word (a query of three or more), it returns the places that hold most of them and says `partial`. Each hit says its kind and what to read it with: an article with read_articles, a point or passage with read_points (`#position`), an annex with read_annex (its number and offset). With `as_of` it searches the act as it stood on that day. Every answer about an act says which form it read, the date that form was consolidated to and when it was fetched, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "Finds the places in one act that hold every word of a query, best first, each with an excerpt around the best match: articles, and also the numbered points and passages of an act written in points (the Normele metodologice of the Codul fiscal) and the text of its annexes. Diacritics and case are ignored (ş and ș, ţ and ț alike), and the endings of Romanian are forgiven (\"cota\" finds \"cotele\"). Rare words weigh more than common ones, words that stand close together and words in a heading count for more, and a very long article does not win by volume. If nothing holds every word (a query of three or more), it returns the places that hold most of them and says `partial`. An annex is searched about 3,000 characters at a time, so every word must stand in one such stretch, and each annex shows once, at its best stretch. Each hit says its kind and what to read it with: an article with read_articles, a point or passage with read_points (`#position`), an annex with read_annex (its number and offset). With `as_of` it searches the act as it stood on that day. Every answer about an act says which form it read, the date that form was consolidated to and when it was fetched, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {

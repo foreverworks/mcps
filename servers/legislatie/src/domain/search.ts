@@ -71,7 +71,7 @@ const foldWithMap = (text: string): { readonly folded: string; readonly origins:
  *
  * Everything a query needs, folded words, positions, stems and counts, is built once per parsed document
  * (a WeakMap keyed by the LegalDocument). Measured 2026-12-11 on the live Codul civil (2,674 articles, 6.3 MB page),
- * five runs on the fleet box under tsx: the first query, which builds the index, takes 310 to 540 ms; after it a
+ * five runs on a development machine under tsx: the first query, which builds the index, takes 310 to 540 ms; after it a
  * query takes a median of 7 to 14 ms, 14 to 67 ms at the 95th percentile and 14 to 105 ms at worst (a word that
  * holds most of the code, with the box busy), over ten queries of one to four words.
  */

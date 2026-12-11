@@ -38,10 +38,16 @@ const portalBaseFrom = (env: NodeJS.ProcessEnv): string | undefined => {
   return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
 };
 
-/** LEGISLATIE_PORTAL_TOKEN: sent as a bearer token, for a proxy that asks for one. */
-const portalHeadersFrom = (env: NodeJS.ProcessEnv): Record<string, string> => {
+/**
+ * Where the portal is reached and what goes with every request: LEGISLATIE_PORTAL_URL, and LEGISLATIE_PORTAL_TOKEN
+ * sent as a bearer token to it. A token without an address is refused at the start: it would go to the public portal.
+ */
+export const portalOptionsFrom = (env: NodeJS.ProcessEnv): { readonly base?: string; readonly headers?: Readonly<Record<string, string>> } => {
+  const base = portalBaseFrom(env);
   const token = env["LEGISLATIE_PORTAL_TOKEN"]?.trim();
-  return token === undefined || token === "" ? {} : { authorization: `Bearer ${token}` };
+  if (token === undefined || token === "") return base === undefined ? {} : { base };
+  if (base === undefined) throw new Error("LEGISLATIE_PORTAL_TOKEN is set without LEGISLATIE_PORTAL_URL: the token is for a proxy, and would go to the public portal");
+  return { base, headers: { authorization: `Bearer ${token}` } };
 };
 
 /**
@@ -50,9 +56,9 @@ const portalHeadersFrom = (env: NodeJS.ProcessEnv): Record<string, string> => {
  * tool asks. A bad setting stops the start with the variable's name.
  */
 export const buildApp = ({ env = process.env, now = Date.now, portal }: BuildOptions = {}): { readonly deps: Deps; readonly documents: Documents } => {
-  const base = portalBaseFrom(env);
+  const options = portalOptionsFrom(env);
   const deps: Deps = {
-    portal: portal ?? makePortal(now, { ...(base === undefined ? {} : { base }), headers: portalHeadersFrom(env) }),
+    portal: portal ?? makePortal(now, options),
     now,
     freshMs: numberFrom(env, "LEGISLATIE_FRESH_HOURS", DEFAULT_FRESH_HOURS, (n) => Number.isFinite(n) && n > 0 && n <= 24 * 30, "a number of hours above 0 and up to 720") * HOUR_MS,
     keep: numberFrom(env, "LEGISLATIE_KEEP", DEFAULT_KEEP, (n) => Number.isInteger(n) && n >= 1 && n <= MAX_KEEP, `a whole number from 1 to ${MAX_KEEP}`),

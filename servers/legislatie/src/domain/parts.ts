@@ -237,7 +237,8 @@ export const selectPoints = (doc: LegalDocument, query: PointQuery, limits: Poin
     truncated = true;
     break;
   }
-  const done = new Set(picked.filter((p) => !p.cut).map((p) => p.point.ordinal));
+  // A cut point counts as done: asking for it again would cut it at the same place. Its rest comes from export_act.
+  const done = new Set(picked.map((p) => p.point.ordinal));
   const left = requested.flatMap((index) => {
     const point = scope[index];
     return point === undefined || done.has(point.ordinal) ? [] : [point];

@@ -3,7 +3,10 @@
 Read Romanian law from your AI assistant, the way a lawyer would: any act on
 the Ministry of Justice's [Portal Legislativ](https://legislatie.just.ro) in
 its consolidated form (the text with every amendment worked in), one article at
-a time, with the divisions it sits in and the notes on how it was amended. Ask
+a time, with the divisions it sits in and the notes on how it was amended. Acts
+written in numbered points, such as the Normele metodologice of the Codul
+fiscal, are read point by point (or by the article of the code a point applies),
+annexes a page at a time, and a whole act can be exported for an index. Ask
 for the act as it is in force today, or as it was in force on an earlier day,
 because every earlier consolidation the portal keeps can be read by date. The
 codes (Codul fiscal, Codul civil and the others) are known by name; any other
@@ -11,9 +14,11 @@ act is found by its title, text, number or year. Every tool only reads; nothing
 here writes, and no tool is `money`.
 
 **You need** nothing: no account and no key. The server reads the portal's
-public pages and its search service. The portal turns away some networks,
-mostly outside the EU, so a server that runs on one of them cannot read it
-(`health` tells you at once). Only the text published in Monitorul Oficial is
+public pages and its search service. The portal refuses some networks (on
+2026-12-11 it dropped every connection from GitHub's hosted runners in the US),
+so a server that runs on one of them cannot read it; `health` tells you at
+once, and `LEGISLATIE_PORTAL_URL` can put a proxy on an accepted network in
+front of it. Only the text published in Monitorul Oficial is
 authentic: the consolidated text is the portal's own working copy, and every
 answer says so.
 
@@ -25,6 +30,9 @@ answer says so.
 - "Give me the outline of the Codul fiscal: its titles, and where each starts."
 - "Find Law 227/2015 and tell me which versions of it the portal has."
 - "Search the laws on personal data protection and read the first article of the main one."
+- "What do the Normele metodologice say about art. 25 of the Codul fiscal?" (points 13 and the others that apply it)
+- "Read point 13 of title II of the norms, and annex 6 to them."
+- "Export the whole Codul fiscal, article by article, so I can index it."
 
 ## Install
 
@@ -116,8 +124,10 @@ a reminder that only Monitorul Oficial's text is authentic.
 
 **`health` answers an `api` error, or any tool says "the Portal Legislativ did
 not answer".** The portal was down, or it refuses the network the server runs
-on (it turns away some networks, mostly outside the EU). Try again in a few
-minutes; if it never answers, run the server from a machine in the EU.
+on (it drops connections from some networks, GitHub's hosted runners in the
+US among them). Try again in a few minutes; if it never answers, run the
+server from a machine in Romania or elsewhere in the EU, or set
+`LEGISLATIE_PORTAL_URL` to a proxy that runs on one.
 
 **`not_found`: "... is earlier than every consolidation the portal lists".**
 `as_of` is before the oldest consolidation. The error names that date and the
@@ -126,8 +136,9 @@ serves; use `as_of` on that date or later. Without `as_of` a call reads the
 newest consolidation, never the oldest.
 
 **An answer says `truncated`.** A call carries at most 25 articles and 60,000
-characters of text and notes. The answer's `next_articles` is what to ask for next. An
-article marked `cut` was longer than the limit; ask for it on its own.
+characters of text and notes. The answer's `next_articles` (or `next_points`) is what to ask for
+next. An article or point marked `cut` is longer than a call carries on its own: the rest of it
+comes from `export_act`, which pages a part of any length.
 
 **An amendment from the last days is missing.** The portal consolidates after
 the fact, so its newest form can be some weeks behind Monitorul Oficial. The
@@ -181,8 +192,10 @@ its date, and never presents it as more.
   every word of the query, ignoring case and diacritics and forgiving the
   endings of Romanian ("cota" finds "cotele"). It ranks by the rarity of the
   words in the act, how close they stand and whether the heading holds them,
-  not by meaning. An annex is searched about 3,000 characters at a time, and
-  shows once in the hits. When nothing holds every word of a query of three
+  not by meaning. An annex is searched about 3,000 characters at a time, so
+  every word must stand in one such stretch, and each annex shows once in the
+  hits. On a general query the annexes of a large act (the norms have 62) can
+  take many of the places: name the subject more precisely, or raise `limit`. When nothing holds every word of a query of three
   words or more, it returns the places that hold most of them and says
   `partial`.
 - The provision a point applies (`applies_to`) is read from the point's opening

@@ -308,14 +308,16 @@ describe("read_articles", () => {
     expect(a.articles[0]?.notes).toEqual(["first", "second", "third"]);
   });
 
-  it("joins what is left into ranges, and asks again for an article that was cut", async () => {
+  it("never asks again for an article that was cut, which would cut it at the same place, and names export_act for its rest", async () => {
     const lines = Array.from({ length: 700 }, () => `${"x".repeat(99)}`).join("\n");
-    const a = await readArticles(big(1, lines), read("1"));
+    const a = await readArticles(big(2, lines), read("1-2"));
     expect(a.articles[0]).toMatchObject({ requested: true, cut: true });
     expect(a.articles[0]?.text.length).toBeLessThanOrEqual(60_000);
     expect(a.articles[0]?.text.length).toBeGreaterThan(50_000);
-    expect(a).toMatchObject({ truncated: true, next_articles: "1" });
-    expect(a.note).toContain("marked cut");
+    expect(a).toMatchObject({ truncated: true, next_articles: "2" });
+    expect(a.note).toContain("export_act");
+    const alone = await readArticles(big(1, lines), read("1"));
+    expect(alone.next_articles).toBeUndefined();
   });
 });
 

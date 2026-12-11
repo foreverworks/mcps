@@ -119,6 +119,22 @@ describe("exportPage", () => {
     expect(pages.flat()).toHaveLength(big.articles.length + big.annexes.length + (big.preamble === "" ? 0 : 1));
   });
 
+  it("gives a part whose notes are longer than half a page its notes whole and half a page of text", () => {
+    const article = { ...(big.articles[0] as LegalDocument["articles"][number]), notes: ["n".repeat(1_500)] };
+    const doc: LegalDocument = { ...big, preamble: "", articles: [article], annexes: [], points: [] };
+    const page = exportPage(doc, START, { maxItems: 10, maxChars: 2_000, notes: true });
+    expect(page.items[0]?.notes).toEqual(article.notes);
+    expect(page.items[0]?.text.length).toBeLessThanOrEqual(1_000);
+    expect(page.items[0]?.continues).toBe(true);
+    expect(checkWhole(doc, allPages(doc, 2_000).flat())).toBe(1);
+  });
+
+  it("goes on past a section the act does not have", () => {
+    const page = exportPage(fiscal, { section: "points", index: 0, offset: 0 }, { maxItems: 1000, maxChars: 100_000_000, notes: false });
+    expect(page.items.every((item) => item.kind === "annex")).toBe(true);
+    expect(page.items).toHaveLength(fiscal.annexes.length);
+  });
+
   it("refuses a position outside the act", () => {
     expect(() => exportPage(norms, { section: "articles", index: 5, offset: 0 }, { maxItems: 10, maxChars: 1000, notes: false })).toThrow();
     expect(() => exportPage(norms, { section: "points", index: 0, offset: 10_000_000 }, { maxItems: 10, maxChars: 1000, notes: false })).toThrow();
@@ -163,6 +179,20 @@ describe("export_act", () => {
     const first = await exportAct(bigDocuments, request("cod-fiscal"));
     expect(first.next_cursor).toBeDefined();
     expect(await failure(exportAct(bigDocuments, request("cod-fiscal", first.next_cursor, { asOf: "2024-01-01" })))).toMatchObject({ kind: "input" });
+  });
+
+  it("refuses a cursor taken to another act, naming the one it belongs to", async () => {
+    const first = await exportAct(bigDocuments, request("cod-fiscal"));
+    const refused = await failure(exportAct(bigDocuments, request("cod-civil", first.next_cursor)));
+    expect(refused).toMatchObject({ kind: "input" });
+    expect(refused?.message).toContain("belongs to an export of document");
+  });
+
+  it("keeps the as_of it began with when a later page leaves it out", async () => {
+    const asOf = fiscal.versions.map((v) => v.consolidatedOn).sort().at(-1) ?? "2024-01-01";
+    const first = await exportAct(bigDocuments, request("cod-fiscal", undefined, { asOf }));
+    const second = await exportAct(bigDocuments, request("cod-fiscal", first.next_cursor));
+    expect(second.as_of).toBe(asOf);
   });
 
   it("refuses to go on when the portal now serves another consolidation", async () => {

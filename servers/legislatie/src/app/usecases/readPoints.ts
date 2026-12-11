@@ -49,7 +49,7 @@ export const readPoints = async (documents: Documents, args: ReadPointsArgs) => 
     selection.truncated
       ? `A call carries at most ${MAX_POINTS} points and ${MAX_POINT_CHARS} characters of their text and notes, and that stopped the answer before every point asked for.${selection.next === undefined ? "" : ` Ask next for points "${selection.next}" (positions in the act)${query.article === undefined ? "" : ", with the same article"}.`}`
       : undefined,
-    cut ? "A point marked cut stops at the character limit." : undefined,
+    cut ? "A point marked cut is longer than one call carries and stops at the character limit: export_act reads it whole, in pieces." : undefined,
     selection.missing.length > 0 ? `Not found: ${selection.missing.join(", ")}.` : undefined,
   ];
   return compact({
