@@ -1,0 +1,1 @@
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><GetTokenResponse xmlns="http://tempuri.org/"><GetTokenResult>FIXTURETOKEN0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ</GetTokenResult></GetTokenResponse></s:Body></s:Envelope>
