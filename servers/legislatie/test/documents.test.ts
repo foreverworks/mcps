@@ -24,6 +24,7 @@ const docOf = (docId: number, html: string): LegalDocument => ({
   preamble: "",
   outline: [],
   articles: [],
+  points: [],
   annexes: [],
 });
 

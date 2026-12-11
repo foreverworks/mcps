@@ -3,6 +3,7 @@ import { compact } from "@foreverworks/mcp-kit";
 import { parseArticleSpec, selectArticles } from "../../domain/articles.js";
 import { fail, notFound } from "../../domain/errors.js";
 import { remainingSpec } from "../../domain/outline.js";
+import { holdings } from "../../domain/parts.js";
 import type { Documents } from "../documents.js";
 import { actFields, type ActRequest, readAct } from "./common.js";
 
@@ -24,7 +25,7 @@ export const readArticles = async (documents: Documents, args: ReadArticlesArgs)
     return fail(
       notFound(
         first === undefined
-          ? `"${doc.title}" has no numbered articles (act_outline lists its annexes)`
+          ? `"${doc.title}" has no numbered articles. ${holdings(doc) || "act_outline shows what it holds."}`
           : `"${doc.title}" has no article ${selection.missing.join(", ")}: its articles run from ${first} to ${last}`,
       ),
     );

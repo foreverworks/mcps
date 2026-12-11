@@ -30,6 +30,8 @@ export const PAGES: Readonly<Record<number, string>> = {
   170007: "cod-procedura-fiscala-170007",
   128647: "cod-muncii-128647",
   109879: "decret-109879",
+  174823: "norme-cod-fiscal-174823",
+  305726: "norme-buget-305726",
 };
 
 /** The Codul fiscal's base id: the act most tests read. */
@@ -38,6 +40,10 @@ export const FISCAL = 171282;
 export const CIVIL = 130143;
 /** A decree the portal never consolidated. */
 export const DECREE = 109879;
+/** The Normele metodologice of the Codul fiscal: numbered points, no article. */
+export const NORMS = 174823;
+/** Norms numbered by chapter ("1.1.") with lettered groups of points. */
+export const BUDGET_NORMS = 305726;
 
 const xml = (name: string): string => readFileSync(new URL(`./fixtures/${name}.xml`, import.meta.url), "utf8");
 

@@ -45,6 +45,7 @@ export const documentOf = (articles: readonly { readonly number: string; readonl
     path: article.path ?? [],
     ordinal,
   })),
+  points: [],
   annexes: [],
 });
 

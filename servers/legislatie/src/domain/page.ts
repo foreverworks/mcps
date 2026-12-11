@@ -6,7 +6,8 @@ import { articleNumber } from "./articles.js";
 import { linesOf, renderLines, takeHeading } from "./body.js";
 import { childWithClass, classesOf, collapse, findElement, findElements, hasClass, isPlaceholder, textOf } from "./dom.js";
 import { drift, fail } from "./errors.js";
-import type { Annex, Article, Division, DivisionKind, LegalDocument, Version } from "./types.js";
+import { isPoint, pointLabelOf, type PointDraft, pointsOf } from "./points.js";
+import type { Annex, Article, Division, DivisionKind, LegalDocument, Point, Version } from "./types.js";
 
 /**
  * A portal document page (DetaliiDocument/<docId>) read into the act's outline and articles.
@@ -26,6 +27,7 @@ import type { Annex, Article, Division, DivisionKind, LegalDocument, Version } f
  * - Inside: S_ALN, S_LIT, S_PCT, S_LIN (marker in _TTL, text in _BDY), S_PAR, S_BLC (a table), S_LGI (a reference,
  *   inline), S_NTA (a note), S_CIT (a quotation), S_SMN (signatures). Inserted numbers are written "6^1" in the text.
  * - Annexes: S_ANX, which holds paragraphs, tables and even divisions of its own: all of it is the annex's text.
+ * - Points and paragraphs outside any article (the Normele metodologice, a court's decision): points.ts.
  *
  * The version list is a run of <a title="Consolidarea din DD.MM.YYYY" href=".../DetaliiDocument/<id>">; the one
  * shown has no href. A page with none is the act as published.
@@ -62,15 +64,24 @@ const titledClassOf = (element: Element): string | undefined =>
 
 const holdsArticles = (element: Element): boolean => findElement(element.children, (inner) => hasClass(inner, "S_ART")) !== undefined;
 
+/** A heading over points: "A.", "IV.", or a division's word ("Capitolul ..."), never an item's marker ("a)", "(2)"). */
+const GROUP_LABEL = /^(?:[A-Z]|[IVXLCDM]+)\.$/;
+
+/** True when numbered points (points.ts) stand directly in the element's body: the budget norms' "A." over "2.1.", "2.2.". */
+const holdsPoints = (element: Element, name: string, label: string): boolean =>
+  pointLabelOf(element) === undefined &&
+  (GROUP_LABEL.test(label) || KIND_BY_LABEL.some(([pattern]) => pattern.test(label))) &&
+  (childWithClass(element, `${name}_BDY`)?.children ?? []).some((child) => isTag(child) && pointLabelOf(child) !== undefined);
+
 /**
  * The kind of division a titled element is. The classes in KIND_BY_CLASS always are one. Any other titled
  * element (the Civil Code's "I. Efecte cu privire la regimul matrimonial" is an S_PCT) is one when articles
- * sit under it, of the kind its label says, a subsection when it says nothing.
+ * sit under it, or points under a heading such as "A.", of the kind its label says, a subsection when it says nothing.
  */
 const kindOfDivision = (name: string, label: string, element: Element): DivisionKind | undefined => {
   const known = KIND_BY_CLASS[name];
   if (known !== undefined) return known;
-  if (!holdsArticles(element)) return undefined;
+  if (!holdsArticles(element) && !holdsPoints(element, name, label)) return undefined;
   return KIND_BY_LABEL.find(([pattern]) => pattern.test(label))?.[1] ?? "subsection";
 };
 
@@ -151,17 +162,26 @@ export const parseDocument = (html: string, docId: number): LegalDocument => {
   const articles: Article[] = [];
   const annexes: Annex[] = [];
   const preamble: string[] = [];
+  const points: PointDraft[] = [];
 
   const walk = (nodes: readonly ChildNode[], open: readonly Builder[]): void => {
+    // Blocks outside articles, divisions and annexes, read into points when something else interrupts them.
+    let loose: Element[] = [];
+    const flush = (): void => {
+      if (loose.length > 0) points.push(...pointsOf(loose, open.map((builder) => builder.label)));
+      loose = [];
+    };
     for (const node of nodes) {
       if (!isTag(node)) continue;
       const classes = classesOf(node);
       if (classes.some((name) => SKIPPED.has(name)) || (node.name === "table" && hasClass(node, "S_EMT"))) continue;
       if (classes.includes("S_ART")) {
+        flush();
         addArticle(node, open);
         continue;
       }
       if (classes.includes("S_ANX")) {
+        flush();
         addAnnex(node, open);
         continue;
       }
@@ -169,16 +189,19 @@ export const parseDocument = (html: string, docId: number): LegalDocument => {
       const label = divisionClass === undefined ? "" : textOf(childWithClass(node, `${divisionClass}_TTL`) ?? node);
       const kind = divisionClass === undefined ? undefined : kindOfDivision(divisionClass, label, node);
       if (divisionClass !== undefined && kind !== undefined) {
+        flush();
         addDivision(node, divisionClass, kind, label, open);
         continue;
       }
       if (classes.some((name) => name.startsWith("S_") || name.startsWith("A_")) || node.name === "table") {
-        // A paragraph, a note or a table of the act outside any article: the enacting formula when nothing has come yet, otherwise not kept.
-        if (open.length === 0 && articles.length === 0 && builders.length === 0) preamble.push(renderLines(linesOf([node]).lines));
+        // A paragraph, a note or a table of the act outside any article: the enacting formula when nothing has come yet, otherwise a point or text (points.ts).
+        if (open.length === 0 && articles.length === 0 && builders.length === 0 && points.length === 0 && loose.length === 0 && !isPoint(node)) preamble.push(renderLines(linesOf([node]).lines));
+        else loose.push(node);
         continue;
       }
       walk(node.children, open);
     }
+    flush();
   };
 
   const addDivision = (node: Element, name: string, kind: DivisionKind, label: string, open: readonly Builder[]): void => {
@@ -215,7 +238,8 @@ export const parseDocument = (html: string, docId: number): LegalDocument => {
       }
     }
     builders.push({ kind: "annex", label, name, depth: open.length, first: undefined, last: undefined });
-    annexes.push({ label, name, text: renderLines(linesOf(rest).lines) });
+    const body = linesOf(rest);
+    annexes.push({ label, name, text: renderLines(body.lines), notes: body.notes, path: open.map((builder) => builder.label) });
   };
 
   const addArticle = (node: Element, open: readonly Builder[]): void => {
@@ -261,8 +285,16 @@ export const parseDocument = (html: string, docId: number): LegalDocument => {
     preamble: collapseBlank(preamble),
     outline,
     articles,
+    points: numbered(points, articles.length > 0),
     annexes,
   };
 };
+
+/**
+ * The points in document order with their positions. In an act written in articles, text outside them is what
+ * follows the last article (the place and date of signing, the act's number) or a heading over annexes: not kept.
+ */
+const numbered = (drafts: readonly PointDraft[], hasArticles: boolean): readonly Point[] =>
+  drafts.filter((draft) => !(hasArticles && draft.kind === "text")).map((draft, ordinal) => ({ ...draft, ordinal }));
 
 const collapseBlank = (parts: readonly string[]): string => parts.filter((part) => part !== "").join("\n");
