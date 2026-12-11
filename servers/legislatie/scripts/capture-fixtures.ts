@@ -62,6 +62,10 @@ const SPECS: readonly Spec[] = [
   { name: "cod-procedura-fiscala-170007", docId: 170007, articles: ["1", "2"], annexes: [1, 3], annexChildren: 14 },
   // The Labour Code: articles without a marginal heading.
   { name: "cod-muncii-128647", docId: 128647, articles: ["1", "2", "3"], annexes: [], annexChildren: 0 },
+  // The Fiscal Code by its base id: tables with merged cells (art. 77's deduction table: a header over two columns; art. 105's two lists in one table; Annex 1 of Titlul VIII (the 8th annex of the page), the excise rates: unit and number cells that span rows), and art. 157, a real heading that ends with a colon.
+  { name: "cod-fiscal-171282", docId: 171282, articles: ["77", "105", "157"], annexes: [7], annexChildren: 12 },
+  // The Insolvency Law: articles that open with a lead-in to a list ("...se bazează pe următoarele principii:"), not a heading; the act has no marginal headings.
+  { name: "cod-insolventei-159286", docId: 159286, articles: ["4", "161", "311^1"], annexes: [], annexChildren: 0 },
   // A decree promulgating the Civil Code: never consolidated, so no version list.
   { name: "decret-109879", docId: 109879, articles: [], everything: true },
 ];

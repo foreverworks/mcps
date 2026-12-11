@@ -103,10 +103,10 @@ describe("text", () => {
     expect(articleOf(fiscal, "1").text).toContain("prevăzute la art. 2 alin. (2), care sunt venituri");
   });
 
-  it("writes a table row as a line of cells", () => {
+  it("writes a table as a Markdown table, one line per row", () => {
     const table = "<span class=\"S_BLC\"><span class=\"S_BLC_TTL\"></span><span class=\"S_BLC_BDY\"><table><tr><td><span class=\"S_PAR\">Nr.</span></td><td><span class=\"S_PAR\">Suma</span></td></tr><tr><td>1</td><td>20,00%</td></tr></table></span></span>";
     const doc = parseDocument(pageOf(articleBlock("Articolul 1", `<span class="S_PAR">Cote</span><span class="S_PAR">Cotele sunt:</span>${table}`)), 1);
-    expect(doc.articles[0]?.text).toBe("Cotele sunt:\nNr. | Suma\n1 | 20,00%");
+    expect(doc.articles[0]?.text).toBe("Cotele sunt:\n| Nr. | Suma |\n| --- | --- |\n| 1 | 20,00% |");
   });
 
   it("does not let a self-closing span swallow the next article", () => {
@@ -302,9 +302,9 @@ describe("annexes", () => {
     expect(first?.text).toContain("\n  a) societăți constituite în temeiul Regulamentului");
   });
 
-  it("reads a table of an annex as rows of cells", () => {
+  it("reads a table of an annex as a Markdown table", () => {
     const table = fiscal.annexes.find((annex) => annex.text.includes("Denumirea produsului sau a grupei de produse"));
-    expect(table?.text.split("\n")[0]).toBe("Nr. crt. | Denumirea produsului sau a grupei de produse | U.M. | Acciza (lei/U.M.)");
+    expect(table?.text.split("\n").slice(0, 2)).toEqual([expect.stringMatching(/^\| Nr\. crt\. \| Denumirea produsului sau a grupei de produse \| U\.M\. \| Acciza \(lei\/U\.M\.\)/), expect.stringMatching(/^\| --- \|/)]);
   });
 
   it("reads an abrogated annex and one that has no number", () => {

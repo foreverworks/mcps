@@ -1,7 +1,7 @@
 import type { ChildNode, Element } from "domhandler";
 import { isTag, isText } from "domhandler";
 
-import { childWithClass, classesOf, collapse, elementChildren, hasClass, isPlaceholder, leadingText, textOf } from "./dom.js";
+import { childWithClass, classesOf, collapse, elementChildren, findElement, hasClass, isPlaceholder, leadingText, textOf } from "./dom.js";
 
 /**
  * The body of an article, an annex or a note as the portal marks it up, turned into plain lines.
@@ -11,20 +11,14 @@ import { childWithClass, classesOf, collapse, elementChildren, hasClass, isPlace
  * a block under a block that wrote a line of its own is indented two spaces more. Two things in the markup are
  * not text of the act and are collected apart as notes: S_NTA ("Notă") blocks, and the portal's own annotations
  * "(la 01-01-2025, Alineatul (1) ... a fost modificat de ...)", which sit in a paragraph nested in the amended one.
+ * A table is the exception to one block, one line: it is one Markdown table, a line per row, its merged cells
+ * expanded into the grid they stand for (see emitTable).
  */
 
 export type Line = { readonly level: number; readonly text: string };
 
-export type Body = {
-  /** The marginal heading, "" when the article has none. */
-  readonly heading: string;
-  readonly lines: readonly Line[];
-  /** Notes in document order. */
-  readonly notes: readonly string[];
-};
-
 /** The lines as text: one per line, two spaces of indent per level. */
-export const renderLines = (lines: readonly Line[]): string => lines.map((line) => `${"  ".repeat(line.level)}${line.text}`).join("\n");
+export const renderLines = (lines: readonly Line[]): string => lines.map((line) => (line.text === "" ? "" : `${"  ".repeat(line.level)}${line.text}`)).join("\n");
 
 type Sink = { readonly lines: Line[]; readonly notes: string[] };
 
@@ -71,15 +65,119 @@ const noteText = (element: Element): string => {
   return renderLines(sink.lines);
 };
 
+/** A header deeper than this many rows is not read as one. */
+const MAX_HEADER_ROWS = 4;
+
+/** The most columns and rows one cell may claim: a page that asks for more is clamped, not trusted. */
+const MAX_COLSPAN = 100;
+const MAX_ROWSPAN = 1000;
+
+type GridCell = {
+  readonly text: string;
+  /** The rows and columns the cell the slot belongs to covers. */
+  readonly rowSpan: number;
+  readonly colSpan: number;
+  /** True in the slot where the cell starts (its top left), false in the slots it spills into. */
+  readonly origin: boolean;
+};
+
+const EMPTY_SLOT: GridCell = { text: "", rowSpan: 1, colSpan: 1, origin: true };
+
+/** A colspan or rowspan attribute ("" is common in the portal's markup) as a count of at least 1. */
+const spanOf = (value: string | undefined, max: number): number => {
+  const count = Number.parseInt(value ?? "", 10);
+  return Number.isFinite(count) && count > 1 ? Math.min(count, max) : 1;
+};
+
+const rowsOf = (parent: Element): readonly Element[] =>
+  elementChildren(parent).flatMap((child) => (child.name === "tr" ? [child] : child.name === "tbody" || child.name === "thead" || child.name === "tfoot" ? rowsOf(child) : []));
+
+/** What a cell says, on one line: its blocks side by side. Notes inside it go to the sink's notes. */
+const cellText = (cell: Element, sink: Sink): string => {
+  const inner: Sink = { lines: [], notes: [] };
+  walk(cell.children, 0, inner, "");
+  sink.notes.push(...inner.notes);
+  return collapse(inner.lines.map((line) => line.text).join(" "));
+};
+
+/**
+ * The table as the grid a reader sees: every row as wide as the table, a cell that spans columns repeated in each,
+ * a cell that spans rows carried down into each (so "2.1. vinuri liniștite" keeps the unit written once on "2.").
+ */
+const gridOf = (table: Element, sink: Sink): readonly (readonly GridCell[])[] => {
+  const rows = rowsOf(table);
+  const slots: (GridCell | undefined)[][] = rows.map(() => []);
+  rows.forEach((row, r) => {
+    const mine = slots[r] ?? [];
+    let column = 0;
+    for (const cell of elementChildren(row)) {
+      if (cell.name !== "td" && cell.name !== "th") continue;
+      while (mine[column] !== undefined) column++;
+      const rowSpan = Math.min(spanOf(cell.attribs["rowspan"], MAX_ROWSPAN), rows.length - r);
+      const colSpan = spanOf(cell.attribs["colspan"], MAX_COLSPAN);
+      const text = cellText(cell, sink);
+      for (let down = 0; down < rowSpan; down++) {
+        const target = slots[r + down];
+        if (target === undefined) continue;
+        for (let across = 0; across < colSpan; across++) target[column + across] = { text, rowSpan, colSpan, origin: down === 0 && across === 0 };
+      }
+      column += colSpan;
+    }
+  });
+  const width = Math.max(0, ...slots.map((row) => row.length));
+  return slots.map((row) => Array.from({ length: width }, (_, column) => row[column] ?? EMPTY_SLOT));
+};
+
+const isBlank = (row: readonly GridCell[]): boolean => row.every((cell) => cell.text === "");
+
+/** True for one text written across the whole width of the table: a caption or the title of a group of rows. */
+const isBanner = (row: readonly GridCell[]): boolean => row.length > 1 && row.every((cell) => cell.text !== "" && cell.text === row[0]?.text && cell.colSpan === row.length);
+
+const markdownRow = (cells: readonly string[]): string => `| ${cells.map((cell) => cell.replace(/\|/g, "\\|")).join(" | ")} |`;
+
+/**
+ * One table as a Markdown table, one line per row. The portal marks no header (no <th>): the header is the rows
+ * the first row's cells reach down into (a cell that spans two rows is a header over two), flattened into one line
+ * ("Acciza (lei/U.M.) / 2024"), and the first row alone when nothing spans. A title written across the whole table
+ * becomes a line of its own before it; a banner in the middle keeps its text in the first column.
+ */
 const emitTable = (table: Element, level: number, sink: Sink): void => {
-  const rows = (parent: Element): readonly Element[] =>
-    elementChildren(parent).flatMap((child) => (child.name === "tr" ? [child] : child.name === "tbody" || child.name === "thead" || child.name === "tfoot" ? rows(child) : []));
-  for (const row of rows(table)) {
-    const cells = elementChildren(row)
-      .filter((cell) => cell.name === "td" || cell.name === "th")
-      .map((cell) => textOf(cell));
-    if (cells.some((cell) => cell !== "")) sink.lines.push({ level, text: cells.join(" | ") });
+  const rows = gridOf(table, sink).filter((row) => !isBlank(row));
+  // Two tables one after the other stay two: a blank line ends the first, or Markdown reads the second one's rows as its own.
+  if (rows.length > 0 && sink.lines[sink.lines.length - 1]?.text.startsWith("| ") === true) sink.lines.push({ level, text: "" });
+  const caption: string[] = [];
+  while (rows.length > 1 && rows[0] !== undefined && isBanner(rows[0])) caption.push(rows.shift()?.[0]?.text ?? "");
+  const first = rows[0];
+  if (first === undefined) {
+    for (const text of caption) sink.lines.push({ level, text });
+    return;
   }
+  let depth = Math.max(1, ...first.filter((cell) => cell.origin).map((cell) => cell.rowSpan));
+  if (depth >= rows.length) depth = 1;
+  const headerOf = (count: number): readonly string[] =>
+    first.map((_, column) =>
+      rows
+        .slice(0, count)
+        .map((row) => row[column]?.text ?? "")
+        .filter((text) => text !== "")
+        .filter((text, at, texts) => text !== texts[at - 1])
+        .join(" / "),
+    );
+  // A header of several rows can leave a column unnamed (art. 77: the first two columns are named a row lower, "Venit brut lunar"): the rows that name it still are the header.
+  if (depth > 1) {
+    while (depth < MAX_HEADER_ROWS && depth < rows.length - 1) {
+      const unnamed = headerOf(depth).flatMap((name, column) => (name === "" ? [column] : []));
+      const row = rows[depth];
+      if (row === undefined || !unnamed.some((column) => row[column] !== undefined && row[column].text !== "" && !/^\d/.test(row[column].text))) break;
+      depth++;
+    }
+  }
+  const header = headerOf(depth);
+  const headerRows = rows.slice(0, depth);
+  for (const text of caption) sink.lines.push({ level, text });
+  sink.lines.push({ level, text: markdownRow(header) });
+  sink.lines.push({ level, text: markdownRow(header.map(() => "---")) });
+  for (const row of rows.slice(headerRows.length)) sink.lines.push({ level, text: markdownRow(isBanner(row) ? row.map((cell, column) => (column === 0 ? cell.text : "")) : row.map((cell) => cell.text)) });
 };
 
 /** Walks the children in order, buffering text and flushing it as a line before each block. */
@@ -147,29 +245,40 @@ export const linesOf = (children: readonly ChildNode[]): { readonly lines: reado
 
 type Heading = { readonly heading: string; readonly notes: readonly string[]; readonly rest: readonly ChildNode[] };
 
+/** Blocks that are the items of a list ("1.", "a)", "-"): what a lead-in such as "...următoarele principii:" introduces. */
+const ITEM_CLASSES = new Set(["S_PCT", "S_LIT", "S_LIN"]);
+const MARGINAL_ANNOTATION = /denumirea\s+marginal/i;
+
+/** True when an annotation inside the paragraph says that the portal amended its "Denumirea marginală": the paragraph is a heading. */
+const carriesMarginalAnnotation = (paragraph: Element): boolean =>
+  findElement(paragraph.children, (element) => hasClass(element, "S_PAR") && ANNOTATION.test(leadingText(element, 24)) && MARGINAL_ANNOTATION.test(textOf(element))) !== undefined;
+
 /**
  * The portal writes the marginal heading of an article ("Definiții") as the first paragraph of its body, the
  * S_ART_DEN being empty. That paragraph is a heading when nothing but itself is in its way: it is the first
  * thing in the body (notes aside), it is a single line, and (when `needsMore`) something else follows it, so
  * that the one paragraph of an article such as "Abrogat." stays its text.
+ *
+ * An article without a heading can open the same way, with a lead-in to a list ("Prevederile prezentei legi se
+ * bazează pe următoarele principii:" and then the items "1.", "2."). That one is text: it ends with a colon and
+ * the next block is a list item (S_PCT, S_LIT, S_LIN). Both conditions: a real heading may end with a colon (the
+ * Fiscal Code's art. 157, "Baza de calcul ... salarii sau asimilate salariilor:") but is followed by the first
+ * paragraph "(1)" (S_ALN) or a plain one, never by an item; and a heading the portal annotated as amended
+ * ("Denumirea marginală a articolului ... a fost modificată") is one whatever follows. Checked on the 12 codes of
+ * acts.ts on 2026-12-11: the rule changes five headings, all in the Codul insolvenței (arts. 4, 161, 165, 225, 311^1).
  */
 export const takeHeading = (children: readonly ChildNode[], needsMore: boolean): Heading | undefined => {
   const first = children.findIndex(isContent);
   if (first < 0) return undefined;
   const candidate = children[first];
   if (candidate === undefined || !isTag(candidate) || kindOf(candidate) !== "block" || blockClassOf(candidate) !== "S_PAR") return undefined;
-  if (needsMore && !children.slice(first + 1).some(isContent)) return undefined;
+  const next = children.slice(first + 1).find(isContent);
+  if (needsMore && next === undefined) return undefined;
   const sink: Sink = { lines: [], notes: [] };
   emitBlock(candidate, 0, sink);
   const only = sink.lines[0];
   if (sink.lines.length !== 1 || only === undefined) return undefined;
+  const nextClass = next !== undefined && isTag(next) ? blockClassOf(next) : undefined;
+  if (only.text.endsWith(":") && nextClass !== undefined && ITEM_CLASSES.has(nextClass) && !carriesMarginalAnnotation(candidate)) return undefined;
   return { heading: only.text, notes: sink.notes, rest: children.filter((_, index) => index !== first) };
-};
-
-/** An article's body: its heading (the S_ART_DEN's text when it has one), its lines and its notes. */
-export const articleBody = (children: readonly ChildNode[], denText: string): Body => {
-  const found = denText === "" ? takeHeading(children, true) : undefined;
-  const sink: Sink = { lines: [], notes: [...(found?.notes ?? [])] };
-  walk(found?.rest ?? children, 0, sink, "");
-  return { heading: denText !== "" ? denText : (found?.heading ?? ""), lines: sink.lines, notes: sink.notes };
 };
