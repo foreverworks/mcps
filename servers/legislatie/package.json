@@ -1,0 +1,61 @@
+{
+  "name": "@foreverworks/mcp-legislatie",
+  "version": "0.1.0",
+  "description": "MCP server for Romanian legislation in force: the consolidated text of the codes and any act on the Ministry of Justice's Portal Legislativ, article by article, with its consolidation date and every earlier version",
+  "mcpName": "com.foreverworks/legislatie",
+  "mcp": {
+    "title": "Romanian legislation",
+    "audience": "romania",
+    "maturity": "beta",
+    "tagline": "Read any Romanian law or code as it is in force today, article by article, with the date of its consolidation.",
+    "inputs": {}
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "romania",
+    "romanian",
+    "legislation",
+    "law",
+    "legislatie",
+    "cod-fiscal",
+    "cod-civil"
+  ],
+  "license": "MIT",
+  "author": "Forever Works",
+  "homepage": "https://foreverworks.github.io/mcps/servers/legislatie/",
+  "bugs": "https://github.com/foreverworks/mcps/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foreverworks/mcps.git",
+    "directory": "servers/legislatie"
+  },
+  "type": "module",
+  "bin": {
+    "mcp-legislatie": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "icons",
+    "!dist/**/*.map",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "prebuild": "node ../../scripts/clean-dist.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "dependencies": {
+    "@foreverworks/mcp-kit": "^0.4.0",
+    "zod": "^4.6.7"
+  }
+}
