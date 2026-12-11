@@ -120,7 +120,8 @@ export const registerAll = (server: McpServer, deps: Deps, documents: Documents)
     {
       title: "Search inside an act",
       description:
-        "Finds the articles of one act that hold every word of a query, best first, each with an excerpt around the first match and its place in the act. Diacritics and case are ignored (ş and ș, ţ and ț alike). " +
+        "Finds the articles of one act that hold every word of a query, best first, each with an excerpt around the best match and its place in the act. Diacritics and case are ignored (ş and ș, ţ and ț alike), and the endings of Romanian are forgiven (\"cota\" finds \"cotele\"). " +
+        "Rare words weigh more than common ones, words that stand close together and words in an article's heading count for more, and a very long article does not win by volume. If no article holds every word (a query of three or more), it returns the ones that hold most of them and says `partial`. " +
         `Read the articles it finds with read_articles. With \`as_of\` it searches the act as it stood on that day. ${AUTHENTIC}`,
       inputSchema: {
         act,

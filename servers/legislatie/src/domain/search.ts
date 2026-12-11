@@ -1,8 +1,11 @@
 import { fail, inputError } from "./errors.js";
 import type { Article, LegalDocument } from "./types.js";
 
-/** One article that matches, with a short excerpt around the first match. */
+/** One article that matches, with a short excerpt around the best match. */
 export type Hit = { readonly number: string; readonly label: string; readonly heading: string; readonly path: readonly string[]; readonly excerpt: string; readonly score: number };
+
+/** What a search finds. `partial` is true when no article holds every word of the query and the hits are the ones that hold most of them. */
+export type SearchResult = { readonly hits: readonly Hit[]; readonly partial: boolean };
 
 /** Text folded for matching: lower case, diacritics removed (ş and ș, ţ and ț alike), whitespace collapsed. */
 export const fold = (text: string): string =>
@@ -34,38 +37,201 @@ const foldWithMap = (text: string): { readonly folded: string; readonly origins:
   return { folded, origins };
 };
 
-/** Marks at the edge of a word, which a query word does not carry: "impozit," is the word "impozit". */
-const EDGE = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+/*
+ * How an article is scored
+ * ------------------------
+ * A query is folded and split into words; words that carry no meaning of their own ("de", "pentru") are dropped
+ * unless nothing else is left. Each word is looked for in three ways, strongest first: the same word, a word with
+ * the same Romanian stem ("cota", "cotele", "cotei"), a longer word that starts with it ("impozitare" for
+ * "impozit"). A match counts 1, 0.6 or 0.4 of an occurrence.
+ *
+ * The score of an article is the sum, over the query words it holds, of
+ *   - a BM25 term score over its text (and, at 0.3, its amendment notes): the inverse document frequency of the
+ *     word over the act's articles, so "standard" weighs more than "TVA" inside the VAT title, times a saturating
+ *     function of how often it occurs, divided by the article's length against the average, so a huge definitions
+ *     article does not win by volume;
+ *   - a heading bonus of 0.8 of the word's idf, once: it cannot beat a strong body match (a body term reaches up to
+ *     2.2 idf at saturation, plus the proximity bonus), it lifts an article whose heading names the subject;
+ * plus a proximity bonus: the words found together in the smallest window of the text (a paragraph break counts as
+ * a stretch of words) earn up to 0.6 of their idf, falling off with every word between them.
+ *
+ * The default is AND: only articles that hold every word. When none does, and the query has at least three words,
+ * the articles that hold at least 60% of them (and two) are returned, scored the same way, with `partial: true`.
+ *
+ * Everything a query needs, folded words, positions, stems and counts, is built once per parsed document
+ * (a WeakMap keyed by the LegalDocument). Measured 2026-12-11 on the live Codul civil (2,674 articles, 6.3 MB page),
+ * five runs on the fleet box under tsx: the first query, which builds the index, takes 310 to 540 ms; after it a
+ * query takes a median of 7 to 14 ms, 14 to 67 ms at the 95th percentile and 14 to 105 ms at worst (a word that
+ * holds most of the code, with the box busy), over ten queries of one to four words.
+ */
+
+const WORD = /[\p{L}\p{N}]+/gu;
+const tokensOf = (text: string): string[] => fold(text).match(WORD) ?? [];
+
+/** Words that carry no meaning of their own; a query made of nothing else keeps them. */
+const STOP_WORDS: ReadonlySet<string> = new Set(
+  "a al ale ai ca care ce cu da de din e fi in la le lui mai nu o pe pentru prin sa se si sau sunt un una unei unui va".split(" "),
+);
+
+/** Extra word positions for each paragraph break, so words in different paragraphs stand farther apart. */
+const PARAGRAPH_GAP = 8;
+
+/** The folded words of a text and where each stands: its index, plus a stretch for every paragraph (line) before it. */
+const positioned = (text: string): { readonly tokens: readonly string[]; readonly positions: readonly number[] } => {
+  const tokens: string[] = [];
+  const positions: number[] = [];
+  text.split("\n").forEach((line, paragraph) => {
+    for (const token of tokensOf(line)) {
+      positions.push(tokens.length + paragraph * PARAGRAPH_GAP);
+      tokens.push(token);
+    }
+  });
+  return { tokens, positions };
+};
+
+const isNumber = (word: string): boolean => /^\p{N}/u.test(word);
+
+/** Endings of Romanian nouns and adjectives (folded): plural, definite article, genitive. Longest first. */
+const ENDINGS: readonly string[] = [
+  "urilor", "iilor", "atilor", "ilor", "elor", "ului", "iile", "urile", "iei", "ile", "ele", "uri", "ul", "lor", "ei", "ii", "ie", "ea", "ia", "le", "a", "e", "i", "u",
+].sort((a, b) => b.length - a.length);
+
+const MIN_STEM = 3;
+const MIN_STEMMED_WORD = 4;
+
+/** A light stem: the word without one common ending, so "cota", "cotele", "cotei" and "cotelor" are all "cot". Numbers and short words stay. */
+export const stem = (word: string): string => {
+  if (word.length < MIN_STEMMED_WORD || isNumber(word)) return word;
+  for (const ending of ENDINGS) if (word.endsWith(ending) && word.length - ending.length >= MIN_STEM) return word.slice(0, -ending.length);
+  return word;
+};
+
+/** Where a word stands in the articles: for each article that holds it, in article order, its text positions and how often the heading and the notes hold it. */
+type Postings = { readonly articles: number[]; readonly positions: number[][]; readonly heading: number[]; readonly notes: number[] };
+
+type Index = {
+  readonly count: number;
+  /** Words of each article's text. */
+  readonly lengths: readonly number[];
+  readonly average: number;
+  readonly vocabulary: ReadonlyMap<string, Postings>;
+  readonly byStem: ReadonlyMap<string, readonly string[]>;
+};
+
+const indexes = new WeakMap<LegalDocument, Index>();
+
+const buildIndex = (doc: LegalDocument): Index => {
+  const vocabulary = new Map<string, Postings>();
+  const lengths: number[] = [];
+  const postingsOf = (token: string, article: number): { postings: Postings; at: number } => {
+    let postings = vocabulary.get(token);
+    if (postings === undefined) vocabulary.set(token, (postings = { articles: [], positions: [], heading: [], notes: [] }));
+    if (postings.articles[postings.articles.length - 1] !== article) {
+      postings.articles.push(article);
+      postings.positions.push([]);
+      postings.heading.push(0);
+      postings.notes.push(0);
+    }
+    return { postings, at: postings.articles.length - 1 };
+  };
+  doc.articles.forEach((article, number) => {
+    const text = positioned(article.text);
+    lengths.push(text.tokens.length);
+    text.tokens.forEach((token, i) => {
+      const { postings, at } = postingsOf(token, number);
+      postings.positions[at]?.push(text.positions[i] ?? 0);
+    });
+    for (const token of tokensOf(article.heading)) {
+      const { postings, at } = postingsOf(token, number);
+      postings.heading[at] = (postings.heading[at] ?? 0) + 1;
+    }
+    for (const token of tokensOf(article.notes.join(" "))) {
+      const { postings, at } = postingsOf(token, number);
+      postings.notes[at] = (postings.notes[at] ?? 0) + 1;
+    }
+  });
+  const byStem = new Map<string, string[]>();
+  for (const token of vocabulary.keys()) {
+    const key = stem(token);
+    const group = byStem.get(key);
+    if (group === undefined) byStem.set(key, [token]);
+    else group.push(token);
+  }
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  return { count: doc.articles.length, lengths, average: lengths.length === 0 ? 1 : Math.max(1, total / lengths.length), vocabulary, byStem };
+};
+
+const indexOf = (doc: LegalDocument): Index => {
+  let index = indexes.get(doc);
+  if (index === undefined) indexes.set(doc, (index = buildIndex(doc)));
+  return index;
+};
 
 const wordsOf = (query: string): readonly string[] => {
-  const words = [...new Set(fold(query).split(" ").map((word) => word.replace(EDGE, "")).filter((word) => word !== ""))];
+  const words = [...new Set(tokensOf(query))];
   if (words.length === 0) fail(inputError("the query has no words to look for"));
-  return words;
+  const meaningful = words.filter((word) => !STOP_WORDS.has(word) && word.length > 1);
+  return meaningful.length > 0 ? meaningful : words;
 };
 
-const HEADING_WEIGHT = 10;
-const TEXT_WEIGHT = 4;
-const REPEAT_WEIGHT = 0.5;
-const REPEAT_CAP = 5;
-const NOTE_WEIGHT = 1;
-const PROXIMITY_WEIGHT = 12;
+const EXACT_WEIGHT = 1;
+const STEM_WEIGHT = 0.6;
+const PREFIX_WEIGHT = 0.4;
+const PREFIX_MIN = 4;
 
-/** Positions (word numbers) of the folded words that contain `word`. */
-const occurrences = (tokens: readonly string[], word: string): readonly number[] => {
-  const found: number[] = [];
-  tokens.forEach((token, position) => {
-    if (token.includes(word)) found.push(position);
-  });
-  return found;
+const K1 = 1.2;
+const B = 0.4;
+const NOTE_WEIGHT = 0.3;
+const HEADING_WEIGHT = 0.8;
+const PROXIMITY_WEIGHT = 0.6;
+const PROXIMITY_SCALE = 6;
+/** In a partial answer an article holds at least this share of the words (and at least two). */
+const PARTIAL_SHARE = 0.6;
+
+/** What one query word finds in one article. */
+type Found = { text: number; heading: number; notes: number; positions: number[] };
+
+type Term = {
+  readonly word: string;
+  readonly idf: number;
+  readonly found: ReadonlyMap<number, Found>;
+  /** The words of the act that count as this one. */
+  readonly tokens: ReadonlySet<string>;
 };
 
-/** The fewest words between the first and last of the shortest run that holds every query word, minus the query's own: 0 when they sit side by side. */
-const smallestGap = (places: readonly (readonly number[])[]): number | undefined => {
-  if (places.some((list) => list.length === 0)) return undefined;
+const termOf = (index: Index, word: string): Term => {
+  const tokens = new Map<string, number>();
+  if (index.vocabulary.has(word)) tokens.set(word, EXACT_WEIGHT);
+  if (!isNumber(word)) {
+    for (const token of index.byStem.get(stem(word)) ?? []) if (!tokens.has(token)) tokens.set(token, STEM_WEIGHT);
+    if (word.length >= PREFIX_MIN) for (const token of index.vocabulary.keys()) if (token.startsWith(word) && !tokens.has(token)) tokens.set(token, PREFIX_WEIGHT);
+  }
+  const found = new Map<number, Found>();
+  for (const [token, weight] of tokens) {
+    const postings = index.vocabulary.get(token);
+    if (postings === undefined) continue;
+    postings.articles.forEach((article, at) => {
+      let entry = found.get(article);
+      if (entry === undefined) found.set(article, (entry = { text: 0, heading: 0, notes: 0, positions: [] }));
+      const positions = postings.positions[at] ?? [];
+      entry.text += weight * positions.length;
+      entry.heading = Math.max(entry.heading, (postings.heading[at] ?? 0) > 0 ? weight : 0);
+      entry.notes += weight * (postings.notes[at] ?? 0);
+      for (const position of positions) entry.positions.push(position);
+    });
+  }
+  for (const entry of found.values()) if (entry.positions.length > 1) entry.positions.sort((a, b) => a - b);
+  const df = found.size;
+  return { word, idf: Math.log(1 + (index.count - df + 0.5) / (df + 0.5)), found, tokens: new Set(tokens.keys()) };
+};
+
+/** The smallest run of positions that holds every list, as its first and last position; undefined when a list is empty. */
+const smallestWindow = (places: readonly (readonly number[])[]): { readonly start: number; readonly end: number } | undefined => {
+  if (places.length === 0 || places.some((list) => list.length === 0)) return undefined;
   const all = places.flatMap((list, word) => list.map((position) => ({ position, word }))).sort((a, b) => a.position - b.position);
   const counts = new Array<number>(places.length).fill(0);
   let covered = 0;
-  let best = Infinity;
+  let best: { start: number; end: number } | undefined;
   let left = 0;
   for (let right = 0; right < all.length; right++) {
     const entering = all[right];
@@ -73,38 +239,40 @@ const smallestGap = (places: readonly (readonly number[])[]): number | undefined
     if ((counts[entering.word] = (counts[entering.word] ?? 0) + 1) === 1) covered++;
     while (covered === places.length) {
       const leaving = all[left];
-      const edge = all[right];
-      if (leaving === undefined || edge === undefined) break;
-      best = Math.min(best, edge.position - leaving.position);
+      if (leaving === undefined) break;
+      if (best === undefined || entering.position - leaving.position < best.end - best.start) best = { start: leaving.position, end: entering.position };
       if ((counts[leaving.word] = (counts[leaving.word] ?? 0) - 1) === 0) covered--;
       left++;
     }
   }
-  return best === Infinity ? undefined : Math.max(0, best - (places.length - 1));
+  return best;
 };
 
-type Scored = { readonly article: Article; readonly score: number };
+type Scored = { readonly article: Article; readonly score: number; readonly window: { readonly start: number; readonly end: number } | undefined };
 
-const scoreArticle = (article: Article, words: readonly string[]): number | undefined => {
-  const heading = fold(article.heading);
-  const text = fold(article.text);
-  let notes: string | undefined;
-  const inNotes = (word: string): boolean => (notes ??= fold(article.notes.join(" "))).includes(word);
+const scoreArticle = (index: Index, article: Article, at: number, terms: readonly Term[]): Scored => {
+  const length = index.lengths[at] ?? 0;
+  const norm = 1 - B + (B * length) / index.average;
   let score = 0;
-  for (const word of words) {
-    const inHeading = heading.includes(word);
-    const inText = text.includes(word);
-    if (!inHeading && !inText && !inNotes(word)) return undefined;
-    if (inHeading) score += HEADING_WEIGHT;
-    if (inText) score += TEXT_WEIGHT + REPEAT_WEIGHT * Math.min(REPEAT_CAP, text.split(word).length - 1);
-    else if (!inHeading) score += NOTE_WEIGHT;
+  const lists: (readonly number[])[] = [];
+  let listed = 0;
+  for (const term of terms) {
+    const found = term.found.get(at);
+    if (found === undefined) continue;
+    const tf = found.text + NOTE_WEIGHT * found.notes;
+    if (tf > 0) score += (term.idf * tf * (K1 + 1)) / (tf + K1 * norm);
+    score += HEADING_WEIGHT * term.idf * Math.min(1, found.heading);
+    if (found.positions.length > 0) {
+      lists.push(found.positions);
+      listed += term.idf;
+    }
   }
-  if (words.length > 1) {
-    const tokens = `${heading} ${text}`.split(" ");
-    const gap = smallestGap(words.map((word) => occurrences(tokens, word)));
-    if (gap !== undefined) score += PROXIMITY_WEIGHT / (1 + gap);
+  const window = lists.length > 1 ? smallestWindow(lists) : undefined;
+  if (window !== undefined) {
+    const excess = Math.max(0, window.end - window.start - (lists.length - 1));
+    score += (PROXIMITY_WEIGHT * listed) / (1 + excess / PROXIMITY_SCALE);
   }
-  return Math.round(score * 1000) / 1000;
+  return { article, score: Math.round(score * 1000) / 1000, window };
 };
 
 const EXCERPT_LENGTH = 300;
@@ -124,41 +292,71 @@ const windowAround = (source: string, at: number): string => {
   return `${start > 0 ? "… " : ""}${body}${end < source.length ? " …" : ""}`;
 };
 
-const firstMatch = (source: string, words: readonly string[]): number | undefined => {
-  const { folded, origins } = foldWithMap(source);
-  let at: number | undefined;
-  for (const word of words) {
-    const found = folded.indexOf(word);
-    if (found >= 0 && (at === undefined || found < at)) at = found;
+/** Where in `source` (a character of the original) the first word that `wanted` accepts begins, given its position as the index counts it. */
+const locate = (source: string, wanted: (token: string, position: number) => boolean): number | undefined => {
+  let words = 0;
+  let offset = 0;
+  const lines = source.split("\n");
+  for (const [paragraph, line] of lines.entries()) {
+    const { folded, origins } = foldWithMap(line);
+    for (const match of folded.matchAll(WORD)) {
+      if (wanted(match[0], words + paragraph * PARAGRAPH_GAP)) return offset + (origins[match.index] ?? 0);
+      words++;
+    }
+    offset += line.length + 1;
   }
-  return at === undefined ? undefined : (origins[at] ?? 0);
+  return undefined;
 };
 
-/** The text around the first query word in the article's text, else in its notes; the start of the text when only the heading holds a word. */
-const excerptOf = (article: Article, words: readonly string[]): string => {
-  const inText = firstMatch(article.text, words);
-  if (inText !== undefined) return windowAround(article.text, inText);
+/** The text around the best match in the article's text: where the words stand together, else the rarest word; else the first match in its notes; the start of the text when only the heading holds a word. */
+const excerptOf = (article: Article, terms: readonly Term[], at: number, window: Scored["window"]): string => {
+  const present = terms.filter((term) => term.found.has(at));
+  const rarest = [...present].sort((a, b) => b.idf - a.idf)[0];
+  const inText =
+    window !== undefined
+      ? locate(article.text, (_, position) => position === window.start)
+      : rarest === undefined
+        ? undefined
+        : locate(article.text, (token) => rarest.tokens.has(token));
+  const anyText = inText ?? locate(article.text, (token) => present.some((term) => term.tokens.has(token)));
+  if (anyText !== undefined) return windowAround(article.text, anyText);
   const notes = article.notes.join("\n");
-  const inNotes = firstMatch(notes, words);
+  const inNotes = locate(notes, (token) => present.some((term) => term.tokens.has(token)));
   if (inNotes !== undefined) return windowAround(notes, inNotes);
   return windowAround(article.text === "" ? article.heading : article.text, 0);
 };
 
-/** The articles holding every word of the query (folded), best first, at most `limit`. */
-export const searchDocument = (doc: LegalDocument, query: string, limit: number): readonly Hit[] => {
+/**
+ * The articles holding every word of the query (folded, with the endings of Romanian forgiven), best first, at
+ * most `limit`; when none does and the query has three words or more, the ones holding most of them, with `partial`.
+ */
+export const searchDocument = (doc: LegalDocument, query: string, limit: number): SearchResult => {
   const words = wordsOf(query);
-  const scored = doc.articles.flatMap((article): Scored[] => {
-    const score = scoreArticle(article, words);
-    return score === undefined ? [] : [{ article, score }];
+  const index = indexOf(doc);
+  const terms = words.map((word) => termOf(index, word));
+  const smallest = terms.reduce((a, b) => (b.found.size < a.found.size ? b : a));
+  let candidates = [...smallest.found.keys()].filter((at) => terms.every((term) => term.found.has(at)));
+  let partial = false;
+  if (candidates.length === 0 && terms.length >= 3) {
+    const needed = Math.max(2, Math.ceil(PARTIAL_SHARE * terms.length));
+    const counts = new Map<number, number>();
+    for (const term of terms) for (const at of term.found.keys()) counts.set(at, (counts.get(at) ?? 0) + 1);
+    candidates = [...counts].filter(([, count]) => count >= needed).map(([at]) => at);
+    partial = candidates.length > 0;
+  }
+  const scored = candidates.flatMap((at): (Scored & { readonly at: number })[] => {
+    const article = doc.articles[at];
+    return article === undefined ? [] : [{ ...scoreArticle(index, article, at, terms), at }];
   });
-  // Best score first; the document's own order breaks a tie (the sort is stable and the articles come in order).
+  // Best score first; the document's own order breaks a tie.
   scored.sort((a, b) => b.score - a.score || a.article.ordinal - b.article.ordinal);
-  return scored.slice(0, Math.max(0, limit)).map(({ article, score }) => ({
+  const hits = scored.slice(0, Math.max(0, limit)).map(({ article, score, window, at }) => ({
     number: article.number,
     label: article.label,
     heading: article.heading,
     path: article.path,
-    excerpt: excerptOf(article, words),
+    excerpt: excerptOf(article, terms, at, window),
     score,
   }));
+  return { hits, partial };
 };

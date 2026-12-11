@@ -100,7 +100,7 @@ instead of using the copy kept for a few hours.
 | `search_acts` | read | Acts by words of the title, words of the text, number or year, with an optional type filter, a page at a time (the portal answers at most 10 acts a page). |
 | `act_outline` | read | An act's shape: its divisions with their article ranges (cut when long), article count, first and last article, annexes, and its newest 30 consolidations with the total. |
 | `read_articles` | read | Articles by number and range (`38-39, 582, 6^1`), at most 25 articles and 60,000 characters of text a call, each with heading, path, text and amendment notes; optionally the neighbours of each. Lists missing numbers and says what to ask next when it stops short. |
-| `search_in_act` | read | The articles of one act that hold every word of a query, best first, with an excerpt around the first match; 10 by default, 25 at most. |
+| `search_in_act` | read | The articles of one act that hold every word of a query, best first, with an excerpt around the best match; 10 by default, 25 at most. |
 
 Every answer about an act's text carries `doc_id`, `title`, `url` (the page
 read), `form` (`consolidated` or `basic`), `consolidated_on`, `fetched_at`, and
@@ -163,7 +163,11 @@ its date, and never presents it as more.
 - A consolidation is dated by the portal, not by the day each amendment came
   into force; between two consolidation dates the earlier one is read.
 - `search_in_act` finds articles that hold every word of the query, ignoring
-  case and diacritics. It does not rank by meaning.
+  case and diacritics and forgiving the endings of Romanian ("cota" finds
+  "cotele"). It ranks by the rarity of the words in the act, how close they
+  stand and whether the heading holds them, not by meaning. When no article
+  holds every word of a query of three words or more, it returns the ones that
+  hold most of them and says `partial`.
 - `search_acts` is the portal's own search: at most 10 acts a page, and a type
   filter applies to the page the portal returned, so it can leave a page short.
 - An act the portal never consolidated has only its text as published.
