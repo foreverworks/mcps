@@ -4,6 +4,7 @@ import type { Failure, Loaded, Skipped, TimetablePort } from "../app/ports.js";
 import { asAppError, drift, fail, notFound } from "../domain/errors.js";
 import { networkOf } from "../domain/network.js";
 import type { Operator, Timetable } from "../domain/timetable.js";
+import { USER_AGENT } from "./userAgent.js";
 import { type ParsedFile, timetableIn } from "./xml.js";
 
 /**
@@ -28,7 +29,7 @@ import { type ParsedFile, timetableIn } from "./xml.js";
  */
 export const DATA_GOV_BASE = "https://data.gov.ro";
 export const ORGANISATION = "sc-informatica-feroviara-sa";
-export const USER_AGENT = "mcps-romania-trains/1.0 (+https://github.com/foreverworks/mcps)";
+export { USER_AGENT };
 
 const REFRESH_MS = 6 * 3_600_000;
 const RETRY_MS = 15 * 60_000;
@@ -67,6 +68,51 @@ export const yearsOf = (resource: CkanResource): readonly [number, number] | und
   return undefined;
 };
 
+/** A timetable file the catalogue lists for a year in force or coming: whose it is, where, what it is called and when it last changed. */
+export type Wanted = { readonly operator: Operator; readonly name: string; readonly url: string; readonly modified: string };
+
+/** The catalogue read for one day: the files worth reading, and the operators with none. */
+export type Catalogue = { readonly wanted: readonly Wanted[]; readonly skipped: readonly Skipped[] };
+
+/** Reads the organisation's datasets and picks, for each operator, the files for the current or a later timetable year. */
+export const catalogueOf = async (catalogue: HttpRequest, base: string, day: string): Promise<Catalogue> => {
+  const search = await catalogue<CkanSearch>(`${base}/api/3/action/package_search`, { query: { fq: `organization:${ORGANISATION}`, rows: 1000 } });
+  const datasets = (search.success === true ? search.result?.results : undefined) ?? fail(drift("data.gov.ro's package_search answered without a result list"));
+  const year = Number(day.slice(0, 4));
+  const skipped: Skipped[] = [];
+  const wanted: Wanted[] = [];
+  for (const dataset of datasets) {
+    const id = dataset.name ?? "";
+    const operator: Operator = {
+      id,
+      name: operatorName(dataset.title ?? id),
+      licence: dataset.license_title ?? "see the dataset",
+      licenceUrl: dataset.license_url || undefined,
+      datasetUrl: `${DATA_GOV_BASE}/dataset/${id}`,
+    };
+    const current = (dataset.resources ?? []).filter((r) => {
+      const years = yearsOf(r);
+      return years !== undefined && years[1] >= year && typeof r.url === "string" && r.url !== "";
+    });
+    if (current.length === 0) {
+      const years = (dataset.resources ?? []).map(yearsOf).filter((y) => y !== undefined);
+      const latest = years.sort((a, b) => b[1] - a[1])[0];
+      skipped.push({ operator, reason: latest === undefined ? "no timetable file in the dataset" : `latest timetable published is ${latest[0]}-${latest[1]}` });
+      continue;
+    }
+    for (const resource of current) wanted.push({ operator, name: resource.name ?? resource.url ?? "", url: resource.url ?? "", modified: resource.last_modified ?? resource.created ?? "" });
+  }
+  return { wanted, skipped };
+};
+
+/** The catalogue as the builder reads it, before it downloads any file. */
+export const readCatalogue = (day: string, { fetch: injected, base = DATA_GOV_BASE, ...options }: DataGovOptions = {}): Promise<Catalogue> =>
+  catalogueOf(
+    makeHttp({ service: "data.gov.ro", isRetryable: (status) => status === 429 || status >= 500, fail: failureFor, attempts: 2, timeoutMs: 30_000, headers: { "user-agent": USER_AGENT }, fetch: injected ?? liveFetch, ...options }),
+    base,
+    day,
+  );
+
 export type DataGovOptions = HttpOptions & { readonly fetch?: typeof fetch; readonly base?: string };
 
 export const makeDataGov = (now: () => number, today: () => string, { fetch: injected, base = DATA_GOV_BASE, ...options }: DataGovOptions = {}): TimetablePort => {
@@ -92,43 +138,18 @@ export const makeDataGov = (now: () => number, today: () => string, { fetch: inj
 
   const load = async (): Promise<Loaded> => {
     const checkedAt = now();
-    const search = await catalogue<CkanSearch>(`${base}/api/3/action/package_search`, { query: { fq: `organization:${ORGANISATION}`, rows: 1000 } });
-    const datasets = (search.success === true ? search.result?.results : undefined) ?? fail(drift("data.gov.ro's package_search answered without a result list"));
     const day = today();
-    const year = Number(day.slice(0, 4));
-    const skipped: Skipped[] = [];
-    const wanted: { operator: Operator; resource: CkanResource; url: string }[] = [];
-    for (const dataset of datasets) {
-      const id = dataset.name ?? "";
-      const operator: Operator = {
-        id,
-        name: operatorName(dataset.title ?? id),
-        licence: dataset.license_title ?? "see the dataset",
-        licenceUrl: dataset.license_url || undefined,
-        datasetUrl: `${DATA_GOV_BASE}/dataset/${id}`,
-      };
-      const current = (dataset.resources ?? []).filter((r) => {
-        const years = yearsOf(r);
-        return years !== undefined && years[1] >= year && typeof r.url === "string" && r.url !== "";
-      });
-      if (current.length === 0) {
-        const years = (dataset.resources ?? []).map(yearsOf).filter((y) => y !== undefined);
-        const latest = years.sort((a, b) => b[1] - a[1])[0];
-        skipped.push({ operator, reason: latest === undefined ? "no timetable file in the dataset" : `latest timetable published is ${latest[0]}-${latest[1]}` });
-        continue;
-      }
-      for (const resource of current) wanted.push({ operator, resource, url: resource.url ?? "" });
-    }
+    const { wanted, skipped } = await catalogueOf(catalogue, base, day);
     const failures: Failure[] = [];
     const timetables: Timetable[] = [];
-    await mapWithConcurrency(wanted, 4, async ({ operator, resource, url }) => {
-      const key = `${url}#${resource.last_modified ?? resource.created ?? ""}`;
-      const file = parsed.get(key) ?? http<string>(url, { as: "text" }).then((text) => timetableIn(text, operator, resource.name ?? url));
+    await mapWithConcurrency(wanted, 4, async ({ operator, name, url, modified }) => {
+      const key = `${url}#${modified}`;
+      const file = parsed.get(key) ?? http<string>(url, { as: "text" }).then((text) => timetableIn(text, operator, name));
       if (!parsed.has(key)) {
         parsed.set(key, file);
         file.catch(() => parsed.delete(key));
       }
-      const slot = `${operator.id}#${resource.name ?? url}`;
+      const slot = `${operator.id}#${name}`;
       try {
         const f = await file.then(
           (fresh) => {
@@ -138,19 +159,19 @@ export const makeDataGov = (now: () => number, today: () => string, { fetch: inj
           (thrown: unknown) => {
             const older = lastGood.get(slot);
             if (older === undefined) throw thrown;
-            failures.push({ operator, resource: resource.name ?? url, message: `${asAppError(thrown)?.message ?? String(thrown)}; answering from the copy read earlier` });
+            failures.push({ operator, resource: name, message: `${asAppError(thrown)?.message ?? String(thrown)}; answering from the copy read earlier` });
             return older;
           },
         );
         if (f.validTo < day) return;
-        timetables.push({ operator, validFrom: f.validFrom, validTo: f.validTo, exportedOn: f.exportedOn, resourceName: resource.name ?? url, resourceUrl: url, trains: f.trains });
+        timetables.push({ operator, validFrom: f.validFrom, validTo: f.validTo, exportedOn: f.exportedOn, resourceName: name, resourceUrl: url, trains: f.trains });
       } catch (thrown) {
         const error = asAppError(thrown);
-        failures.push({ operator, resource: resource.name ?? url, message: error?.message ?? String(thrown) });
+        failures.push({ operator, resource: name, message: error?.message ?? String(thrown) });
       }
     });
     // Files for years no longer wanted are forgotten.
-    const keep = new Set(wanted.map((w) => `${w.url}#${w.resource.last_modified ?? w.resource.created ?? ""}`));
+    const keep = new Set(wanted.map((w) => `${w.url}#${w.modified}`));
     for (const key of parsed.keys()) if (!keep.has(key)) parsed.delete(key);
     if (timetables.length === 0) {
       const first = failures[0];

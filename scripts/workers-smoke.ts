@@ -113,6 +113,39 @@ export const LIVE_STEPS: Readonly<Record<string, readonly LiveStep[]>> = {
   bnr: [{ tool: "rate", sdk: true, arguments: () => ({ currency: "EUR" }), check: () => undefined }],
   ecb: [{ tool: "rate", sdk: true, arguments: () => ({ currency: "USD" }), check: () => undefined }],
   "anaf-efactura": ANAF_EFACTURA_STEPS,
+  "romania-trains": [
+    // Answered from the seeded snapshot (servers/romania-trains/scripts/worker-seed.ts): invented stations and trains, one change at Ștefănești Vale.
+    {
+      tool: "find_station",
+      sdk: true,
+      arguments: () => ({ query: "stefanesti" }),
+      check: (result) => {
+        const stations = (result.data as { stations?: readonly { code?: string; name?: string }[] } | undefined)?.stations ?? [];
+        return stations.some((s) => s.code === "300" && s.name === "Ștefănești Vale") ? undefined : `the seeded station was not found: ${JSON.stringify(result.data).slice(0, 300)}`;
+      },
+      pauseMs: 0,
+    },
+    {
+      tool: "station_board",
+      sdk: true,
+      arguments: () => ({ station: "Bravo", date: "2026-12-14", from_time: "00:00" }),
+      check: (result) => {
+        const trains = (result.data as { trains?: readonly { number?: string }[] } | undefined)?.trains ?? [];
+        return trains.some((t) => t.number === "200") ? undefined : `the board lacks train 200: ${JSON.stringify(result.data).slice(0, 300)}`;
+      },
+      pauseMs: 0,
+    },
+    {
+      tool: "journeys",
+      sdk: true,
+      arguments: () => ({ from: "Alfa Nord", to: "Delta Est", date: "2026-12-14", after: "07:00" }),
+      check: (result) => {
+        const found = (result.data as { journeys?: readonly { changes?: number; departs?: string; arrives?: string }[] } | undefined)?.journeys ?? [];
+        return found.length === 1 && found[0]?.changes === 1 && found[0].departs === "2026-12-14T08:00" && found[0].arrives === "2026-12-14T11:00" ? undefined : `unexpected journeys: ${JSON.stringify(result.data).slice(0, 300)}`;
+      },
+      pauseMs: 0,
+    },
+  ],
   trademarks: [
     {
       tool: "search_marks",
@@ -450,8 +483,20 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
   check(initialized.status === 202, `notifications/initialized: ${initialized.status}`);
 
   const list = await send(port, { path, body: rpc(2, "tools/list", {}) });
-  const tools = ((JSON.parse(list.body || "{}") as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((t) => t.name);
+  const listed = (JSON.parse(list.body || "{}") as { result?: { tools?: { name: string }[] } }).result?.tools ?? [];
+  const tools = listed.map((t) => t.name);
   check(list.status === 200 && tools.length > 0, `tools/list: ${list.status}, ${tools.join(", ")}`);
+  // A server that keeps a snapshot of its tool list (test/tools.snapshot.json) must list the same tools on Workers as on Node.
+  const snapshotPath = join(ROOT, "servers", server, "test", "tools.snapshot.json");
+  if (existsSync(snapshotPath)) {
+    const canonical = (value: unknown): unknown =>
+      Array.isArray(value) ? value.map(canonical) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)])) : value;
+    const byName = (tools: readonly { name: string }[]): string => JSON.stringify(canonical([...tools].sort((a, b) => a.name.localeCompare(b.name))));
+    const node = JSON.parse(readFileSync(snapshotPath, "utf8")) as { name: string }[];
+    const same = byName(listed) === byName(node);
+    const differing = listed.filter((t) => byName([t]) !== byName(node.filter((n) => n.name === t.name)));
+    check(same, `tools/list is the Node server's (test/tools.snapshot.json)${same ? "" : `: differs in ${differing.map((t) => t.name).join(", ") || "the set of tools"}; worker: ${byName(differing.slice(0, 1)).slice(0, 900)}`}`);
+  }
 
   const steps = LIVE_STEPS[server] ?? [];
   const memory = new Map<string, string>();

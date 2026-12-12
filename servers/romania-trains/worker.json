@@ -1,0 +1,6 @@
+{
+  "main_module": "romania-trains.mjs",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "r2_buckets": [{ "name": "MCP_DATA" }]
+}

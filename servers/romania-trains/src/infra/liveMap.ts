@@ -2,7 +2,7 @@ import { liveFetch, makeHttp, type HttpFailure, type HttpOptions, type HttpReque
 
 import type { LivePort, LiveSnapshot, LiveTrain } from "../app/ports.js";
 import { drift, fail } from "../domain/errors.js";
-import { USER_AGENT } from "./datagov.js";
+import { USER_AGENT } from "./userAgent.js";
 
 /**
  * The live map on Infofer's timetable site, the one source of live train data

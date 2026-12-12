@@ -2,9 +2,9 @@ import type { Deps } from "./app/ports.js";
 import { dateIn } from "./app/usecases/common.js";
 import { type DataGovOptions, makeDataGov } from "./infra/datagov.js";
 import { type LiveMapOptions, makeLiveMap } from "./infra/liveMap.js";
+import { TIME_ZONE } from "./zone.js";
 
-/** Romania's calendar: a timetable's dates and times are Bucharest's, whatever the host's zone. */
-export const TIME_ZONE = "Europe/Bucharest";
+export { TIME_ZONE };
 
 export type BuildOptions = {
   readonly now?: () => number;
