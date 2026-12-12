@@ -131,7 +131,7 @@ export type { DeepReadonly, OutputOf, Wire } from "./readonly.js";
 export { makeHttp, NOT_JSON, OUTCOME_UNKNOWN, redactCredentials, type HttpAuth, type HttpFailure, type HttpOptions, type HttpPolicy, type HttpRequest, type Query, type RequestSpec, type Sleep } from "./http.js";
 export { epochNow, fileTokenStore, makeTokenSource, memoryTokenStore, type Minted, type TokenSource, type TokenSourceOptions, type TokenStore } from "./tokens.js";
 export { mapWithConcurrency, memoize } from "./concurrency.js";
-export { makePacer, makeThrottle, type Pace, type PacerClock, type Throttle, type ThrottleClock } from "./pacer.js";
+export { makePacer, makeThrottle, type Pace, type PacerClock, type PacerOptions, type Throttle, type ThrottleClock } from "./pacer.js";
 export { inSeries, makeFailureVerdict, OK, PERMANENT, TRANSIENT, verdictOf, worst, type Verdict, type VerdictVocabulary } from "./verdict.js";
 export {
   authorizeUrl,

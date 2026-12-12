@@ -23,8 +23,11 @@ import { limitsFrom, type Limits, makeAdmission, type Metered, sharedRateFrom } 
 import { type AllowedHost, checkSharedRate, clientIpHeaderFrom, describePublic, publicCallerOf, publicDoorFrom, type PublicDoorSettings } from "./serve/public.js";
 import { checkApprovalsTime, checkPolicy, checkPublicServer, fresh, modernHandler, runtimeOf, type ServeOptions } from "./serve/runtime.js";
 import { isUnmetered } from "./serve/unmetered.js";
+import { pacedKeys, useSlotSource } from "./pacer.js";
+import { isPacerNamespace, PACER_BINDING, sharedSlots } from "./sharedPacer.js";
 
 export { identityOf, versionOf, type PackageIdentity } from "./identity.js";
+export { PACER_BINDING, PACER_CLASS, UpstreamPacer } from "./sharedPacer.js";
 export type { ServeOptions } from "./serve/runtime.js";
 
 /**
@@ -49,6 +52,13 @@ export type { ServeOptions } from "./serve/runtime.js";
  * rate limit is Cloudflare's Rate Limiting bindings when the Worker has them
  * (`MCP_RATE_LIMITER` per caller, `MCP_SHARED_RATE_LIMITER` per shared range),
  * else the in-memory buckets of serve/limits.ts, which are per isolate.
+ *
+ * Calls to an upstream are paced across every isolate when the Worker binds
+ * MCP_PACER, a Durable Object namespace of the class UpstreamPacer, which the
+ * server's Worker module re-exports (sharedPacer.ts): every pacer made with a
+ * key (makePacer) then takes its turns from that upstream's object. Without
+ * the binding each isolate paces its own calls, and the isolate's first
+ * request logs that it does.
  */
 
 /** The header Cloudflare sets to the address a request came from; the client cannot set it. */
@@ -61,6 +71,8 @@ export type RateLimit = { readonly limit: (options: { readonly key: string }) =>
 export type WorkerEnv = Readonly<Record<string, unknown>> & {
   readonly MCP_RATE_LIMITER?: RateLimit;
   readonly MCP_SHARED_RATE_LIMITER?: RateLimit;
+  /** The shared pacer's Durable Object namespace (sharedPacer.ts). */
+  readonly MCP_PACER?: unknown;
 };
 
 /** What `export default` gives the Workers runtime. */
@@ -176,6 +188,32 @@ const bindingOf = (env: WorkerEnv | undefined, name: "MCP_RATE_LIMITER" | "MCP_S
 };
 
 /**
+ * The pacing of this isolate's upstream calls, from the Worker's `env`: a
+ * binding reaches a Worker's code only with a request, so it is read at each
+ * one (the same object every time), and the first says once how calls are
+ * paced, when the server paces any.
+ */
+const pacingOf = (name: string, deadlineMs: number): ((env: WorkerEnv | undefined) => void) => {
+  const seen: { binding?: unknown; told?: true } = {};
+  return (env) => {
+    const binding = env?.[PACER_BINDING];
+    if (seen.told === true && binding === seen.binding) return;
+    if (binding !== undefined && !isPacerNamespace(binding)) throw new Error(`${PACER_BINDING} is not a Durable Object namespace binding: declare it as one, of the class UpstreamPacer, or remove it`);
+    useSlotSource(binding === undefined ? undefined : sharedSlots(binding, deadlineMs));
+    seen.binding = binding;
+    const keys = pacedKeys();
+    if (seen.told === undefined && keys.length > 0) {
+      console.error(
+        binding === undefined
+          ? `${name}: ${PACER_BINDING} is not bound, so this isolate paces its calls to ${keys.join(", ")} on its own; bind it to pace them across every isolate`
+          : `${name}: calls to ${keys.join(", ")} are paced across every isolate through ${PACER_BINDING}`,
+      );
+    }
+    seen.told = true;
+  };
+};
+
+/**
  * The Worker for a public server. Everything that can be checked before a
  * request is checked here, while the module loads.
  */
@@ -191,6 +229,7 @@ export const serveWorker = (options: ServeOptions): WorkerHandler => {
   const onerror = (error: Error): void => console.error(`${options.name}: request failed:`, error);
   const modern = modernHandler(runtime, config.limits.maxBodyBytes, onerror);
   const inMemory = makeAdmission(config.limits, config.sharedLimits);
+  const pacing = pacingOf(options.name, config.limits.timeoutMs);
   const { door, path, allowedHosts, limits } = config;
   console.error(`${options.name}: on Workers at ${path} ${describePublic(door)}; ${describeSettings(settings)}`);
 
@@ -253,6 +292,7 @@ export const serveWorker = (options: ServeOptions): WorkerHandler => {
     fetch: async (request, workerEnv) => {
       // Nothing a request can do may take the isolate down: a handler that throws is a 500.
       try {
+        pacing(workerEnv);
         return await answer(request, workerEnv);
       } catch (error: unknown) {
         console.error(`${options.name}: request failed:`, error);

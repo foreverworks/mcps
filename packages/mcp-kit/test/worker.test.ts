@@ -9,10 +9,12 @@ import { request as httpRequest } from "node:http";
 
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { PROGRESS_INTERVAL_MS, reportProgress } from "../src/call.js";
+import { makePacer } from "../src/pacer.js";
+import { type PacerNamespace, UpstreamPacer } from "../src/sharedPacer.js";
 import { identityOf, versionOf } from "../src/identity.js";
 import { packageIdentity } from "../src/packageIdentity.js";
 import type { ToolPolicy } from "../src/policy.js";
@@ -256,6 +258,49 @@ describe("serveWorker, with Cloudflare's Rate Limiting bindings", () => {
     const worker = serveWorker({ name: "rates", version: "0.0.0", register, policy, env: BASE_ENV, log: () => undefined });
     const answer = await answerOf(await worker.fetch(workerRequest({ from: "192.0.2.90", body: JSON.stringify(INIT) }), { MCP_RATE_LIMITER: "100/60" } as unknown as WorkerEnv));
     expect(answer).toEqual({ status: 500, contentType: "text/plain; charset=utf-8", retryAfter: null, body: "internal error\n" });
+  });
+});
+
+describe("serveWorker, with the shared pacer's binding", () => {
+  // Made when the server is built, as a server's composition makes its pacers.
+  const pace = makePacer(80, { key: "upstream" });
+  const started: number[] = [];
+  const paced = (server: McpServer): void => {
+    server.registerTool("upstream", { description: "one paced call", inputSchema: {} }, async () => {
+      await pace(async () => void started.push(performance.now()));
+      return { content: [{ type: "text" as const, text: "done" }] };
+    });
+  };
+  const object = new UpstreamPacer();
+  const asked: string[] = [];
+  const MCP_PACER: PacerNamespace = { idFromName: (name) => (asked.push(name), name), get: () => ({ fetch: (input, init) => object.fetch(new Request(input, init)) }) };
+  const call = (worker: WorkerHandler, env: WorkerEnv | undefined, id: number): Promise<Response> =>
+    worker.fetch(workerRequest({ from: `192.0.2.${100 + id}`, body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "upstream", arguments: {} } }) }), env);
+
+  it("takes each keyed pacer's turns from the upstream's object across workers, and each says so once", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // Two handlers with one binding stand for two isolates of a Worker.
+    const isolates = [0, 1].map(() => serveWorker({ name: "rates", version: "0.0.0", register: paced, policy: { upstream: { access: "read" } }, env: BASE_ENV, log: () => undefined }));
+    const env: WorkerEnv = { MCP_PACER };
+    const answers = await Promise.all([0, 1, 2, 3].map((n) => call(isolates[n % 2]!, env, n)));
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
+    const starts = [...started].sort((a, b) => a - b);
+    // A timer may fire a millisecond before the clock the slots are counted in turns over.
+    const gaps = starts.slice(1).map((at, i) => at - starts[i]!);
+    expect(gaps.every((gap) => gap >= 78), `starts ${gaps.map((gap) => gap.toFixed(1)).join(", ")} ms apart`).toBe(true);
+    expect(new Set(asked)).toEqual(new Set(["upstream"]));
+    expect(logged.mock.calls.filter(([line]) => String(line) === "rates: calls to upstream are paced across every isolate through MCP_PACER")).toHaveLength(2);
+    logged.mockRestore();
+  });
+
+  it("paces in the isolate alone without the binding, says so, and answers 500 for a binding that is not a namespace", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const worker = serveWorker({ name: "rates", version: "0.0.0", register: paced, policy: { upstream: { access: "read" } }, env: BASE_ENV, log: () => undefined });
+    expect((await call(worker, {}, 10)).status).toBe(200);
+    expect(logged.mock.calls.some(([line]) => /MCP_PACER is not bound, so this isolate paces its calls to upstream on its own/.test(String(line)))).toBe(true);
+    const wrong = await answerOf(await call(worker, { MCP_PACER: "upstream" }, 11));
+    expect(wrong.status).toBe(500);
+    logged.mockRestore();
   });
 });
 
