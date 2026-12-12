@@ -58,7 +58,7 @@ export const fieldsOf = (data: Uint8Array): Field[] => {
   return fields;
 };
 
-export const text = (bytes: Uint8Array | undefined): string => (bytes === undefined ? "" : Buffer.from(bytes).toString("utf8"));
+export const text = (bytes: Uint8Array | undefined): string => (bytes === undefined ? "" : new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes));
 
 export const all = (fields: readonly Field[], number: number): Field[] => fields.filter((f) => f.number === number);
 export const one = (fields: readonly Field[], number: number): Field | undefined => fields.find((f) => f.number === number);

@@ -94,6 +94,10 @@ Nothing is required. These change where the timetable comes from and where it is
 | `BUCHAREST_TRANSIT_ALERTS_URL` | no | The GTFS-Realtime service alerts to read. Default `https://gtfs.tpbi.ro/api/gtfs-rt/serviceAlerts`. |
 | `BUCHAREST_TRANSIT_TRIP_UPDATES_URL` | no | The GTFS-Realtime trip updates to read for predicted times. Default `https://gtfs.tpbi.ro/api/gtfs-rt/tripUpdates`. |
 
+Under `MCP_EGRESS_ALLOW`, allow `gtfs.tpbi.ro`, where the feed and the live alerts and trip updates are read.
+
+To host it yourself for anyone, as the hosted copy above is, it also runs as a Cloudflare Worker: deploy `bucharest-transit.mjs` and its settings `bucharest-transit.json` from one of this repository's `workers-*` releases, pinned by the digest in its `SHA256SUMS`. A Worker never parses the feed, which takes about 340 MB: a scheduled job runs `npx tsx servers/bucharest-transit/scripts/build-data.ts --out <dir>` (with `--current <pointer.json>` it asks the publisher first and writes nothing when the feed is unchanged), uploads the snapshot it writes to the bucket bound as `MCP_DATA`, and moves the pointer `bucharest-transit/current.json` to it. The Worker follows the pointer and keeps the index in about 45 MB, and about twice that while a new feed loads beside the one it answers from. [A public server on Cloudflare Workers](../../docs/configuration.md#a-public-server-on-cloudflare-workers) has the variables and the rate limits.
+
 ## First run
 
 1. Ask for `health`. The first call downloads and indexes the timetable, which takes a few seconds. A good answer names the feed's version, the days it covers and `days_left`.

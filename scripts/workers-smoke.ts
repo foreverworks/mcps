@@ -144,6 +144,36 @@ export const LIVE_STEPS: Readonly<Record<string, readonly LiveStep[]>> = {
         return found.length === 1 && found[0]?.changes === 1 && found[0].departs === "2026-12-14T08:00" && found[0].arrives === "2026-12-14T11:00" ? undefined : `unexpected journeys: ${JSON.stringify(result.data).slice(0, 300)}`;
       },
       pauseMs: 0,
+      },
+    ],
+  "bucharest-transit": [
+    // Answered from the seeded index (the invented city of the server's test fixture, calendar 2026-11-01 to 2027-01-31); Monday 2026-12-07 is inside it, whatever day it is now.
+    {
+      tool: "find_station",
+      sdk: true,
+      arguments: () => ({ query: "centru" }),
+      check: (result) => {
+        const ids = ((result.data as { places?: readonly { id?: string }[] } | undefined)?.places ?? []).map((p) => p.id);
+        return ids.includes("metro:ST_C") ? undefined : `no metro:ST_C among ${JSON.stringify(ids)}`;
+      },
+    },
+    {
+      tool: "station",
+      arguments: () => ({ station: "Centru", date: "2026-12-07" }),
+      check: (result) => (JSON.stringify(result.data).includes("M9") && JSON.stringify(result.data).includes("M8") ? undefined : `the lines at Centru are missing: ${JSON.stringify(result.data).slice(0, 300)}`),
+    },
+    {
+      tool: "route",
+      arguments: () => ({ from: "Alfa", to: "Est", date: "2026-12-07", depart_at: "08:00", limit: 1 }),
+      check: (result) => {
+        const first = (result.data as { journeys?: readonly { departs?: string; arrives?: string; minutes?: number }[] } | undefined)?.journeys?.[0];
+        return first?.departs === "2026-12-07T08:00" && first.arrives === "2026-12-07T08:08" && first.minutes === 8 ? undefined : `Alfa to Est: ${JSON.stringify(first)}`;
+      },
+    },
+    {
+      tool: "departures",
+      arguments: () => ({ station: "Centru 1", line: "M9", date: "2026-12-07", time: "08:00", window_minutes: 10 }),
+      check: (result) => (JSON.stringify(result.data).includes("2026-12-07T08:04") ? undefined : `no 08:04 departure: ${JSON.stringify(result.data).slice(0, 300)}`),
     },
   ],
   trademarks: [
@@ -486,11 +516,12 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
   const listed = (JSON.parse(list.body || "{}") as { result?: { tools?: { name: string }[] } }).result?.tools ?? [];
   const tools = listed.map((t) => t.name);
   check(list.status === 200 && tools.length > 0, `tools/list: ${list.status}, ${tools.join(", ")}`);
-  // A server that keeps a snapshot of its tool list (test/tools.snapshot.json) must list the same tools on Workers as on Node.
+  // A server that keeps a snapshot of its tool list (test/tools.snapshot.json) must list the same tools on Workers as on Node, in any order,
+  // without the schemas' `$schema` (the wire has it, the SDK's parse of the Node snapshot drops it).
   const snapshotPath = join(ROOT, "servers", server, "test", "tools.snapshot.json");
   if (existsSync(snapshotPath)) {
     const canonical = (value: unknown): unknown =>
-      Array.isArray(value) ? value.map(canonical) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)])) : value;
+      Array.isArray(value) ? value.map(canonical) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([k]) => k !== "$schema").sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)])) : value;
     const byName = (tools: readonly { name: string }[]): string => JSON.stringify(canonical([...tools].sort((a, b) => a.name.localeCompare(b.name))));
     const node = JSON.parse(readFileSync(snapshotPath, "utf8")) as { name: string }[];
     const same = byName(listed) === byName(node);

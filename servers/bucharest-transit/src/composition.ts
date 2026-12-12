@@ -2,13 +2,12 @@ import { envPath, stateDirOf } from "@foreverworks/mcp-kit";
 
 import type { Deps } from "./app/ports.js";
 import { dateIn } from "./app/usecases/common.js";
+import { TIME_ZONE, USER_AGENT } from "./constants.js";
 import { makeAlerts } from "./infra/alerts.js";
 import { makeFeedSource } from "./infra/feedSource.js";
 import { makeTripUpdates } from "./infra/tripUpdates.js";
 
-/** Bucharest's calendar: the feed's dates and times are local, whatever the host's zone. */
-export const TIME_ZONE = "Europe/Bucharest";
-export const USER_AGENT = "mcps-bucharest-transit/1.0 (+https://github.com/foreverworks/mcps)";
+export { TIME_ZONE, USER_AGENT };
 
 export type BuildOptions = {
   readonly env?: NodeJS.ProcessEnv;
