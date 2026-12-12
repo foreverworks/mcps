@@ -29,29 +29,43 @@ import { audiencePage, landingPage, notFoundPage, serverPage, type Page, type Re
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** The fonts the site serves itself (no request to anyone else), and the subsets it needs: English and Romanian. */
+/**
+ * The fonts the site serves itself (no request to anyone else), each as one
+ * face of its package's CSS, in the subsets it needs: English and Romanian.
+ * The site's own pages use the first two; the hosted servers' page wears its
+ * publisher's type (site/publisher.ts) and takes the rest.
+ */
 const FONTS = [
-  { pkg: "@fontsource-variable/space-grotesk", stem: "space-grotesk" },
-  { pkg: "@fontsource-variable/inter", stem: "inter" },
+  { pkg: "@fontsource-variable/space-grotesk", css: "index.css", face: "space-grotesk-%s-wght-normal", sheet: "site" },
+  { pkg: "@fontsource-variable/inter", css: "index.css", face: "inter-%s-wght-normal", sheet: "site" },
+  { pkg: "@fontsource-variable/instrument-sans", css: "wdth.css", face: "instrument-sans-%s-wdth-normal", sheet: "hosted" },
+  { pkg: "@fontsource/ibm-plex-mono", css: "index.css", face: "ibm-plex-mono-%s-400-normal", sheet: "hosted" },
 ] as const;
 const SUBSETS = ["latin", "latin-ext"] as const;
+type Sheet = (typeof FONTS)[number]["sheet"];
 
 /** A font package's folder. */
 const fontDir = (pkg: string): string => dirname(createRequire(import.meta.url).resolve(`${pkg}/LICENSE`));
 
 /**
- * The @font-face rules of the subsets the site serves, as the font package
- * writes them, pointing at the copies in assets/fonts/; and those files.
+ * The @font-face rules of one sheet's faces, as the font package writes them,
+ * pointing at the copies in assets/fonts/ by their woff2 alone; and those files.
  */
-const fontFaces = (): { readonly css: string; readonly files: readonly { readonly from: string; readonly to: string }[] } => {
-  const faces = FONTS.flatMap(({ pkg, stem }) => {
+const fontFaces = (sheet: Sheet): { readonly css: string; readonly files: readonly { readonly from: string; readonly to: string }[] } => {
+  const faces = FONTS.filter((f) => f.sheet === sheet).flatMap(({ pkg, css: file, face }) => {
     const dir = fontDir(pkg);
-    const css = readFileSync(join(dir, "index.css"), "utf8");
+    const css = readFileSync(join(dir, file), "utf8");
     return SUBSETS.map((subset) => {
-      const file = `${stem}-${subset}-wght-normal.woff2`;
-      const rule = new RegExp(`/\\* ${stem}-${subset}-wght-normal \\*/\\s*(@font-face \\{[^}]*\\})`).exec(css)?.[1];
-      if (rule === undefined) throw new Error(`${pkg}/index.css has no ${subset} face; the site serves ${SUBSETS.join(" and ")}`);
-      return { rule: rule.replace(`./files/${file}`, `fonts/${file}`), file: { from: join(dir, "files", file), to: `assets/fonts/${file}` } };
+      const name = face.replace("%s", subset);
+      const rule = new RegExp(`/\\* ${name} \\*/\\s*(@font-face \\{[^}]*\\})`).exec(css)?.[1];
+      if (rule === undefined) throw new Error(`${pkg}/${file} has no ${name} face; the site serves ${SUBSETS.join(" and ")}`);
+      const src = /src: url\(\.\/files\/([^)]+\.woff2)\)[^;]*;/.exec(rule);
+      if (src === null) throw new Error(`${pkg}/${file}'s ${name} face has no woff2 source`);
+      const woff2 = src[1] as string;
+      return {
+        rule: rule.replace(src[0], `src: url(fonts/${woff2}) format("woff2");`),
+        file: { from: join(dir, "files", woff2), to: `assets/fonts/${woff2}` },
+      };
     });
   });
   return { css: faces.map((f) => f.rule).join("\n"), files: faces.map((f) => f.file) };
@@ -118,7 +132,7 @@ export const build = (): Built => {
       landingPage(servers, repository, SITE, resolvers),
       ...AUDIENCES.filter((a) => servers.some((s) => s.manifest.audience === a)).map((a) => audiencePage(a, servers, repository, SITE)),
       ...servers.map((s) => serverPage(s, repository, SITE, resolvers)),
-      hostedPage(servers, repository, SITE),
+      hostedPage(servers, repository, SITE, publisherOf(servers.map((s) => s.manifest))),
       privacyPage(repository, SITE, publisherOf(servers.map((s) => s.manifest)), servers.map((s) => s.manifest)),
       termsPage(repository, SITE, publisherOf(servers.map((s) => s.manifest)), servers.map((s) => s.manifest)),
       supportPage(repository, SITE, servers.map((s) => s.manifest)),
@@ -138,9 +152,11 @@ const write = (out: string, built: Built): void => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, page.html);
   }
-  const fonts = fontFaces();
+  const fonts = fontFaces("site");
+  const brand = fontFaces("hosted");
   mkdirSync(join(out, "assets", "fonts"), { recursive: true });
-  for (const { from, to } of fonts.files) cpSync(from, join(out, to));
+  for (const { from, to } of [...fonts.files, ...brand.files]) cpSync(from, join(out, to));
+  writeFileSync(join(out, "assets", "hosted.css"), `${readFileSync(join(ROOT, "scripts", "site", "hosted.css"), "utf8")}\n${brand.css}\n`);
   const tile = `:root { --color-tile: ${TILE}; --color-tile-ink: ${INK}; }`;
   writeFileSync(join(out, "assets", "site.css"), `${readFileSync(join(ROOT, "scripts", "site", "site.css"), "utf8")}\n${fonts.css}\n${tile}\n`);
   writeFileSync(join(out, "assets", "mark.svg"), iconSvg(SITE_GLYPH));

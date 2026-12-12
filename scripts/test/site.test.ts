@@ -255,17 +255,28 @@ describe("the page that presents the hosted servers", () => {
     expect(() => questionsOf(server("x", "general", "https://mcp.foreverworks.com/x", readme("Just use it.")))).toThrow(/things to ask it there/);
   });
 
-  it("shows each hosted server's address and questions under its audience, links its page, and leaves out the rest", () => {
-    const page = hostedPage(servers, repository, site);
-    expect(page.path).toBe("hosted/");
-    expect(page.html).toContain("<code>https://mcp.foreverworks.com/bnr</code>");
-    expect(page.html).toContain("<code>https://mcp.foreverworks.com/ecb</code>");
-    expect(page.html).toContain("<code>one</code>");
-    expect(page.html).not.toContain("not a question");
-    expect(page.html).not.toContain("OBLIO");
-    expect(page.html).toContain('href="../servers/bnr/#use-it-hosted"');
-    expect(page.html.indexOf("For companies in Romania")).toBeLessThan(page.html.indexOf("For everyone"));
-    expect(page.html).toContain("These are 2 of the 3 servers");
-    expect(page.html).toMatch(/<nav aria-label="Site">.*aria-current="page">Hosted<\/a>.*<\/nav>/);
+  it("shows each hosted server's address and questions under its audience, and leaves out the rest", () => {
+    const { path, html } = hostedPage(servers, repository, site, "Forever Works");
+    expect(path).toBe("hosted/");
+    expect(html).toContain('<code class="address">https://mcp.foreverworks.com/bnr</code>');
+    expect(html).toContain('<code class="address">https://mcp.foreverworks.com/ecb</code>');
+    expect(html).toContain("<code>one</code>");
+    expect(html).not.toContain("not a question");
+    expect(html).not.toContain("OBLIO");
+    expect(html.indexOf("For companies in Romania")).toBeLessThan(html.indexOf("For everyone"));
+    expect(html).toContain("These are 2 of the 3 servers");
+  });
+
+  it("stands alone at the hosted origin, in its publisher's identity, with every address absolute", () => {
+    const { html } = hostedPage(servers, repository, site, "Forever Works");
+    expect(html).toContain('<link rel="canonical" href="https://mcp.foreverworks.com/">');
+    expect(html).toContain('aria-label="Forever Works"');
+    expect(html).toContain(`href="${site}assets/hosted.css"`);
+    expect(html).toContain(`href="${site}servers/bnr/#use-it-hosted"`);
+    for (const [, url] of html.matchAll(/(?:href|src)="([^"]+)"/g)) expect(url).toMatch(/^(https:\/\/|#)/);
+  });
+
+  it("stops the build when the servers' author is not the publisher whose identity the page wears", () => {
+    expect(() => hostedPage(servers, repository, site, "Example Works")).toThrow(/must agree/);
   });
 });

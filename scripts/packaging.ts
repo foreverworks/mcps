@@ -62,7 +62,7 @@ export const privacyUrl = `${SITE}${PRIVACY_PATH}`;
 export const TERMS_PATH = "terms/";
 export const SUPPORT_PATH = "support/";
 
-/** The page that presents the hosted servers, where the root of HOSTED_ORIGIN leads. */
+/** The site's copy of the page that presents the hosted servers, which the root of HOSTED_ORIGIN serves (site/hosted.ts). */
 export const HOSTED_PATH = "hosted/";
 
 /** Where the hosted servers answer: each server's own path under it (`mcp.remote` in its package.json). */
