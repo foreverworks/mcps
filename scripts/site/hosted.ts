@@ -11,9 +11,10 @@
  * no such questions stops the build, so the page never shows a server with
  * nothing to try.
  *
- * It wears the publisher's identity (site/publisher.ts, hosted.css), not the
- * site's, and it stands alone: every address in it is absolute, because the
- * hosted origin serves this page at its root while the site keeps the files.
+ * It wears the publisher's identity like the rest of the site (site/publisher.ts,
+ * brand.css), in a sheet of its own (hosted.css), and it stands alone: every
+ * address in it is absolute, because the hosted origin serves this page at its
+ * root while the site keeps the files.
  */
 import { GLYPHS } from "../icons.js";
 import { AUDIENCE, AUDIENCES, HOSTED_ORIGIN, HOSTED_PATH, PRIVACY_PATH, SUPPORT_PATH, TERMS_PATH } from "../packaging.js";
@@ -104,6 +105,7 @@ ${members.map((s) => plate(s, site)).join("\n")}
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(lede)}">
 <meta property="og:url" content="${esc(`${HOSTED_ORIGIN}/`)}">
+<link rel="icon" href="${asset("favicon.svg")}" type="image/svg+xml">
 <link rel="preload" href="${asset("fonts/instrument-sans-latin-wdth-normal.woff2")}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset("hosted.css")}">
 </head>

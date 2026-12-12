@@ -94,12 +94,6 @@ export const PRODUCTS: Readonly<Record<string, Readonly<Record<string, Glyph>>>>
   },
 };
 
-/** The repository's own mark (the site's favicon and wordmark): two units of a rack. */
-export const SITE_GLYPH: Glyph = {
-  d: "M5.5 4h13A1.5 1.5 0 0 1 20 5.5v3A1.5 1.5 0 0 1 18.5 10h-13A1.5 1.5 0 0 1 4 8.5v-3A1.5 1.5 0 0 1 5.5 4z M5.5 14h13a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-3A1.5 1.5 0 0 1 5.5 14z",
-  fill: "M7 6h2.5v2H7z M7 16h2.5v2H7z",
-};
-
 /** An icon's SVG: the tile, then the glyph. */
 export const iconSvg = (glyph: Glyph): string =>
   [

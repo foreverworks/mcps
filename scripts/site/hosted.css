@@ -1,22 +1,6 @@
-/* The hosted servers' page, in its publisher's identity (site/publisher.ts): paper and blue-black ink,
- * Instrument Sans (condensed bold for display) with IBM Plex Mono for records, hairline rules, and one
- * accent, vermilion, kept for what was checked. Each server is a record: a full-ink rule, then its facts. */
+/* The hosted servers' page, in its publisher's identity (brand.css, which scripts/site.ts puts before this
+ * sheet): each server is a record, a full-ink rule, then its facts. Only the page's scale and layout are here. */
 :root {
-  --color-paper: oklch(98.2% 0.003 85);
-  --color-paper-2: oklch(95.6% 0.004 85);
-  --color-ink: oklch(19% 0.014 260);
-  --color-ink-2: oklch(34% 0.014 260);
-  --color-muted: oklch(48% 0.012 260);
-  --color-rule: oklch(87.5% 0.004 260);
-  --color-mark: oklch(60% 0.2 32);
-  --color-night: oklch(18% 0.014 260);
-  --color-night-2: oklch(23% 0.014 260);
-  --color-night-ink: oklch(95% 0.004 85);
-  --color-night-muted: oklch(70% 0.01 260);
-  --color-night-rule: oklch(31% 0.014 260);
-  --font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --wdth-display: 82%;
   --text-xs: 0.8125rem;
   --text-sm: 0.9375rem;
   --text-base: 1.125rem;
@@ -43,7 +27,6 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); font-size: var(--text-base); font-weight: 450; line-height: 1.55; font-stretch: 100%; }
-::selection { background: var(--color-ink); color: var(--color-paper); }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 a:hover { text-decoration-color: var(--color-mark); }
 :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 3px; }
@@ -54,9 +37,6 @@ code, pre { font-family: var(--font-mono); font-size: 0.875em; }
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: var(--space-md); top: var(--space-md); background: var(--color-paper); padding: var(--space-xs) var(--space-sm); z-index: 10; }
 
-.logo { display: inline-flex; align-items: center; gap: 0.6em; height: 2rem; color: var(--color-ink); }
-.logo-symbol { height: 100%; width: auto; }
-.logo-wordmark { height: 44%; width: auto; }
 
 .top { border-bottom: 1px solid var(--color-rule); }
 .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); padding-block: var(--space-md); }

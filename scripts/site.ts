@@ -18,10 +18,10 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { INK, SITE_GLYPH, TILE, iconSvg } from "./icons.js";
 import { AUDIENCE, AUDIENCES, publisherOf, readManifest, SITE, topicsOf, type Manifest } from "./packaging.js";
 import { reachLine } from "./readme.js";
 import { hostedPage } from "./site/hosted.js";
+import { faviconSvg } from "./site/publisher.js";
 import { privacyPage, supportPage, termsPage } from "./site/policies.js";
 import { checkSite, resolveHref, type Layout } from "./site/links.js";
 import { githubSlug } from "./site/markdown.js";
@@ -32,27 +32,23 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /**
  * The fonts the site serves itself (no request to anyone else), each as one
  * face of its package's CSS, in the subsets it needs: English and Romanian.
- * The site's own pages use the first two; the hosted servers' page wears its
- * publisher's type (site/publisher.ts) and takes the rest.
+ * They are the publisher's type (brand.css), which every page wears.
  */
 const FONTS = [
-  { pkg: "@fontsource-variable/space-grotesk", css: "index.css", face: "space-grotesk-%s-wght-normal", sheet: "site" },
-  { pkg: "@fontsource-variable/inter", css: "index.css", face: "inter-%s-wght-normal", sheet: "site" },
-  { pkg: "@fontsource-variable/instrument-sans", css: "wdth.css", face: "instrument-sans-%s-wdth-normal", sheet: "hosted" },
-  { pkg: "@fontsource/ibm-plex-mono", css: "index.css", face: "ibm-plex-mono-%s-400-normal", sheet: "hosted" },
+  { pkg: "@fontsource-variable/instrument-sans", css: "wdth.css", face: "instrument-sans-%s-wdth-normal" },
+  { pkg: "@fontsource/ibm-plex-mono", css: "index.css", face: "ibm-plex-mono-%s-400-normal" },
 ] as const;
 const SUBSETS = ["latin", "latin-ext"] as const;
-type Sheet = (typeof FONTS)[number]["sheet"];
 
 /** A font package's folder. */
 const fontDir = (pkg: string): string => dirname(createRequire(import.meta.url).resolve(`${pkg}/LICENSE`));
 
 /**
- * The @font-face rules of one sheet's faces, as the font package writes them,
+ * The @font-face rules of the site's faces, as the font package writes them,
  * pointing at the copies in assets/fonts/ by their woff2 alone; and those files.
  */
-const fontFaces = (sheet: Sheet): { readonly css: string; readonly files: readonly { readonly from: string; readonly to: string }[] } => {
-  const faces = FONTS.filter((f) => f.sheet === sheet).flatMap(({ pkg, css: file, face }) => {
+const fontFaces = (): { readonly css: string; readonly files: readonly { readonly from: string; readonly to: string }[] } => {
+  const faces = FONTS.flatMap(({ pkg, css: file, face }) => {
     const dir = fontDir(pkg);
     const css = readFileSync(join(dir, file), "utf8");
     return SUBSETS.map((subset) => {
@@ -144,7 +140,7 @@ export const build = (): Built => {
   }
 };
 
-/** Writes the site into `out`, emptied first: the pages, the stylesheet with its fonts, the mark, and each server's icons. */
+/** Writes the site into `out`, emptied first: the pages, the two stylesheets (each the brand's, then its own, then the fonts), the favicon, and each server's icons. */
 const write = (out: string, built: Built): void => {
   rmSync(out, { recursive: true, force: true });
   for (const page of built.pages) {
@@ -152,14 +148,12 @@ const write = (out: string, built: Built): void => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, page.html);
   }
-  const fonts = fontFaces("site");
-  const brand = fontFaces("hosted");
+  const fonts = fontFaces();
   mkdirSync(join(out, "assets", "fonts"), { recursive: true });
-  for (const { from, to } of [...fonts.files, ...brand.files]) cpSync(from, join(out, to));
-  writeFileSync(join(out, "assets", "hosted.css"), `${readFileSync(join(ROOT, "scripts", "site", "hosted.css"), "utf8")}\n${brand.css}\n`);
-  const tile = `:root { --color-tile: ${TILE}; --color-tile-ink: ${INK}; }`;
-  writeFileSync(join(out, "assets", "site.css"), `${readFileSync(join(ROOT, "scripts", "site", "site.css"), "utf8")}\n${fonts.css}\n${tile}\n`);
-  writeFileSync(join(out, "assets", "mark.svg"), iconSvg(SITE_GLYPH));
+  for (const { from, to } of fonts.files) cpSync(from, join(out, to));
+  const sheet = (name: string): string => readFileSync(join(ROOT, "scripts", "site", name), "utf8");
+  for (const name of ["site.css", "hosted.css"]) writeFileSync(join(out, "assets", name), `${sheet("brand.css")}\n${sheet(name)}\n${fonts.css}\n`);
+  writeFileSync(join(out, "assets", "favicon.svg"), faviconSvg());
   for (const { manifest } of built.servers) cpSync(join(ROOT, manifest.repository.directory, "icons"), join(out, manifest.repository.directory, "icons"), { recursive: true });
 };
 

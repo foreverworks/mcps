@@ -1,0 +1,32 @@
+/* The publisher's identity (site/publisher.ts), which every page of the site wears: paper and blue-black ink,
+ * Instrument Sans (condensed bold for display) with IBM Plex Mono for records, hairline rules, one dark band,
+ * and one accent, vermilion, kept for what was checked. scripts/site.ts puts this sheet first in both of the
+ * site's stylesheets (site.css for the collection's pages, hosted.css for the hosted servers' page), so the
+ * two never drift; each keeps its own scale of sizes and spaces. Someone publishing the servers under their
+ * own name changes these tokens and site/publisher.ts. */
+:root {
+  color-scheme: light;
+  --color-paper: oklch(98.2% 0.003 85);
+  --color-paper-2: oklch(95.6% 0.004 85);
+  --color-paper-3: oklch(93% 0.005 85);
+  --color-ink: oklch(19% 0.014 260);
+  --color-ink-2: oklch(34% 0.014 260);
+  --color-muted: oklch(48% 0.012 260);
+  --color-rule: oklch(87.5% 0.004 260);
+  --color-rule-2: oklch(78% 0.006 260);
+  --color-mark: oklch(60% 0.2 32);
+  --color-night: oklch(18% 0.014 260);
+  --color-night-2: oklch(23% 0.014 260);
+  --color-night-ink: oklch(95% 0.004 85);
+  --color-night-muted: oklch(70% 0.01 260);
+  --color-night-rule: oklch(31% 0.014 260);
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --wdth-display: 82%;
+}
+
+::selection { background: var(--color-ink); color: var(--color-paper); }
+
+.logo { display: inline-flex; align-items: center; gap: 0.6em; height: 2rem; color: var(--color-ink); }
+.logo-symbol { height: 100%; width: auto; }
+.logo-wordmark { height: 44%; width: auto; }

@@ -9,6 +9,7 @@
 import { AUDIENCE, AUDIENCES, HOSTED_ORIGIN, MATURITIES, MATURITY, PRIVACY_PATH, shipsOf, SUPPORT_PATH, TERMS_PATH, type Audience, type Manifest } from "../packaging.js";
 import { relativeUrl } from "./links.js";
 import { escapeHtml as esc, renderInline, renderReadme, sectionsOf, type LinkResolver } from "./markdown.js";
+import { logoSvg, PUBLISHER } from "./publisher.js";
 
 export type Server = {
   readonly manifest: Manifest;
@@ -71,21 +72,21 @@ export const frame = (f: Frame): string => {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(f.title)}</title>
 <meta name="description" content="${esc(f.description)}">
-${f.keywords === undefined ? "" : `<meta name="keywords" content="${esc(f.keywords.join(", "))}">\n`}<meta name="color-scheme" content="light dark">
+${f.keywords === undefined ? "" : `<meta name="keywords" content="${esc(f.keywords.join(", "))}">\n`}<meta name="color-scheme" content="light">
 <link rel="canonical" href="${esc(new URL(f.path, f.site).href)}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="${esc(f.title)}">
 <meta property="og:description" content="${esc(f.description)}">
 <meta property="og:url" content="${esc(new URL(f.path, f.site).href)}">
-<link rel="icon" href="${to("assets/mark.svg")}" type="image/svg+xml">
-<link rel="preload" href="${to("assets/fonts/space-grotesk-latin-wght-normal.woff2")}" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="${to("assets/favicon.svg")}" type="image/svg+xml">
+<link rel="preload" href="${to("assets/fonts/instrument-sans-latin-wdth-normal.woff2")}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${to("assets/site.css")}">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
 <div class="wrap">
-<a class="mark" href="${to("")}"><img src="${to("assets/mark.svg")}" alt="" width="28" height="28">${esc(f.repository.name)}</a>
+<div class="brand"><a class="home" href="${esc(PUBLISHER.url)}">${logoSvg()}</a><a class="product" href="${to("")}">${esc(f.repository.name)}</a></div>
 <nav aria-label="Site"><ul>${audiences}<li><a href="${esc(`${HOSTED_ORIGIN}/`)}">Hosted</a></li><li><a href="${to(PRIVACY_PATH)}"${f.here === PRIVACY_PATH ? ' aria-current="page"' : ""}>Privacy</a></li><li><a href="${to(TERMS_PATH)}"${f.here === TERMS_PATH ? ' aria-current="page"' : ""}>Terms</a></li><li><a href="${to(SUPPORT_PATH)}"${f.here === SUPPORT_PATH ? ' aria-current="page"' : ""}>Support</a></li><li><a href="${esc(f.repository.url)}">GitHub</a></li></ul></nav>
 </div>
 </header>
@@ -94,7 +95,7 @@ ${f.body}
 </main>
 <footer class="foot">
 <div class="wrap">
-<span class="name">${esc(f.repository.name)}</span>
+<a class="home" href="${esc(PUBLISHER.url)}">${logoSvg()}</a>
 <ul>
 <li><a href="${esc(`${f.repository.url}/blob/main/LICENSE`)}">${esc(f.repository.license)} License</a></li>
 <li><a href="${esc(`${f.repository.url}/blob/main/CONTRIBUTING.md`)}">Contributing</a></li>

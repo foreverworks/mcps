@@ -1,10 +1,9 @@
 /**
- * Who runs the hosted servers, and how their page looks: the publisher's
- * name, address and identity. The servers' page (site/hosted.ts) is the one
- * page of the site that is the publisher's own, since it is what a person
- * sees at the hosted servers' address; the rest of the site stays the
- * repository's. Someone hosting the servers under their own name changes this
- * file and hosted.css's tokens, and nothing else.
+ * Who publishes the servers and runs the hosted ones, and how the site looks:
+ * the publisher's name, address and identity. Every page wears it, the
+ * collection's (site/pages.ts) and the hosted servers' (site/hosted.ts), with
+ * the collection's name beside the logo. Someone publishing the servers under
+ * their own name changes this file and brand.css's tokens, and nothing else.
  *
  * The logo is Forever Works' own (the isometric symbol and the lowercase
  * wordmark, unchanged since 2022), as geometry: its colour is currentColor
@@ -37,6 +36,12 @@ export const PUBLISHER = {
     ] },
   },
 } as const;
+
+/** The symbol alone as the site's icon: ink on light tabs, paper on dark ones (brand.css's two ends). */
+export const faviconSvg = (): string => {
+  const { symbol } = PUBLISHER.logo;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${symbol.viewBox}"><style>polygon{fill:#11151c}@media (prefers-color-scheme:dark){polygon{fill:#f6f4f0}}</style>${symbol.polygons.map((p) => `<polygon points="${p}"/>`).join("")}</svg>\n`;
+};
 
 /** The logo as inline SVG: the symbol beside the wordmark, both in the text's colour, named for a screen reader. */
 export const logoSvg = (): string => {
