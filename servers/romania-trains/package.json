@@ -46,6 +46,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
+    "build-data": "tsx scripts/build-data.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json",
     "prepack": "node ../../scripts/prepack.mjs"
