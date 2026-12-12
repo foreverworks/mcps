@@ -5,7 +5,7 @@
  * `mcp.example.com`:
  *
  * - initialize (protocol 2025-11-25), tools/list, and a live call of the
- *   server's own tool (LIVE_CALLS: bnr reads today's EUR rate from BNR);
+ *   server's own tool (LIVE_CALLS: bnr reads today's EUR rate from BNR, ecb today's USD rate from the ECB);
  * - the same through an SDK client of protocol 2026-07-28;
  * - a wrong host (421), a wrong path (404), a GET (405), an empty body (400),
  *   a body over the limit (413);
@@ -45,6 +45,7 @@ const UNMETERED_TOKEN = "workers-smoke-unmetered-token";
 /** A call of each server's own tool that reads its live upstream, and what its answer must hold. */
 export const LIVE_CALLS: Readonly<Record<string, { readonly tool: string; readonly arguments: Readonly<Record<string, unknown>> }>> = {
   bnr: { tool: "rate", arguments: { currency: "EUR" } },
+  ecb: { tool: "rate", arguments: { currency: "USD" } },
 };
 
 /** The variables the smoke gives every Worker: a small rate and body limit, so the 429 and 413 are cheap to reach. */

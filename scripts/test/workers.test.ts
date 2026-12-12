@@ -23,7 +23,7 @@ describe("the Worker build", () => {
 
   it("finds every server with a Worker entry, each with a worker.json that passes", () => {
     const servers = workerServers();
-    expect(servers).toContain("bnr");
+    expect(servers).toEqual(expect.arrayContaining(["bnr", "ecb"]));
     const newest = workerdDateOf((JSON.parse(readFileSync(new URL("../../node_modules/workerd/package.json", import.meta.url), "utf8")) as { version: string }).version);
     for (const server of servers) {
       expect(() => workerConfigOf(server, JSON.parse(readFileSync(new URL(`../../servers/${server}/worker.json`, import.meta.url), "utf8")), newest)).not.toThrow();

@@ -98,6 +98,12 @@ None of its own. The variables every server shares are in
 `MCP_EGRESS_ALLOW` must allow `www.ecb.europa.eu`. Dates are Frankfurt dates
 (CET and CEST) whatever the host's time zone, so "today" is today in Frankfurt.
 
+To host it yourself for anyone, as the hosted copy above is, it also runs as a
+Cloudflare Worker: deploy `ecb.mjs` and its settings `ecb.json` from one of
+this repository's `workers-*` releases, pinned by the digest in its
+`SHA256SUMS`. [A public server on Cloudflare Workers](../../docs/configuration.md#a-public-server-on-cloudflare-workers)
+has the variables and the rate limits.
+
 ## Tools
 
 Every tool is **read**: it changes nothing.

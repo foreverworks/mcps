@@ -180,7 +180,7 @@ anything but `POST`, a 429 with `Retry-After`, a 400 or 413 for the body, a
 504 out of time) and the same audit lines, from the same code. A server that
 has a Worker build has a `src/worker.ts`, which is
 `export default serveWorker({ ... })` from `@foreverworks/mcp-kit/worker`
-with the options its Node entry gives `serve`; bnr has one.
+with the options its Node entry gives `serve`; bnr and ecb have one.
 
 Each server's Worker is one ES module, built by `scripts/workers.ts` with
 esbuild and published by this repository's CI as a GitHub prerelease tagged
