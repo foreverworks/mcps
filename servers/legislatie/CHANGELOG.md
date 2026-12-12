@@ -1,5 +1,9 @@
 # @foreverworks/mcp-legislatie
 
+## Unreleased
+
+Older consolidations of the Codul penal and the two procedure codes, which mark some articles with a footnote call after the number ("Articolul 211*)"), are read instead of refused: the number is 211.
+
 ## 0.1.0
 
 The first release. Romanian legislation from the Ministry of Justice's Portal Legislativ, in its consolidated form (the text with every amendment worked in), read article by article: the codes by name, any act found by title, text, number or year, an act's outline with its divisions and article ranges, the text of articles by number and range with their path and amendment notes, the numbered points of an act written in points (the Normele metodologice of the Codul fiscal) by division and number or by the article they apply, annexes and the preamble a page at a time, a search inside one act over its articles, points and annexes, and a whole act exported a page at a time with a cursor for keeping a copy. Every earlier consolidation the portal keeps can be read by date with `as_of`. Answers are bounded (25 articles and 60,000 characters of text and notes a call), say which form they read and when it was fetched, and remind that only the text published in Monitorul Oficial is authentic.

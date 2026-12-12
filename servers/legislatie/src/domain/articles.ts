@@ -41,6 +41,7 @@ const DIGITS = "(\\d{1,3}(?:\\.\\d{3})+|\\d+)";
 const ARABIC = new RegExp(`^${DIGITS}\\.?(?:\\s*\\^\\s*(\\d+)|([⁰¹²³⁴⁵⁶⁷⁸⁹]+))?\\.?$`);
 const ROMAN = /^([IVXLCDM]+)(?:\s*\^\s*(\d+))?$/;
 const UNIC = /^unic$/i;
+const FOOTNOTE = /\s*\*+\)?$/;
 
 const plainDigits = (digits: string): string => digits.replace(/\./g, "").replace(/^0+(?=\d)/, "");
 
@@ -51,7 +52,8 @@ const plainDigits = (digits: string): string => digits.replace(/\./g, "").replac
 export const articleNumber = (raw: string): string | undefined => {
   const text = raw.replace(/\s+/g, " ").trim();
   if (text === "" || text.length > 40) return undefined;
-  const rest = text.replace(PREFIX, "").trim();
+  // Older consolidations mark some articles with a footnote call after the number: "Articolul 211*)".
+  const rest = text.replace(PREFIX, "").replace(FOOTNOTE, "").trim();
   if (UNIC.test(rest)) return "UNIC";
   const arabic = ARABIC.exec(rest);
   if (arabic !== null) {
