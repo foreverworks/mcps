@@ -20,6 +20,7 @@ export { asFailure, failure, makeHandled, outcomeOf, type EnvelopeVocabulary, ty
 export { once } from "./once.js";
 export { cnp, iban, romanianCif, type Checked } from "./identifiers.js";
 export { packageIdentity, productIcons, type PackageIdentity } from "./packageIdentity.js";
+export { identityOf, pngIconOf, versionOf } from "./identity.js";
 export { packageVersion } from "./packageVersion.js";
 export { compact, type Compact } from "./compact.js";
 export { backoffMs, retryAfterSeconds, type Backoff } from "./backoff.js";
@@ -91,7 +92,7 @@ export {
   type ClientTokens,
 } from "./serve.js";
 export type { Product } from "./serve/icons.js";
-export { hostAccepted, PUBLIC_CLIENT, type AllowedHost, type PublicHost } from "./serve/public.js";
+export { hostAccepted, PUBLIC_CLIENT, PUBLIC_UNMETERED_CLIENT, type AllowedHost, type PublicHost } from "./serve/public.js";
 export { allowedHostText, isLoopbackAddress, LOOPBACK_ADDRESS, urlHost } from "./serve/bind.js";
 export { makeVerifier, oauthResourceFrom, resourceMetadataOf, type CallerIdentity, type OAuthResource } from "./serve/oauthResource.js";
 export {
@@ -123,7 +124,7 @@ export {
 } from "./serve/confirm.js";
 export { approvalsSettingsFrom, askApproval, DEFAULT_APPROVALS_TIMEOUT_SEC, DEFAULT_APPROVALS_TOOLS, type ApprovalAsk, type ApprovalsSettings, type Verdict as ApprovalVerdict } from "./serve/approvals.js";
 export { asGuardError, failGuard, guardRemedy, type GuardError } from "./guardErrors.js";
-export { admit, DEFAULT_LIMITS, egressFrom, hostAllowed, limitsFrom, MAX_CALLERS, sharedRateFrom, take, type Bucket, type Limits } from "./serve/limits.js";
+export { admit, DEFAULT_LIMITS, egressFrom, hostAllowed, limitsFrom, makeAdmission, MAX_CALLERS, sharedRateFrom, take, type Bucket, type Limits } from "./serve/limits.js";
 export { guardEgress } from "./serve/egress.js";
 export { liveFetch } from "./liveFetch.js";
 export type { DeepReadonly, OutputOf, Wire } from "./readonly.js";

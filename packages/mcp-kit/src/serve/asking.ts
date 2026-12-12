@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
-import { createRequestStateCodec, inputResponse, type McpServer } from "@modelcontextprotocol/server";
+import { createRequestStateCodec, inputResponse, type McpServer, type RequestStateCodec } from "@modelcontextprotocol/server";
 
 import type { LinkForPerson } from "../call.js";
 import { failGuard } from "../guardErrors.js";
@@ -40,7 +40,13 @@ export type Asked =
       readonly confirmed?: string;
     };
 
-const codec = createRequestStateCodec<Asked>({ key: randomBytes(32), ttlSeconds: ASK_TTL_SECONDS });
+/**
+ * Made at the first question rather than when the module loads: a Cloudflare
+ * Worker may not draw random bytes outside a request (worker.ts), and on Node
+ * a key made later is still one per process, forgotten by a restart.
+ */
+const keyed: { codec?: RequestStateCodec<Asked> } = {};
+const codec = (): RequestStateCodec<Asked> => (keyed.codec ??= createRequestStateCodec<Asked>({ key: randomBytes(32), ttlSeconds: ASK_TTL_SECONDS }));
 
 /** States spent, until they would have expired anyway. */
 const spent = new Map<string, number>();
@@ -55,7 +61,7 @@ const spend = (nonce: string, now: number): boolean => {
 type Unspent<T> = T extends unknown ? Omit<T, "nonce"> : never;
 
 /** The state for a question: signed, and spent by the one call that answers it. */
-export const stateFor = (asked: Unspent<Asked>): Promise<string> => codec.mint({ ...asked, nonce: randomUUID() } as Asked);
+export const stateFor = (asked: Unspent<Asked>): Promise<string> => codec().mint({ ...asked, nonce: randomUUID() } as Asked);
 
 type Ctx = {
   readonly mcpReq?: {
@@ -75,7 +81,7 @@ export const answering = async (ctx: unknown, tool: string, client: string, now:
   if (raw === undefined || raw === null || raw === "") return undefined;
   const invalid = (why: string) => failGuard({ kind: "confirmation_invalid", message: `the answer this call carries ${why}` });
   if (typeof raw !== "string") return invalid("has a state this server did not make");
-  const asked = await codec.verify(raw, ctx as never).catch((reason: unknown) => invalid(`has a state that ${String(reason instanceof Error ? reason.message : reason) === "expired" ? "expired" : "this server did not make"}`));
+  const asked = await codec().verify(raw, ctx as never).catch((reason: unknown) => invalid(`has a state that ${String(reason instanceof Error ? reason.message : reason) === "expired" ? "expired" : "this server did not make"}`));
   if (asked.tool !== tool || asked.client !== client) return invalid("answers a question asked in another call");
   if (!spend(asked.nonce, now)) return invalid("was used already");
   return asked;

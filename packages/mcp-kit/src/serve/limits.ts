@@ -156,3 +156,31 @@ export const egressFrom = (env: NodeJS.ProcessEnv): readonly string[] | undefine
   const raw = env["MCP_EGRESS_ALLOW"]?.trim();
   return raw ? raw.split(",").map((p) => p.trim()).filter((p) => p.length > 0) : undefined;
 };
+
+/** The bucket a caller's request counts against: its own, a shared range's (`shared`), or none for an unmetered token (`unmetered`). */
+export type Metered = { readonly bucket: string; readonly shared?: true; readonly unmetered?: true };
+
+/** A request let through, as admit answers one. */
+const ALLOWED = { allowed: true, retryAfterSec: 0 } as const;
+
+/**
+ * Step 5 of a request (serve/gate.ts), in memory: every caller's bucket at
+ * `limits`, and each shared range's at `sharedLimits`, kept apart, since admit
+ * forgets a bucket by the rate of its map. A caller with an unmetered token
+ * (serve/unmetered.ts) takes from no bucket. The state is this closure's: one
+ * per Node listener, and one per Worker isolate, which on Workers is why
+ * Cloudflare's Rate Limiting bindings take its place when they are there
+ * (worker.ts).
+ */
+export const makeAdmission = (
+  limits: Pick<Limits, "ratePerSec" | "burst">,
+  sharedLimits: Pick<Limits, "ratePerSec" | "burst"> = limits,
+  now: () => number = Date.now,
+): ((caller: Metered) => { readonly allowed: boolean; readonly retryAfterSec: number }) => {
+  const buckets = new Map<string, Bucket>();
+  const sharedBuckets = new Map<string, Bucket>();
+  return (caller) => {
+    if (caller.unmetered === true) return ALLOWED;
+    return caller.shared === true ? admit(sharedBuckets, caller.bucket, now(), sharedLimits) : admit(buckets, caller.bucket, now(), limits);
+  };
+};

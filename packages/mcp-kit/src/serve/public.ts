@@ -2,6 +2,8 @@ import { isIP, isIPv4, isIPv6 } from "node:net";
 
 import type { ToolPolicy } from "../policy.js";
 import { ceilingRefusing, type GuardSettings } from "./confirm.js";
+import { FILES_VARIABLES } from "./files.js";
+import { type UnmeteredDigest, unmeteredFrom } from "./unmetered.js";
 
 /**
  * A server anyone may call, with no sign-in (MCP_HTTP_PUBLIC_HOSTS): for one
@@ -21,6 +23,14 @@ import { ceilingRefusing, type GuardSettings } from "./confirm.js";
  * Never an address: an audit line with one would be a log of personal data.
  */
 export const PUBLIC_CLIENT = "public";
+
+/**
+ * The client name of a public caller whose token skips the rate limit
+ * (MCP_HTTP_UNMETERED_TOKEN_SHA256, serve/unmetered.ts): still a public
+ * caller, held to the same ceiling (checkPublic checks both names), told
+ * apart in the audit line only.
+ */
+export const PUBLIC_UNMETERED_CLIENT = "public-unmetered";
 
 /** A host name the proxy forwards, and the port clients reach it on (443 unless listed with another). */
 export type PublicHost = { readonly name: string; readonly port: number };
@@ -237,18 +247,108 @@ export const sharedRangeOf = (
  * MCP_CLIENT_MAX_ACCESS for the client `public`), because the guard refuses
  * every call by that same ceiling before the tool runs (ceilingRefusing).
  */
-export const beyondRead = (policy: ToolPolicy, settings: GuardSettings): readonly string[] =>
+export const beyondRead = (policy: ToolPolicy, settings: GuardSettings, client: string = PUBLIC_CLIENT): readonly string[] =>
   Object.entries(policy)
-    .filter(([, rule]) => rule.access !== "read" && ceilingRefusing(rule.access, settings, PUBLIC_CLIENT) === undefined)
+    .filter(([, rule]) => rule.access !== "read" && ceilingRefusing(rule.access, settings, client) === undefined)
     .map(([name, rule]) => `${name} (${rule.access})`)
     .sort();
 
-/** Refuse to start a public server that could do anything but read. */
-export const checkPublic = (name: string, policy: ToolPolicy, settings: GuardSettings): void => {
-  const above = beyondRead(policy, settings);
+/**
+ * Refuse to start a public server that could do anything but read, for any of
+ * the client names a public caller comes in as: `public`, and with unmetered
+ * tokens set, `public-unmetered` as well.
+ */
+export const checkPublic = (name: string, policy: ToolPolicy, settings: GuardSettings, clients: readonly string[] = [PUBLIC_CLIENT]): void => {
+  const above = [...new Set(clients.flatMap((client) => beyondRead(policy, settings, client)))].sort();
   if (above.length === 0) return;
   throw new Error(
     `${name}: MCP_HTTP_PUBLIC_HOSTS serves this server with no sign-in, so anyone can call it, and only read tools may run there; ` +
       `${above.join(", ")} could. Set MCP_MAX_ACCESS=read to refuse every other tool, or serve it with tokens instead.`,
   );
+};
+
+/** How a public server tells its callers apart, read from the environment (`publicDoorFrom`). */
+export type PublicDoorSettings = {
+  readonly hosts: readonly PublicHost[];
+  /** The header that carries each caller's address; the connection's address without one. */
+  readonly clientIpHeader?: string;
+  /** Ranges whose callers count together, at MCP_HTTP_SHARED_RATE (SharedRange). */
+  readonly sharedRanges?: readonly SharedRange[];
+  /** The digests of the tokens that skip the rate limit (serve/unmetered.ts). */
+  readonly unmetered?: readonly UnmeteredDigest[];
+};
+
+/** The variables that put a server behind tokens, which a public one cannot be. */
+export const TOKEN_VARIABLES = ["MCP_HTTP_TOKENS_DIR", "MCP_HTTP_TOKEN_FILE"] as const;
+
+/**
+ * A public server's door, from MCP_HTTP_PUBLIC_HOSTS (`publicHosts`, already
+ * known to be set), MCP_HTTP_CLIENT_IP_HEADER, MCP_HTTP_SHARED_EGRESS and
+ * MCP_HTTP_UNMETERED_TOKEN_SHA256: for the Node listener (serve.ts's
+ * listenFrom) and the Worker (worker.ts) alike. Tokens and public hosts
+ * together are a contradiction, and so are public hosts and file roots: with
+ * no sign-in, anyone could read the files there through a tool that takes a
+ * path. The same goes for the file endpoints, which exist only behind tokens.
+ */
+export const publicDoorFrom = (env: NodeJS.ProcessEnv, publicHosts: string): PublicDoorSettings => {
+  const tokenSettings = TOKEN_VARIABLES.filter((name) => env[name]?.trim());
+  if (tokenSettings.length > 0) {
+    throw new Error(`MCP_HTTP_PUBLIC_HOSTS and ${tokenSettings.join(" and ")} are both set: a server is either open to anyone or behind tokens, not both`);
+  }
+  if (env["MCP_FILE_ROOTS"]?.trim()) {
+    throw new Error("MCP_HTTP_PUBLIC_HOSTS and MCP_FILE_ROOTS are both set: with no sign-in, anyone could read the files there through a tool that takes a path");
+  }
+  const fileSettings = FILES_VARIABLES.filter((name) => env[name]?.trim());
+  if (fileSettings.length > 0) {
+    throw new Error(`MCP_HTTP_PUBLIC_HOSTS and ${fileSettings.join(" and ")} are both set: with no sign-in, anyone could read and write the files there`);
+  }
+  const ipHeader = env["MCP_HTTP_CLIENT_IP_HEADER"]?.trim();
+  const sharedEgress = env["MCP_HTTP_SHARED_EGRESS"]?.trim();
+  const unmetered = env["MCP_HTTP_UNMETERED_TOKEN_SHA256"]?.trim();
+  return {
+    hosts: publicHostsFrom(publicHosts),
+    ...(ipHeader ? { clientIpHeader: clientIpHeaderFrom(ipHeader) } : {}),
+    ...(sharedEgress ? { sharedRanges: sharedRangesFrom(sharedEgress) } : {}),
+    ...(unmetered ? { unmetered: unmeteredFrom(unmetered) } : {}),
+  };
+};
+
+/** A public caller: its client name, the bucket its rate counts under, and whether that is a shared range's or skipped. */
+export type PublicCaller = { readonly client: string; readonly bucket: string; readonly shared?: true; readonly unmetered?: true };
+
+/**
+ * Step 1 of a public request (serve/gate.ts): anyone comes in, as the one
+ * client `public` (or `public-unmetered`); each address has its own bucket,
+ * except that every caller in one shared range has the range's.
+ */
+export const publicCallerOf = (
+  header: string | readonly string[] | undefined,
+  socketAddress: string | undefined,
+  sharedRanges: readonly SharedRange[],
+  unmetered: boolean,
+): PublicCaller => {
+  const range = sharedRangeOf(header, socketAddress, sharedRanges);
+  return {
+    client: unmetered ? PUBLIC_UNMETERED_CLIENT : PUBLIC_CLIENT,
+    ...(range === undefined ? { bucket: callerKey(header, socketAddress) } : { bucket: range.text, shared: true as const }),
+    ...(unmetered ? { unmetered: true as const } : {}),
+  };
+};
+
+/** How the startup line describes a public server's door. */
+export const describePublic = (door: PublicDoorSettings): string => {
+  const { hosts, clientIpHeader, sharedRanges = [], unmetered = [] } = door;
+  return (
+    `for anyone, with no sign-in, as ${hosts.map((h) => (h.port === HTTPS_PORT ? h.name : `${h.name}:${h.port}`)).join(", ")}; ` +
+    (clientIpHeader === undefined
+      ? "callers told apart by the connection's address (behind a proxy that is the proxy's: set MCP_HTTP_CLIENT_IP_HEADER)"
+      : `callers told apart by ${clientIpHeader}`) +
+    (sharedRanges.length === 0 ? "" : `, those from ${sharedRanges.map((r) => r.text).join(", ")} counted together`) +
+    (unmetered.length === 0 ? "" : `, ${unmetered.length} unmetered token${unmetered.length === 1 ? "" : "s"}`)
+  );
+};
+
+/** MCP_HTTP_SHARED_RATE is the rate of the ranges MCP_HTTP_SHARED_EGRESS names, and means nothing without them. */
+export const checkSharedRate = (env: NodeJS.ProcessEnv): void => {
+  if (env["MCP_HTTP_SHARED_RATE"]?.trim() && !env["MCP_HTTP_SHARED_EGRESS"]?.trim()) throw new Error("MCP_HTTP_SHARED_RATE is set without MCP_HTTP_SHARED_EGRESS: name the ranges it is the rate of");
 };

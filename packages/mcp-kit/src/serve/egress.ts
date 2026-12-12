@@ -1,13 +1,14 @@
-import { Agent, setGlobalDispatcher } from "undici";
-
 import { EGRESS_DENIED } from "../egressDenied.js";
 import { egressFrom, hostAllowed } from "./limits.js";
 
 /**
  * Process-wide network policy, installed by `serve` before anything listens.
  * These are the only two effects on globals in the repo, and they live here so
- * that no server has to know about either.
+ * that no server has to know about either: the egress guard, which wraps
+ * fetch and nothing else, so a Cloudflare Worker (worker.ts) installs it too,
+ * and the keep-alive (keepAlive.ts, re-exported here), which is Node's.
  */
+export { installKeepAlive } from "./keepAlive.js";
 
 /** A refused host, as the TypeError fetch itself throws for a network failure. */
 const refused = (host: string): TypeError =>
@@ -79,17 +80,3 @@ const issuerHost = (env: NodeJS.ProcessEnv): readonly string[] => {
   }
 };
 
-/**
- * Keep upstream TLS connections for MCP_KEEPALIVE_MS instead of Node's 4 s,
- * because an agent's calls arrive seconds apart and each new connection to an
- * API pays a TLS handshake. Unset leaves Node's default.
- *
- * The connections stay HTTP/1.1 (`allowH2: false`): undici 8 made HTTP/2 its
- * default, and moving every API the servers wrap to another protocol is a
- * change of its own, not a side effect of a dependency update.
- */
-export const installKeepAlive = (env: NodeJS.ProcessEnv): void => {
-  const ms = Number(env["MCP_KEEPALIVE_MS"] ?? "");
-  if (!Number.isFinite(ms) || ms <= 0) return;
-  setGlobalDispatcher(new Agent({ keepAliveTimeout: ms, keepAliveMaxTimeout: ms, connections: 16, allowH2: false }));
-};

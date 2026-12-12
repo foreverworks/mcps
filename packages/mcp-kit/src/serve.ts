@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import { type NodeIncomingMessageLike, NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
-import { type AuthInfo, bearerAuthChallengeResponse, createMcpHandler, type Icon, isLegacyRequest, McpServer, type OAuthTokenVerifier, type ProtocolEra, verifyBearerToken } from "@modelcontextprotocol/server";
+import { type AuthInfo, bearerAuthChallengeResponse, type OAuthTokenVerifier, verifyBearerToken } from "@modelcontextprotocol/server";
 import { serveStdio as serveStdioEntry } from "@modelcontextprotocol/server/stdio";
 
 import { describeSettings, type GuardSettings, guardSettingsFrom, hasClientCeiling } from "./serve/confirm.js";
@@ -13,16 +13,31 @@ import { guardEgress, installKeepAlive } from "./serve/egress.js";
 import { describeFiles, type FileEndpoints, fileRouteOf, FILES_VARIABLES, filesFrom, heldMaxAgeMinOf } from "./serve/files.js";
 import { serveFile } from "./serve/filesServe.js";
 import { startSweeping } from "./serve/filesSweep.js";
+import {
+  bodyRefusal,
+  declaredTooLarge,
+  dispatchOf,
+  hostRefusal,
+  INTERNAL_ERROR,
+  mcpPathFrom,
+  noAnswerWithin,
+  parseJsonBody,
+  pathnameOf,
+  PLAIN_TEXT,
+  plainBody,
+  type Refused,
+  routeRefusal,
+  tooManyRequests,
+} from "./serve/gate.js";
 import { makeOwnFiles, type OwnFiles } from "./serve/ownFiles.js";
-import { guard, registeredNames, requestContext, type ServerVocabulary } from "./serve/guard.js";
+import { requestContext } from "./serve/guard.js";
 import { type CallerIdentity, makeVerifier, metadataPathsFor, type OAuthResource, oauthResourceFrom, resourceHostOf, resourceMetadataOf, resourceMetadataUrlFor } from "./serve/oauthResource.js";
-import { toolIconsOf, type Product } from "./serve/icons.js";
-import { admit, limitsFrom, sharedRateFrom, type Bucket, type Limits } from "./serve/limits.js";
+import { limitsFrom, makeAdmission, sharedRateFrom, type Limits } from "./serve/limits.js";
 import { allowedHostsFrom, allowedHostText, bindHostFrom, isLoopbackAddress, LOOPBACK_ADDRESS, urlHost } from "./serve/bind.js";
-import { type AllowedHost, callerKey, checkPublic, clientIpHeaderFrom, hostAccepted, PUBLIC_CLIENT, publicHostsFrom, type PublicHost, type SharedRange, sharedRangeOf, sharedRangesFrom } from "./serve/public.js";
+import { type AllowedHost, checkSharedRate, describePublic, publicCallerOf, publicDoorFrom, type PublicDoorSettings, type PublicHost, type SharedRange, TOKEN_VARIABLES } from "./serve/public.js";
+import { checkApprovalsTime, checkPolicy, checkPublicServer, fresh, modernHandler, type Runtime, runtimeOf, type ServeOptions } from "./serve/runtime.js";
+import { isUnmetered, type UnmeteredDigest } from "./serve/unmetered.js";
 import { shareClientRoots, shareRootsOf } from "./clientRoots.js";
-import type { HandedBack } from "./handedBack.js";
-import { unclassified, type ToolPolicy } from "./policy.js";
 
 /**
  * One entry point, two transports.
@@ -38,31 +53,9 @@ import { unclassified, type ToolPolicy } from "./policy.js";
 
 /** How long a request may take to arrive: Node's request timeout, and with an inbox on the limit of the one route's body. */
 const REQUEST_TIMEOUT_MS = 30_000;
-/** What a call approved at the last moment still has to run in, beyond the approval wait. */
-const APPROVAL_MARGIN_MS = 120_000;
 
-/** Where the one HTTP route lives unless MCP_HTTP_PATH says otherwise. Anything else is a 404. */
-export const MCP_PATH = "/mcp";
-
-/**
- * MCP_HTTP_PATH: the one path the HTTP listener answers POST on, for a proxy
- * that gives each server its own path on one host (`/bnr`, `/ecb`). It starts
- * with a slash and has no trailing one, no query, fragment or `%` escape (a
- * proxy and this server could decode it differently), and no `.` or `..`
- * segment, which a proxy would resolve. A value that is none of that
- * is a process that must not start, since a server on the wrong path would
- * answer nothing a client asks.
- */
-export const mcpPathFrom = (env: NodeJS.ProcessEnv): string => {
-  const raw = env["MCP_HTTP_PATH"];
-  if (raw === undefined || raw.trim() === "") return MCP_PATH;
-  const path = raw.trim();
-  const segments = path.split("/").slice(1);
-  if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*$/.test(path) || path === "/" || path.endsWith("/") || segments.some((s) => s === "" || s === "." || s === "..")) {
-    throw new Error(`MCP_HTTP_PATH "${raw}" is not a path: write one that starts with a slash and has no trailing one, such as /bnr (the default is ${MCP_PATH})`);
-  }
-  return path;
-};
+export { asksProgress, MCP_PATH, mcpPathFrom, pathnameOf } from "./serve/gate.js";
+export { checkPolicy, type ServeOptions } from "./serve/runtime.js";
 
 /** Where the tokens come from: a directory of `token-<client>` files, or one file for one client. */
 export type ClientTokenFiles =
@@ -93,6 +86,8 @@ export type Listen =
       readonly clientIpHeader?: string;
       /** Ranges whose callers count together, at MCP_HTTP_SHARED_RATE (serve/public.ts, SharedRange). */
       readonly sharedRanges?: readonly SharedRange[];
+      /** The digests of the tokens that skip the rate limit (serve/unmetered.ts). */
+      readonly unmetered?: readonly UnmeteredDigest[];
     } & Where & Route)
   /** Whoever the authorization server of MCP_HTTP_OAUTH_ISSUER signs in, with a token issued for this server (serve/oauthResource.ts). */
   | ({ readonly kind: "oauth"; readonly port: number; readonly oauth: OAuthResource } & Where & Route);
@@ -135,7 +130,7 @@ export const listenFrom = (env: NodeJS.ProcessEnv): Listen => {
   if (!port) {
     if (oauth !== undefined) throw new Error("MCP_HTTP_OAUTH_ISSUER is set without MCP_HTTP_PORT: OAuth sign-in is for an HTTP listener (over stdio the client that spawned the server is the caller)");
     if (publicHosts) throw new Error("MCP_HTTP_PUBLIC_HOSTS is set without MCP_HTTP_PORT: there is no HTTP listener to make public");
-    for (const name of ["MCP_HTTP_HOST", "MCP_HTTP_ALLOWED_HOSTS", "MCP_HTTP_PATH", ...FILES_VARIABLES]) {
+    for (const name of ["MCP_HTTP_HOST", "MCP_HTTP_ALLOWED_HOSTS", "MCP_HTTP_PATH", "MCP_HTTP_UNMETERED_TOKEN_SHA256", ...FILES_VARIABLES]) {
       if (env[name]?.trim()) throw new Error(`${name} is set without MCP_HTTP_PORT: there is no HTTP listener for it to configure`);
     }
     return { kind: "stdio" };
@@ -147,8 +142,8 @@ export const listenFrom = (env: NodeJS.ProcessEnv): Listen => {
   const where = { ...whereFrom(env, Boolean(publicHosts) || oauth !== undefined), path: mcpPathFrom(env) };
   const ipHeader = env["MCP_HTTP_CLIENT_IP_HEADER"]?.trim();
   const sharedEgress = env["MCP_HTTP_SHARED_EGRESS"]?.trim();
-  if (env["MCP_HTTP_SHARED_RATE"]?.trim() && !sharedEgress) throw new Error("MCP_HTTP_SHARED_RATE is set without MCP_HTTP_SHARED_EGRESS: name the ranges it is the rate of");
-  const tokenSettings = ["MCP_HTTP_TOKENS_DIR", "MCP_HTTP_TOKEN_FILE"].filter((name) => env[name]?.trim());
+  checkSharedRate(env);
+  const tokenSettings = TOKEN_VARIABLES.filter((name) => env[name]?.trim());
   if (oauth !== undefined) {
     const others = [...(publicHosts ? ["MCP_HTTP_PUBLIC_HOSTS"] : []), ...tokenSettings];
     if (others.length > 0) throw new Error(`MCP_HTTP_OAUTH_ISSUER and ${others.join(" and ")} are both set: a server signs callers in one way`);
@@ -156,30 +151,13 @@ export const listenFrom = (env: NodeJS.ProcessEnv): Listen => {
     if (sharedEgress) throw new Error("MCP_HTTP_SHARED_EGRESS is set with MCP_HTTP_OAUTH_ISSUER: a signed-in caller counts under its own subject, wherever it calls from");
     const fileSettings = FILES_VARIABLES.filter((name) => env[name]?.trim());
     if (fileSettings.length > 0) throw new Error(`MCP_HTTP_OAUTH_ISSUER and ${fileSettings.join(" and ")} are both set: the file endpoints sign in with the static tokens only`);
+    if (env["MCP_HTTP_UNMETERED_TOKEN_SHA256"]?.trim()) throw new Error("MCP_HTTP_UNMETERED_TOKEN_SHA256 is set with MCP_HTTP_OAUTH_ISSUER: unmetered tokens are for a public server, whose callers have no sign-in");
     return { kind: "oauth", port: parsed, oauth, ...where };
   }
-  if (publicHosts) {
-    if (tokenSettings.length > 0) {
-      throw new Error(`MCP_HTTP_PUBLIC_HOSTS and ${tokenSettings.join(" and ")} are both set: a server is either open to anyone or behind tokens, not both`);
-    }
-    if (env["MCP_FILE_ROOTS"]?.trim()) {
-      throw new Error("MCP_HTTP_PUBLIC_HOSTS and MCP_FILE_ROOTS are both set: with no sign-in, anyone could read the files there through a tool that takes a path");
-    }
-    const fileSettings = FILES_VARIABLES.filter((name) => env[name]?.trim());
-    if (fileSettings.length > 0) {
-      throw new Error(`MCP_HTTP_PUBLIC_HOSTS and ${fileSettings.join(" and ")} are both set: with no sign-in, anyone could read and write the files there`);
-    }
-    return {
-      kind: "public",
-      port: parsed,
-      hosts: publicHostsFrom(publicHosts),
-      ...(ipHeader ? { clientIpHeader: clientIpHeaderFrom(ipHeader) } : {}),
-      ...(sharedEgress ? { sharedRanges: sharedRangesFrom(sharedEgress) } : {}),
-      ...where,
-    };
-  }
+  if (publicHosts) return { kind: "public", port: parsed, ...publicDoorFrom(env, publicHosts), ...where };
   if (ipHeader) throw new Error("MCP_HTTP_CLIENT_IP_HEADER is set without MCP_HTTP_PUBLIC_HOSTS: a caller with a token is told apart by its token");
   if (sharedEgress) throw new Error("MCP_HTTP_SHARED_EGRESS is set without MCP_HTTP_PUBLIC_HOSTS: a caller with a token counts under its token, wherever it calls from");
+  if (env["MCP_HTTP_UNMETERED_TOKEN_SHA256"]?.trim()) throw new Error("MCP_HTTP_UNMETERED_TOKEN_SHA256 is set without MCP_HTTP_PUBLIC_HOSTS: unmetered tokens are for a public server, whose callers have no sign-in");
   const files = filesFrom(env);
   const dir = env["MCP_HTTP_TOKENS_DIR"]?.trim();
   if (dir) return { kind: "http", port: parsed, tokens: { kind: "dir", dir }, ...where, ...(files === undefined ? {} : { files }) };
@@ -255,47 +233,6 @@ export const bearerMatches = (header: string | undefined, token: string): boolea
 export const clientFor = (header: string | undefined, tokens: ClientTokens): string | undefined =>
   [...tokens].map(([client, token]) => (bearerMatches(header, token) ? client : undefined)).find((c) => c !== undefined);
 
-export type ServeOptions = {
-  readonly name: string;
-  readonly version: string;
-  /** What the server tells a client about itself at initialize (MCP "instructions"). */
-  readonly instructions?: string;
-  /** A person's name for the server, its home page and its icon, at initialize: `...packageIdentity(import.meta.url)`. */
-  readonly title?: string;
-  readonly websiteUrl?: string;
-  readonly icons?: readonly Icon[];
-  /**
-   * For a server that serves several products (google: Gmail, Calendar, ...):
-   * each product's icon on its tools in tools/list, as GitHub's server does
-   * per toolset. A product's tools are its part of the policy.
-   */
-  readonly products?: readonly Product[];
-  /**
-   * Puts every tool on a fresh server: once over stdio, once PER REQUEST over
-   * HTTP. Build the dependencies before calling `serve` and close over them, so
-   * what a request pays for is registration and nothing else.
-   */
-  readonly register: (server: McpServer) => void;
-  /** Every tool `register` registers, classified. Startup fails on a gap either way. */
-  readonly policy: ToolPolicy;
-  readonly env?: NodeJS.ProcessEnv;
-  /** Replaces the ceiling and confirmation read from the environment (MCP_MAX_ACCESS, MCP_CONFIRM; tests). */
-  readonly settings?: GuardSettings;
-  /** Where audit lines go; stderr (the journal) by default. */
-  readonly log?: (line: string) => void;
-  /** The server's failures and remedies, for a money rule's `resolve` that fails before the tool runs (guard.ts). */
-  readonly vocabulary?: ServerVocabulary;
-  /**
-   * Why this server, as it is configured, must not be served to anyone with no
-   * sign-in (MCP_HTTP_PUBLIC_HOSTS), or undefined when it may: for a server
-   * whose tools reach an account or a key of the operator's, which a `read`
-   * ceiling does not make public data. A public listener refuses to start with
-   * it set, and the refusal says this, in place of the hint that a ceiling
-   * would do (serve/public.ts).
-   */
-  readonly publicRefusal?: string | undefined;
-};
-
 export type Served = {
   /** The bound port over HTTP, which is the only way to learn it when asked for port 0. */
   readonly port?: number;
@@ -304,31 +241,13 @@ export type Served = {
   readonly close: () => Promise<void>;
 };
 
-/** Refuse to start with a policy that does not match what is registered. */
-export const checkPolicy = (name: string, register: (server: McpServer) => void, policy: ToolPolicy): void => {
-  const registered = registeredNames(register);
-  const missing = unclassified(policy, registered);
-  const stale = Object.keys(policy).filter((tool) => !registered.includes(tool));
-  if (missing.length > 0) throw new Error(`${name}: tools missing from the policy: ${missing.join(", ")}`);
-  if (stale.length > 0) throw new Error(`${name}: the policy names tools nobody registers: ${stale.join(", ")}`);
-};
-
-/**
- * The path of a request target, or undefined when it is not one a URL parser
- * takes (`//` is the best known): that request is for no route.
- */
-export const pathnameOf = (target: string | undefined): string | undefined => {
-  try {
-    return new URL(target ?? "/", "http://localhost").pathname;
-  } catch {
-    return undefined;
-  }
-};
-
 /** A plain-text answer, which is how this server (and a relay in front of one) refuses and fails. */
 export const reply = (res: ServerResponse, status: number, message: string, headers: Readonly<Record<string, string>> = {}): void => {
-  res.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...headers }).end(`${message}\n`);
+  res.writeHead(status, { ...PLAIN_TEXT, ...headers }).end(plainBody(message));
 };
+
+/** A refusal (serve/gate.ts) as a plain-text answer, with `headers` before the refusal's own. */
+const refuse = (res: ServerResponse, refused: Refused, headers: Readonly<Record<string, string>> = {}): void => reply(res, refused.status, refused.message, { ...headers, ...refused.headers });
 
 /**
  * The raw body, or why not: too large (413), hung up on or broken (400), or
@@ -341,8 +260,7 @@ export const readRawBody = (
   timeoutMs?: number,
 ): Promise<{ readonly ok: true; readonly body: Buffer } | { readonly ok: false; readonly status: 400 | 408 | 413 }> =>
   new Promise((resolve) => {
-    const declared = Number(req.headers["content-length"] ?? "0");
-    if (declared > maxBytes) return resolve({ ok: false, status: 413 });
+    if (declaredTooLarge(req.headers["content-length"], maxBytes)) return resolve({ ok: false, status: 413 });
     const chunks: Buffer[] = [];
     const total = { bytes: 0 };
     const timer = timeoutMs === undefined ? undefined : setTimeout(() => resolve({ ok: false, status: 408 }), timeoutMs);
@@ -369,54 +287,7 @@ export const readRawBody = (
 /** The body as JSON, or why not: too large, too slow, or not JSON. */
 const readBody = async (req: IncomingMessage, maxBytes: number, timeoutMs?: number): Promise<{ readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly status: 400 | 408 | 413 }> => {
   const raw = await readRawBody(req, maxBytes, timeoutMs);
-  if (!raw.ok) return raw;
-  try {
-    return { ok: true, body: JSON.parse(raw.body.toString("utf8")) as unknown };
-  } catch {
-    return { ok: false, status: 400 };
-  }
-};
-
-type Runtime = {
-  readonly options: ServeOptions;
-  readonly toolIcons: ReadonlyMap<string, readonly Icon[]>;
-  readonly settings: GuardSettings;
-  readonly log: (line: string) => void;
-};
-
-/**
- * A server for one protocol generation (`era`: 2025-11-25 and before is
- * `legacy`, 2026-07-28 `modern`) on one transport, with every tool registered
- * through the guard. Whether the guard can put a question to the person at the
- * client in the middle of a call (a confirmation, a link to open) follows from
- * both: over stdio always (2025's server-to-client request, which the SDK
- * makes of the 2026 shape), and over HTTP only in 2026-07-28, where the
- * question is the call's own result and the client retries with the answer;
- * the stateless HTTP transport cannot carry a 2025 request back.
- */
-const fresh = ({ options, toolIcons, settings, log }: Runtime, era: ProtocolEra, transport: "stdio" | "http", ownFiles?: OwnFiles): McpServer => {
-  const info = {
-    name: options.name,
-    version: options.version,
-    ...(options.title === undefined ? {} : { title: options.title }),
-    ...(options.websiteUrl === undefined ? {} : { websiteUrl: options.websiteUrl }),
-    ...(options.icons === undefined ? {} : { icons: [...options.icons] }),
-  };
-  const server = new McpServer(info, options.instructions ? { instructions: options.instructions } : {});
-  const midCall = transport === "stdio" || era === "modern";
-  options.register(
-    guard(server, {
-      service: options.name,
-      policy: options.policy,
-      settings,
-      log,
-      midCall,
-      icons: toolIcons,
-      ...(options.vocabulary === undefined ? {} : { vocabulary: options.vocabulary }),
-      ...(ownFiles === undefined ? {} : { handedBack: (client: string, files: ReadonlyMap<string, HandedBack>) => (hasClientCeiling(settings, client) ? ownFiles.record(client, files) : undefined) }),
-    }),
-  );
-  return server;
+  return raw.ok ? parseJsonBody(raw.body) : raw;
 };
 
 /**
@@ -455,18 +326,6 @@ const serveStdio = async (runtime: Runtime): Promise<Served> => {
 };
 
 /**
- * Whether a request asks to hear how a call is going: a tools/call carrying a
- * progressToken. Such a request is answered as a stream (SSE), the only way
- * the notifications reach the client before the result; every other request
- * gets one JSON response, since the transport drops notifications in that mode.
- */
-export const asksProgress = (body: unknown): boolean =>
-  (Array.isArray(body) ? body : [body]).some((message) => {
-    const m = message as { readonly method?: unknown; readonly params?: { readonly _meta?: { readonly progressToken?: unknown } } } | null;
-    return m?.method === "tools/call" && m.params?._meta?.progressToken !== undefined;
-  });
-
-/**
  * Who may come in over HTTP: how a request names its caller, or is turned
  * away (undefined: a 401), which public Host headers it may carry besides the
  * loopback ones, and how the startup line says so.
@@ -477,6 +336,8 @@ type Caller = {
   /** The key its rate limit counts under. */
   readonly bucket: string;
   readonly shared?: true;
+  /** A public caller whose token skips the rate limit (serve/unmetered.ts). */
+  readonly unmetered?: true;
   /** Who signed in, with OAuth: for tools (`callerIdentity()`) and, as `ctx.http.authInfo`, for the SDK. */
   readonly identity?: CallerIdentity;
   readonly authInfo?: AuthInfo;
@@ -506,22 +367,20 @@ const tokenDoor = (tokens: ClientTokens): Door => ({
 });
 
 /**
- * Anyone comes in, all as the one client `public`; each address has its own
- * bucket, except that every caller in one shared range has the range's.
+ * Anyone comes in, all as the one client `public` (`public-unmetered` with an
+ * unmetered token); each address has its own bucket, except that every caller
+ * in one shared range has the range's (serve/public.ts, publicCallerOf).
  */
-const publicDoor = (hosts: readonly PublicHost[], clientIpHeader: string | undefined, sharedRanges: readonly SharedRange[]): Door => ({
-  callerOf: async (req) => {
-    const header = clientIpHeader === undefined ? undefined : req.headers[clientIpHeader];
-    const range = sharedRangeOf(header, req.socket.remoteAddress, sharedRanges);
-    return range === undefined ? { client: PUBLIC_CLIENT, bucket: callerKey(header, req.socket.remoteAddress) } : { client: PUBLIC_CLIENT, bucket: range.text, shared: true };
-  },
-  publicHosts: hosts,
-  describe:
-    `for anyone, with no sign-in, as ${hosts.map((h) => (h.port === 443 ? h.name : `${h.name}:${h.port}`)).join(", ")}; ` +
-    (clientIpHeader === undefined
-      ? "callers told apart by the connection's address (behind a proxy that is the proxy's: set MCP_HTTP_CLIENT_IP_HEADER)"
-      : `callers told apart by ${clientIpHeader}`) +
-    (sharedRanges.length === 0 ? "" : `, those from ${sharedRanges.map((r) => r.text).join(", ")} counted together`),
+const publicDoor = (door: PublicDoorSettings): Door => ({
+  callerOf: async (req) =>
+    publicCallerOf(
+      door.clientIpHeader === undefined ? undefined : req.headers[door.clientIpHeader],
+      req.socket.remoteAddress,
+      door.sharedRanges ?? [],
+      await isUnmetered(req.headers.authorization, door.unmetered ?? []),
+    ),
+  publicHosts: door.hosts,
+  describe: describePublic(door),
 });
 
 /**
@@ -594,15 +453,11 @@ const serveHttp = async (
   const { options } = runtime;
   const bindAddress = where.host ?? LOOPBACK_ADDRESS;
   const allowedHosts = where.allowedHosts ?? [];
-  const buckets = new Map<string, Bucket>();
-  // A shared range's bucket runs at its own rate, so it is kept apart: admit forgets a bucket by the rate of its map.
-  const sharedBuckets = new Map<string, Bucket>();
-  const admitted = (caller: { readonly bucket: string; readonly shared?: true }): ReturnType<typeof admit> =>
-    caller.shared === true ? admit(sharedBuckets, caller.bucket, Date.now(), sharedLimits) : admit(buckets, caller.bucket, Date.now(), limits);
+  const admitted = makeAdmission(limits, sharedLimits);
   const state = { bound: 0 };
   const onerror = (error: Error): void => console.error(`${options.name}: request failed:`, error);
   const ownFiles = ownFilesFor(files, runtime.settings);
-  const modern = createMcpHandler(({ era }) => fresh(runtime, era, "http", ownFiles), { legacy: "reject", onerror, maxRequestBodySize: limits.maxBodyBytes });
+  const modern = modernHandler(runtime, limits.maxBodyBytes, onerror, ownFiles);
   const serveModern = toNodeHandler(modern, { onerror, maxRequestBodySize: limits.maxBodyBytes });
 
   // With an inbox on, nothing but these bounds stops a body from taking as long as it likes to arrive
@@ -615,7 +470,8 @@ const serveHttp = async (
   const answer = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const document = door.published === undefined || req.method !== "GET" ? undefined : door.published(pathnameOf(req.url) ?? "");
     if (document !== undefined) {
-      if (!hostAccepted(req.headers.host, state.bound, door.publicHosts, allowedHosts)) return reply(res, 421, "wrong host", early);
+      const wrongHost = hostRefusal(req.headers.host, state.bound, door.publicHosts, allowedHosts);
+      if (wrongHost !== undefined) return refuse(res, wrongHost, early);
       res.writeHead(200, { "content-type": "application/json", "cache-control": "max-age=3600", "access-control-allow-origin": "*", ...early });
       res.end(document);
       return;
@@ -627,51 +483,50 @@ const serveHttp = async (
       return;
     }
     const { client, identity } = caller;
-    // A DNS-rebinding page cannot present a token anyway; this refuses a stray Host too, and on a public server it is the only check.
-    if (!hostAccepted(req.headers.host, state.bound, door.publicHosts, allowedHosts)) return reply(res, 421, "wrong host", early);
+    const wrongHost = hostRefusal(req.headers.host, state.bound, door.publicHosts, allowedHosts);
+    if (wrongHost !== undefined) return refuse(res, wrongHost, early);
     // The file endpoints, when switched on, are checked before the one route; with none on this is never reached.
     const fileRoute = files === undefined ? undefined : fileRouteOf(req.url, files);
     if (files !== undefined && fileRoute !== undefined) {
       const turn = admitted(caller);
-      if (!turn.allowed) return reply(res, 429, "too many requests", { ...early, "retry-after": String(turn.retryAfterSec) });
+      if (!turn.allowed) return refuse(res, tooManyRequests(turn.retryAfterSec), early);
       const limited = hasClientCeiling(runtime.settings, client);
       return serveFile({ files, service: options.name, client, limited, ...(ownFiles === undefined ? {} : { ownFiles }), log: runtime.log, reply, timeoutMs: limits.timeoutMs }, fileRoute, req, res);
     }
-    if (pathnameOf(req.url) !== where.path) return reply(res, 404, "not found", early);
-    // Also a CORS preflight, answered with no CORS headers: ChatGPT and Claude call from their servers, never from a page.
-    if (req.method !== "POST") return reply(res, 405, "stateless server: POST only", early);
+    const offRoute = routeRefusal(req.url, req.method, where.path);
+    if (offRoute !== undefined) return refuse(res, offRoute, early);
 
     const step = admitted(caller);
-    if (!step.allowed) return reply(res, 429, "too many requests", { ...early, "retry-after": String(step.retryAfterSec) });
+    if (!step.allowed) return refuse(res, tooManyRequests(step.retryAfterSec), early);
 
     const read = await readBody(req, limits.maxBodyBytes, bodyTimeoutMs);
     if (!read.ok) {
       if (read.status === 408) return reply(res, 408, `body not received within ${bodyTimeoutMs} ms`, { connection: "close" });
-      return reply(res, read.status, read.status === 413 ? `body larger than ${limits.maxBodyBytes} bytes` : "not JSON");
+      return refuse(res, bodyRefusal(read.status, limits.maxBodyBytes));
     }
 
     // Node's request types a method as optional; the SDK's adapter wants it, and a request always has one.
     const incoming = req as NodeIncomingMessageLike;
     if (caller.authInfo !== undefined) incoming.auth = caller.authInfo;
-    const legacy = await isLegacyRequest(await toWebRequest(incoming, read.body), read.body);
-    const server = legacy ? fresh(runtime, "legacy", "http", ownFiles) : undefined;
+    const dispatch = await dispatchOf(await toWebRequest(incoming, read.body), read.body);
+    const server = dispatch.era === "legacy" ? fresh(runtime, "legacy", "http", ownFiles) : undefined;
     res.on("close", () => void server?.close());
     const timer = setTimeout(() => {
-      if (!res.headersSent) reply(res, 504, `no answer within ${limits.timeoutMs} ms`);
+      if (!res.headersSent) refuse(res, noAnswerWithin(limits.timeoutMs));
       void server?.close();
     }, limits.timeoutMs);
     try {
-      if (server === undefined) {
+      if (dispatch.era === "modern" || server === undefined) {
         await requestContext.run({ client, ...(identity === undefined ? {} : { identity }) }, () => serveModern(incoming, res, read.body));
         return;
       }
       // No session id generator is what makes the transport stateless.
-      const transport = new NodeStreamableHTTPServerTransport({ enableJsonResponse: !asksProgress(read.body) });
+      const transport = new NodeStreamableHTTPServerTransport({ enableJsonResponse: dispatch.json });
       await server.connect(transport);
       await requestContext.run({ client, ...(identity === undefined ? {} : { identity }) }, () => transport.handleRequest(incoming as IncomingMessage & { auth?: AuthInfo }, res, read.body));
     } catch (error: unknown) {
       console.error(`${options.name}: request failed:`, error);
-      if (!res.headersSent) reply(res, 500, "internal error");
+      if (!res.headersSent) refuse(res, INTERNAL_ERROR);
     } finally {
       clearTimeout(timer);
     }
@@ -681,7 +536,7 @@ const serveHttp = async (
     // Nothing a request can do may take the process down: a handler that throws is a 500, not an unhandled rejection.
     answer(req, res).catch((error: unknown) => {
       console.error(`${options.name}: request failed:`, error);
-      if (!res.headersSent) reply(res, 500, "internal error");
+      if (!res.headersSent) refuse(res, INTERNAL_ERROR);
       else res.destroy();
     });
   });
@@ -721,24 +576,11 @@ export const serve = async (options: ServeOptions): Promise<Served> => {
   checkPolicy(options.name, options.register, options.policy);
   const listen = listenFrom(env);
   const settings = options.settings ?? guardSettingsFrom(env);
-  if (listen.kind === "public") {
-    if (options.publicRefusal !== undefined) throw new Error(`${options.name}: MCP_HTTP_PUBLIC_HOSTS serves this server with no sign-in, so anyone can call it, and ${options.publicRefusal}`);
-    checkPublic(options.name, options.policy, settings);
-  }
-  // A call that waits for an approval must outlive the wait, or the listener answers 504 while a person may still say yes.
-  if (settings.approvals !== undefined && listen.kind !== "stdio" && settings.approvals.timeoutSec * 1000 + APPROVAL_MARGIN_MS > limitsFrom(env).timeoutMs) {
-    throw new Error(
-      `${options.name}: MCP_APPROVALS_TIMEOUT_S (${settings.approvals.timeoutSec} s) leaves a call no time to run within MCP_HTTP_TIMEOUT_MS (${limitsFrom(env).timeoutMs} ms); lower the first or raise the second by ${APPROVAL_MARGIN_MS / 1000} s more`,
-    );
-  }
+  if (listen.kind === "public") checkPublicServer(options, settings, (listen.unmetered ?? []).length > 0);
+  if (listen.kind !== "stdio") checkApprovalsTime(options.name, settings, limitsFrom(env).timeoutMs);
   guardEgress(env);
   installKeepAlive(env);
-  const runtime: Runtime = {
-    options,
-    toolIcons: toolIconsOf(options.name, options.policy, options.products ?? []),
-    settings,
-    log: options.log ?? ((line: string) => console.error(line)),
-  };
+  const runtime: Runtime = runtimeOf(options, settings);
   switch (listen.kind) {
     case "stdio":
       return serveStdio(runtime);
@@ -749,6 +591,6 @@ export const serve = async (options: ServeOptions): Promise<Served> => {
       return serveHttp(runtime, listen.port, oauthDoor(listen.oauth, verifier, options.title ?? options.name, listen.path), limitsFrom(env), listen);
     }
     case "public":
-      return serveHttp(runtime, listen.port, publicDoor(listen.hosts, listen.clientIpHeader, listen.sharedRanges ?? []), limitsFrom(env), listen, undefined, sharedRateFrom(env));
+      return serveHttp(runtime, listen.port, publicDoor(listen), limitsFrom(env), listen, undefined, sharedRateFrom(env));
   }
 };
