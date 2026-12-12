@@ -7,6 +7,8 @@ import { type Catalogue } from "../catalogue.js";
 import { makeData } from "../data.js";
 import type { Download } from "../files.js";
 import { type D1Pointer, exportD1 } from "./d1.js";
+import { diffD1 } from "./diff.js";
+import { type Files, stabilize } from "./stable.js";
 
 /** The fingerprints a pointer was built from, as a previous run wrote them to its `source`. */
 export type Fingerprints = { readonly onrc?: string; readonly mf?: string };
@@ -23,6 +25,12 @@ export type BuildExportOptions = {
   readonly now?: () => number;
   readonly maxFileBytes?: number;
   readonly progress?: (stage: string, rows: number) => void;
+  /**
+   * The builds the database holds (each the `state` of an earlier run): with
+   * them the ids stay theirs and the export is a diff that writes only what
+   * changed; without, every row (the first load).
+   */
+  readonly previous?: readonly Files[];
 };
 
 export type BuildExportResult = { readonly changed: false; readonly fingerprints: Required<Fingerprints> } | { readonly changed: true; readonly pointer: D1Pointer };
@@ -30,8 +38,10 @@ export type BuildExportResult = { readonly changed: false; readonly fingerprints
 /**
  * The catalogue is read first (two small requests); a run whose fingerprints
  * equal the live pointer's ends there. Otherwise the server's own refresh
- * downloads and builds the two files into `stateDir`, and they are exported to
- * `out`. A source that failed to build fails the run, even when an older file
+ * downloads and builds the two files into `stateDir`, they are copied with
+ * stable ids into `out/state` (what the database holds once this is applied,
+ * kept for the next run), and exported to `out`: whole, or as a diff against
+ * `previous`. A source that failed to build fails the run, even when an older file
  * is still in `stateDir`.
  */
 export const buildExport = async (options: BuildExportOptions): Promise<BuildExportResult> => {
@@ -56,12 +66,15 @@ export const buildExport = async (options: BuildExportOptions): Promise<BuildExp
     data.stop();
   }
   await rm(options.out, { recursive: true, force: true });
-  const pointer = await exportD1({
-    onrc: join(options.stateDir, "onrc.sqlite"),
-    mf: join(options.stateDir, "mf.sqlite"),
+  await mkdir(join(options.out, "state"), { recursive: true });
+  const next: Files = { onrc: join(options.out, "state", "onrc.sqlite"), mf: join(options.out, "state", "mf.sqlite") };
+  const previous = options.previous ?? [];
+  await stabilize({ onrc: join(options.stateDir, "onrc.sqlite"), mf: join(options.stateDir, "mf.sqlite") }, previous, next, (stage) => options.progress?.(`stable ids: ${stage}`, 0));
+  const shared = {
     out: options.out,
     ...(options.maxFileBytes !== undefined ? { maxFileBytes: options.maxFileBytes } : {}),
     ...(options.progress !== undefined ? { progress: options.progress } : {}),
-  });
+  };
+  const pointer = previous.length > 0 ? await diffD1({ ...shared, next, previous }) : await exportD1({ ...shared, onrc: next.onrc, mf: next.mf });
   return { changed: true, pointer };
 };

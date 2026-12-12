@@ -5,13 +5,16 @@
  * module; docs/configuration.md says how to deploy and configure it.
  *
  * The open data is not downloaded or built here: a scheduled job builds it
- * with scripts/build-data.ts and imports it into one of two D1 databases,
- * bound as MCP_DB_BLUE and MCP_DB_GREEN, the one not in use. Once it has
- * checked that database, the job moves the pointer `romania-companies/current.json`
- * in the R2 bucket bound as MCP_DATA to name its binding, and this Worker
- * follows the pointer (docs/configuration.md, A public server on Cloudflare
- * Workers). A database that does not answer when the pointer moves to it is
- * not used: the Worker keeps answering from the one it had.
+ * with scripts/build-data.ts. The first load imports every row into one of two
+ * D1 databases, bound as MCP_DB_BLUE and MCP_DB_GREEN, the one not in use;
+ * once it has checked that database, the job moves the pointer
+ * `romania-companies/current.json` in the R2 bucket bound as MCP_DATA to name
+ * its binding, and this Worker follows the pointer (docs/configuration.md, A
+ * public server on Cloudflare Workers). A database that does not answer when
+ * the pointer moves to it is not used: the Worker keeps answering from the one
+ * it had. Every later build is a diff (infra/export/diff.ts) that the job
+ * writes into the database in use, only the rows that changed: a query made
+ * while it runs may see a company before its people are updated.
  *
  * ANAF's VAT registry and balance sheets are asked live, as on Node, through
  * the kit's pacer: with the MCP_PACER binding every isolate takes its turns

@@ -1,5 +1,6 @@
 /**
- * Applies a build-data export to a local D1 database (Miniflare's, which is
+ * Applies a build-data export (a full one, or a diff onto the database a
+ * previous run persisted) to a local D1 database (Miniflare's, which is
  * workerd's own SQLite) the way the import does, file by file and statement by
  * statement, and reports what each file wrote: the rows D1 would bill, from
  * each statement's own `rows_written`, the time it took, and then the count of
@@ -38,13 +39,16 @@ const main = async (): Promise<void> => {
   const targetOf = (sql: string): string => {
     const head = sql.slice(0, 200);
     if (head.endsWith("VALUES ('optimize')")) return `optimize ${/^INSERT INTO (\S+)/.exec(head)?.[1] ?? ""}`;
-    const insert = /^INSERT INTO (\S+)/.exec(head)?.[1];
+    const insert = /^INSERT (?:OR \w+ )?INTO (\S+)/.exec(head)?.[1];
     if (insert !== undefined) return `rows of ${insert}`;
+    const change = /^(UPDATE|DELETE FROM) (\S+)/.exec(head);
+    if (change !== null) return `${change[1] === "UPDATE" ? "updates" : "deletes"} of ${change[2]}`;
     const index = /^CREATE (?:UNIQUE )?INDEX (\S+)/.exec(head)?.[1];
     return index !== undefined ? `index ${index}` : (/^\w+/.exec(head)?.[0] ?? "other");
   };
   try {
-    for (const file of ["reset.sql", ...pointer.files.map((f) => f.name)]) {
+    // A diff (pointer.mode "diff") goes onto the database as it is: run it with the --persist of the load it follows.
+    for (const file of [...(pointer.mode === "diff" ? [] : ["reset.sql"]), ...pointer.files.map((f) => f.name)]) {
       const started = Date.now();
       let written = 0;
       let statements = 0;
