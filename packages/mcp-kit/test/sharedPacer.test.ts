@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { makePacer, useSlotSource } from "../src/pacer.js";
-import { askOf, MAX_QUEUED, type PacerNamespace, reserveSlot, sharedSlots, UpstreamPacer } from "../src/sharedPacer.js";
+import { askOf, MAX_QUEUED, MAX_WAIT_MS, type PacerContext, type PacerNamespace, reserveSlot, sharedSlots, UpstreamPacer } from "../src/sharedPacer.js";
 
 /** A Durable Object namespace as a Worker's env holds one: one object per name, reached by fetch. */
 const namespaceOf = (): PacerNamespace & { readonly objects: Map<string, UpstreamPacer> } => {
@@ -64,7 +64,49 @@ describe("UpstreamPacer", () => {
   });
 });
 
+/** A Durable Object's storage as far as the pacer uses it, and how often it was written. */
+const storageOf = (): { readonly storage: NonNullable<PacerContext["storage"]>; readonly values: Map<string, unknown>; readonly writes: string[] } => {
+  const values = new Map<string, unknown>();
+  const writes: string[] = [];
+  return { values, writes, storage: { get: async (key) => values.get(key), put: async (key, value) => void (values.set(key, value), writes.push(key)) } };
+};
+
+const slotOf = async (pacer: UpstreamPacer, gapMs = 1000): Promise<number> =>
+  ((await (await pacer.fetch(new Request("https://pacer/slot", { method: "POST", body: JSON.stringify({ gapMs, maxWaitMs: 60_000 }) }))).json()) as { waitMs: number }).waitMs;
+
+describe("UpstreamPacer storage", () => {
+  it("writes only when a slot leaves a caller waiting, so an uncontended pacer writes nothing", async () => {
+    const { storage, writes } = storageOf();
+    const pacer = new UpstreamPacer({ storage });
+    expect(await slotOf(pacer)).toBe(0);
+    expect(writes).toEqual([]);
+    expect(await slotOf(pacer)).toBeGreaterThan(900);
+    expect(writes).toEqual(["next"]);
+  });
+
+  it("keeps the slots it gave when it is restarted over the same storage", async () => {
+    const { storage } = storageOf();
+    const before = new UpstreamPacer({ storage });
+    await slotOf(before);
+    await slotOf(before);
+    expect(await slotOf(before)).toBeGreaterThan(1900);
+    const after = new UpstreamPacer({ storage, blockConcurrencyWhile: (callback) => callback() });
+    const next = await slotOf(after);
+    // The third caller sleeps about two gaps; the restarted object's caller comes a gap after it, not at once.
+    expect(next).toBeGreaterThan(2900);
+  });
+
+  it("starts with the next slot open when nothing was stored", async () => {
+    expect(await slotOf(new UpstreamPacer({ storage: storageOf().storage }))).toBe(0);
+  });
+});
+
 describe("a pacer on the shared slots", () => {
+  it("refuses a gap over the longest, rather than shortening it", async () => {
+    useSlotSource(sharedSlots(namespaceOf(), 30_000));
+    await expect(makePacer(MAX_WAIT_MS + 1, { key: "upstream" })(async () => 1)).rejects.toThrow("takes a gap of at most 300000 ms");
+  });
+
   it("spaces the calls of pacers that stand for two isolates, one object per key", async () => {
     const namespace = namespaceOf();
     useSlotSource(sharedSlots(namespace, 30_000));

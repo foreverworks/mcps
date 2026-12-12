@@ -321,16 +321,19 @@ gap apart, and the isolate waits for its slot, so calls start the gap apart
 across the whole Worker. A call whose slot would come after its deadline (the
 server's timeout for that request), or behind 64 others, is refused before it
 is sent, as a timed-out request, which is what the same call meets on Node
-when it waits that long. The object keeps one number in memory, when its next
-slot opens, and stores nothing. Asking costs a round trip to the object per
+when it waits that long. The object keeps one number, when its next
+slot opens, and writes it to its storage only when a slot leaves a caller
+waiting, so one that reads it back after an eviction does not hand out a slot
+inside the gap of those still waiting, and a pacer nobody queues on writes
+nothing. Asking costs a round trip to the object per
 call, a few milliseconds where it runs near the isolate. Unlike the Node
 pacer, it spaces the starts of calls and does not wait for the one before to
 end. Without the binding, each isolate paces its own calls, and its first
 request logs that it does.
 
 The class needs a migration that creates it, once, in the Worker that exports
-it. It stores nothing, so the SQLite backend, which every plan has, is the
-one to name. With OpenTofu, in the version above:
+it. It writes one number, and rarely, so the SQLite backend, which every plan
+has, is the one to name. With OpenTofu, in the version above:
 
 ```hcl
   bindings = [

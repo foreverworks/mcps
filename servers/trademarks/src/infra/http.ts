@@ -10,9 +10,11 @@ import { driftError, fail, inputError } from "../domain/errors.js";
  *
  * Both registers are public services run by public offices for people, so
  * the pace is set well under anything that could read as load: one request at
- * a time per source, `gapMs` apart, across every session the process serves,
- * and on a Cloudflare Worker with the kit's MCP_PACER binding, across every
- * isolate (the pacer's key is the source).
+ * a time per source, `gapMs` apart, across every session the process serves.
+ * On a Cloudflare Worker with the kit's MCP_PACER binding the pace holds across
+ * every isolate (the pacer's key is the source), but there the shared pacer
+ * spaces the starts of requests, not their ends: one may still be running when
+ * the next begins.
  * A name check costs one request per office.
  */
 export const USER_AGENT = "mcps-trademarks/1.0 (+https://github.com/foreverworks/mcps)";
