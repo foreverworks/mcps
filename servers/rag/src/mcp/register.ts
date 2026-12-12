@@ -17,6 +17,13 @@ import { fileArg, fileSourceOf } from "./fileArg.js";
 
 const collection = z.string().trim().min(1).max(63).describe("A collection's name, as list_collections shows it.");
 
+/** What a search without enough `also` phrasings is told: what to send, with an example to copy the shape of. */
+export const ALSO_HOW =
+  "search needs `also`: two to four other phrasings of the question, written before searching (three is best). Send a keyword " +
+  "version and rewordings in the words the documents use, never a guess at the answer. Example: " +
+  '{"query": "Who pays to fix the roof?", "also": ["roof repairs landlord tenant cost", "Which party bears the cost of major ' +
+  'repairs to the building?", "obligation to carry out structural repairs of the leased property"]}';
+
 /** The whole tool surface. */
 export const registerAll = (server: McpServer, deps: Deps): void => {
   const where = deps.sources.roots.length === 0 ? "no folder is configured yet (health says so)" : `under ${deps.sources.roots.join(" or ")}`;
@@ -215,17 +222,20 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "reciprocal rank; then the reranker reads the best candidates against the question and decides the order. Collections built with " +
         "different embedding models are each searched with their own, the question embedded once per model. Each result has its " +
         "collection, chunk id, source path, location (page or heading), text and scores. expand reads around a hit, read_document the whole " +
-        "document. Query inference can use Cloudflare with local fallback when configured; inference reports the provider and a safe fallback reason. Pass `also`: rephrasings cost little and find more.",
+        "document. Query inference can use Cloudflare with local fallback when configured; inference reports the provider and a safe fallback reason. " +
+        "Every search needs `also`: write three other phrasings of the question before you call. A question in everyday words often misses " +
+        "the passage that says the same thing in the documents' own terms, and those phrasings are what find it.",
       inputSchema: {
         query: z.string().trim().min(1).max(2000).describe("The question, in full sentences: the reranker reads it as written."),
         also: z
-          .array(z.string().trim().min(1).max(2000))
+          .array(z.string().trim().min(1).max(2000), { error: ALSO_HOW })
+          .min(2, { error: ALSO_HOW })
           .max(4)
-          .optional()
           .describe(
-            "Two or three other phrasings of the same question, written before searching: a keyword version, a rewording in other words, " +
-              "and for a question in another language than the documents a translation into theirs. Each is retrieved like the query, " +
-              "the candidates merged, and the reranker reads them against the query. Finds passages the query's own words miss; no answer guesses.",
+            "Required: three other phrasings of the same question (at least two, at most four), written before searching, in the terms " +
+              "the documents use: a keyword version, and rewordings in other words (for legal texts, the law's own terms for the " +
+              "situation; for a question in another language than the documents, a translation into theirs). Each is retrieved like " +
+              "the query, the candidates merged, and the reranker reads them against the query. Phrase the question, never guess its answer.",
           ),
         collections: z.array(collection).max(50).optional().describe("Where to search. Default: every regular collection, excluding snapshots, local-only collections and collections searched only when named (health lists both); name a collection to search it. A scope that holds a local-only collection is always searched with local inference, whatever local_inference, inference_timeout_ms and reranker_model say, and the reply lists those under local_only."),
         source_prefix: z.string().optional().describe("Only sources whose path starts with this; end a folder with /."),

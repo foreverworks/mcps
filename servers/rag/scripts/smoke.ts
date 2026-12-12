@@ -7,7 +7,7 @@
  *
  * health and list_collections only, unless SMOKE_DIR names a folder the server
  * may read: then it WRITES, creating a collection named smoke-<time>, indexing
- * that folder, searching it for SMOKE_QUERY, and dropping the collection
+ * that folder, searching it for SMOKE_QUERY (with the phrasings of SMOKE_ALSO, separated by "|"), and dropping the collection
  * again (drop_collection asks for confirmation where the client does).
  */
 import { connectSmoke, getDefaultEnvironment, toolJson } from "@foreverworks/mcp-kit";
@@ -33,7 +33,9 @@ const main = async (): Promise<void> => {
     let t = Date.now();
     show(`index_path (${Date.now() - t} ms)`, await call("index_path", { collection: name, path: dir }), 3000);
     t = Date.now();
-    show(`search (${Date.now() - t} ms)`, await call("search", { query: process.env["SMOKE_QUERY"] ?? "What is this about?", collections: [name], limit: 3 }), 3000);
+    // `also` is required: SMOKE_ALSO holds the phrasings, separated by "|".
+    const also = (process.env["SMOKE_ALSO"] ?? "main subject summary|What does this document describe?").split("|");
+    show(`search (${Date.now() - t} ms)`, await call("search", { query: process.env["SMOKE_QUERY"] ?? "What is this about?", also, collections: [name], limit: 3 }), 3000);
     show("drop_collection", await call("drop_collection", { name }));
   }
   await client.close();

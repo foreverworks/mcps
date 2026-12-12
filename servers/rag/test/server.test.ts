@@ -19,8 +19,11 @@ import { buildDeps, embeddingModelsFrom, localOnlyFrom, namedOnlyFrom } from "..
 import { makeExtractor } from "../src/infra/extract.js";
 import { makeSources } from "../src/infra/sources.js";
 import { POLICY } from "../src/mcp/policy.js";
-import { registerAll } from "../src/mcp/register.js";
+import { ALSO_HOW, registerAll } from "../src/mcp/register.js";
 import { fakeEmbed, fakeRerankScore, memoryStore } from "./memoryStore.js";
+
+/** A search with the query alone: `also` is required, and phrasings equal to the query are dropped by the server. */
+const alone = (query: string): { query: string; also: string[] } => ({ query, also: [query, query] });
 
 const DOCS: Readonly<Record<string, string>> = {
   "lease/contract.md":
@@ -164,10 +167,10 @@ describe("index, search, read", () => {
     await s.call("index_path", { collection: "docs", path: "." });
     const snapshot = await s.call("snapshot_collections", { copies: [{ from: "docs", name: "frozen" }] });
     expect(snapshot.snapshots[0].snapshot).toBe(true);
-    expect((await s.call("search", { query: "repairs" })).results.every((r: { collection: string }) => r.collection === "docs")).toBe(true);
-    const before = await s.call("search", { query: "repairs", collections: ["frozen"] });
+    expect((await s.call("search", { ...alone("repairs") })).results.every((r: { collection: string }) => r.collection === "docs")).toBe(true);
+    const before = await s.call("search", { ...alone("repairs"), collections: ["frozen"] });
     await s.call("remove_source", { collection: "docs", path: join(s.inbox, "lease") });
-    expect((await s.call("search", { query: "repairs", collections: ["frozen"] })).results).toEqual(before.results);
+    expect((await s.call("search", { ...alone("repairs"), collections: ["frozen"] })).results).toEqual(before.results);
     expect(await s.call("index_path", { collection: "frozen", path: "." })).toMatchObject({ error: { kind: "input" } });
     expect(await s.call("remove_source", { collection: "frozen", path: join(s.inbox, "lease") })).toMatchObject({ error: { kind: "input" } });
     expect(await s.call("snapshot_collections", { copies: [{ from: "docs", name: "frozen" }] })).toMatchObject({ error: { kind: "input" } });
@@ -180,7 +183,7 @@ describe("index, search, read", () => {
     expect(indexed).toMatchObject({ files: 3, indexed: 3, failed: 0, chunks_removed: 0 });
     expect(indexed.chunks_embedded).toBeGreaterThanOrEqual(3);
 
-    const found = await s.call("search", { query: "Who pays for major repairs to the building structure?", limit: 2 });
+    const found = await s.call("search", { ...alone("Who pays for major repairs to the building structure?"), limit: 2 });
     expect(found.reranked).toBe(true);
     expect(found.results[0].source).toBe(join(s.inbox, "lease/contract.md"));
     expect(found.results[0].location).toBe("Lease > Repairs");
@@ -193,7 +196,7 @@ describe("index, search, read", () => {
     const whole = await s.call("read_document", { collection: "docs", source: join(s.inbox, "lease/contract.md") });
     expect(whole.chunks.map((c: { text: string }) => c.text).join(" ")).toContain("fifth day");
 
-    const scoped = await s.call("search", { query: "watered in the morning", source_prefix: join(s.inbox, "lease/") });
+    const scoped = await s.call("search", { ...alone("watered in the morning"), source_prefix: join(s.inbox, "lease/") });
     expect(scoped.results.every((r: { source: string }) => r.source.startsWith(join(s.inbox, "lease/")))).toBe(true);
   });
 
@@ -205,7 +208,21 @@ describe("index, search, read", () => {
     const helped = await s.call("search", { query, also: ["Who pays for major repairs to the structure?", query], limit: 1, candidates: 2 });
     expect(helped.also).toEqual(["Who pays for major repairs to the structure?"]);
     expect(helped.results[0].source).toBe(join(s.inbox, "lease/contract.md"));
-    expect((await s.call("search", { query, limit: 1 })).also).toBeUndefined();
+    expect((await s.call("search", { ...alone(query), limit: 1 })).also).toBeUndefined();
+  });
+
+  it("refuses a search without at least two `also` phrasings, saying what to send", async () => {
+    const s = await connected();
+    await s.call("create_collection", { name: "docs" });
+    const query = "Who pays for major repairs?";
+    for (const also of [undefined, [], ["repairs landlord"], ["a", "b", "c", "d", "e"]]) {
+      const result = (await s.client.callTool({ name: "search", arguments: also === undefined ? { query } : { query, also } })) as { isError?: boolean; content: { text: string }[] };
+      expect(result.isError, JSON.stringify(also)).toBe(true);
+      expect(result.content[0]?.text).toContain(ALSO_HOW);
+    }
+    for (const also of [["repairs landlord", "who pays repairs"], ["a", "b", "c", "d"]]) {
+      expect((await s.call("search", { query, also })).results, JSON.stringify(also)).toBeDefined();
+    }
   });
 
   it("re-indexes only what changed, and prunes a file that is gone", async () => {
@@ -310,7 +327,7 @@ describe("index, search, read", () => {
     const out = await s.call("index_path", { collection: "docs", path: s.inbox });
     expect(out).toMatchObject({ indexed: 5, failed: 0 });
     expect(s.store.rows().some((r) => r.body.includes("\u0000"))).toBe(false);
-    expect((await s.call("search", { query: "boiler repair invoice", rerank: false })).results[0].source).toBe(join(s.inbox, "export.txt"));
+    expect((await s.call("search", { ...alone("boiler repair invoice"), rerank: false })).results[0].source).toBe(join(s.inbox, "export.txt"));
   });
 
   it("removes a folder given with extra slashes, and refuses to empty the collection that way", async () => {
@@ -366,7 +383,7 @@ describe("index, search, read", () => {
     });
     await s.call("create_collection", { name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
-    const found = await s.call("search", { query: "heating season October" });
+    const found = await s.call("search", { ...alone("heating season October") });
     expect(found.reranked).toBe(false);
     expect(found.note).toContain("connection refused");
     expect(found.results[0].source).toBe(join(s.inbox, "lease/annex.txt"));
@@ -397,7 +414,7 @@ describe("index, search, read", () => {
     expect(indexed.embedding.neurons).toBeCloseTo(indexed.embedding.tokens / 1000, 6);
     const listed = (await s.call("list_collections")).collections[0];
     expect(listed).toMatchObject({ spent_tokens: indexed.embedding.tokens, chunks: indexed.chunks_embedded });
-    const found = await s.call("search", { query: "Who pays for major repairs to the structure?", limit: 1 });
+    const found = await s.call("search", { ...alone("Who pays for major repairs to the structure?"), limit: 1 });
     expect(found.results[0]?.source).toMatch(/contract\.md$/u);
     expect(s.embedded).toEqual(["Who pays for major repairs to the structure?"]);
   });
@@ -483,7 +500,7 @@ describe("index, search, read", () => {
     });
     await s.call("create_collection", { name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
-    const found = await s.call("search", { query: "Who pays for major repairs to the structure?", limit: 1 });
+    const found = await s.call("search", { ...alone("Who pays for major repairs to the structure?"), limit: 1 });
     expect(found.results[0]?.source).toMatch(/contract\.md$/u);
     expect(found.note).toMatch(/full-text half ran past its time bound/u);
   });
@@ -580,7 +597,7 @@ describe("similar", () => {
     const source = join(s.inbox, "notes/pricing.md");
     const nothing = await s.call("similar", { collection: "nope", source });
     expect(nothing.error).toMatchObject({ kind: "not_found" });
-    expect(nothing.error.message).toBe((await s.call("search", { query: "price", collections: ["nope"] })).error.message);
+    expect(nothing.error.message).toBe((await s.call("search", { ...alone("price"), collections: ["nope"] })).error.message);
     const missing = await s.call("similar", { collection: "docs", source: "/data/notes/missing.md" });
     expect(missing.error).toMatchObject({ kind: "not_found" });
     expect(missing.error.message).toContain('"/data/notes/missing.md" is not indexed in collection "docs"');
@@ -616,7 +633,7 @@ describe("several embedding models", () => {
     seen.texts.length = 0;
     seen.prompts.length = 0;
     const question = "Who pays for major repairs to the structure?";
-    const found = await s.call("search", { query: question, limit: 4 });
+    const found = await s.call("search", { ...alone(question), limit: 4 });
     expect(found.embedding_models).toEqual([
       { name: "default", collections: ["docs"] },
       { name: "other", collections: ["salted"] },
@@ -630,7 +647,7 @@ describe("several embedding models", () => {
     expect(firstOf("salted")?.scores.vector_rank).toBe(1);
     // A search of one collection embeds the question with its model alone.
     const embeddedBefore = s.embedded.length;
-    expect((await s.call("search", { query: question, collections: ["salted"], limit: 1 })).results[0].source).toMatch(/contract\.md$/u);
+    expect((await s.call("search", { ...alone(question), collections: ["salted"], limit: 1 })).results[0].source).toMatch(/contract\.md$/u);
     expect([s.embedded.length, seen.texts.length]).toEqual([embeddedBefore, 2]);
   });
 
@@ -653,7 +670,7 @@ describe("several embedding models", () => {
     await s.call("create_collection", { name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     revision = "r9";
-    const found = await s.call("search", { query: "heating season" });
+    const found = await s.call("search", { ...alone("heating season") });
     expect(found.error).toMatchObject({ kind: "mismatch" });
     expect(found.error.message).toContain("default: test/embed@r9");
     expect((await s.call("index_path", { collection: "docs", path: s.inbox, force: true })).error).toMatchObject({ kind: "mismatch" });
@@ -744,20 +761,20 @@ describe("local-only collections", () => {
     const s = await withRemote();
     const asks = [{}, { reranker_model: "@cf/cloudflare/clef-flash" }, { inference_timeout_ms: 5000 }, { reranker_model: "@cf/cloudflare/clef", inference_timeout_ms: 1 }];
     for (const options of asks) {
-      const found = await s.call("search", { query: QUESTION, collections: ["journal"], ...options });
+      const found = await s.call("search", { ...alone(QUESTION), collections: ["journal"], ...options });
       expect(found).toMatchObject({ collections: ["journal"], local_only: ["journal"], reranked: true });
       expect(found.inference).toBeUndefined();
       expect(found.results[0].text).toContain("paid by the landlord");
     }
     expect(s.seen).toEqual({ embed: [], rerank: [] });
     // A scope that mixes it with a regular collection runs entirely local, the regular one's passages included.
-    const mixed = await s.call("search", { query: QUESTION, collections: ["docs", "journal"], also: ["landlord repairs"], limit: 10 });
+    const mixed = await s.call("search", { ...alone(QUESTION), collections: ["docs", "journal"], also: ["landlord repairs", "repairs paid by the landlord"], limit: 10 });
     expect(mixed).toMatchObject({ collections: ["docs", "journal"], local_only: ["journal"], reranked: true });
     expect(new Set(mixed.results.map((r: { collection: string }) => r.collection))).toEqual(new Set(["docs", "journal"]));
     expect(mixed.inference).toBeUndefined();
     expect(s.seen).toEqual({ embed: [], rerank: [] });
     // The stubs are live: a regular collection alone does reach the remote provider.
-    const regular = await s.call("search", { query: QUESTION, collections: ["docs"] });
+    const regular = await s.call("search", { ...alone(QUESTION), collections: ["docs"] });
     expect(regular.local_only).toBeUndefined();
     expect(regular.inference.map((i: { provider: string }) => i.provider)).toEqual(["cloudflare", "cloudflare"]);
     expect(s.seen.embed.length).toBeGreaterThan(0);
@@ -766,17 +783,17 @@ describe("local-only collections", () => {
 
   it("leaves local-only collections out of a search that names none, and searches them when named", async () => {
     const s = await withRemote();
-    const byDefault = await s.call("search", { query: QUESTION, limit: 10 });
+    const byDefault = await s.call("search", { ...alone(QUESTION), limit: 10 });
     expect(byDefault.collections).toEqual(["docs"]);
     expect(byDefault.local_only).toBeUndefined();
     expect(byDefault.results.every((r: { collection: string }) => r.collection === "docs")).toBe(true);
-    expect((await s.call("search", { query: QUESTION, collections: [] })).collections).toEqual(["docs"]);
-    expect((await s.call("search", { query: QUESTION, collections: ["journal"] })).results[0].collection).toBe("journal");
+    expect((await s.call("search", { ...alone(QUESTION), collections: [] })).collections).toEqual(["docs"]);
+    expect((await s.call("search", { ...alone(QUESTION), collections: ["journal"] })).results[0].collection).toBe("journal");
     // With nothing else to search, the default says why it found nothing.
     const only = await connected({ localOnly: new Set(["journal"]) });
     await only.call("create_collection", { name: "journal" });
     await only.call("index_path", { collection: "journal", path: "." });
-    expect(await only.call("search", { query: QUESTION })).toMatchObject({ results: [], note: expect.stringContaining("RAG_LOCAL_ONLY_COLLECTIONS") });
+    expect(await only.call("search", { ...alone(QUESTION) })).toMatchObject({ results: [], note: expect.stringContaining("RAG_LOCAL_ONLY_COLLECTIONS") });
   });
 
   it("refuses to embed a local-only collection at a remote provider, creating, moving or indexing it", async () => {
@@ -818,7 +835,7 @@ describe("local-only collections", () => {
   it("changes nothing else: the other tools answer as usual, and health lists the names sorted", async () => {
     const s = await withRemote({ localOnly: new Set(["notes", "journal"]) });
     const source = join(s.inbox, "lease/contract.md");
-    const found = await s.call("search", { query: QUESTION, collections: ["journal"] });
+    const found = await s.call("search", { ...alone(QUESTION), collections: ["journal"] });
     expect((await s.call("expand", { collection: "journal", id: found.results[0].id })).chunks.length).toBeGreaterThan(0);
     expect((await s.call("read_document", { collection: "journal", source })).chunks.length).toBeGreaterThan(0);
     expect((await s.call("list_sources", { collection: "journal" })).total).toBe(3);
@@ -857,12 +874,12 @@ describe("local-only collections", () => {
 
   it("says which local-only collections a default search left out, when others remain", async () => {
     const s = await withRemote();
-    const byDefault = await s.call("search", { query: QUESTION });
+    const byDefault = await s.call("search", { ...alone(QUESTION) });
     expect(byDefault).toMatchObject({ collections: ["docs"], left_out_local_only: ["journal"] });
-    expect((await s.call("search", { query: QUESTION, collections: ["docs"] })).left_out_local_only).toBeUndefined();
-    expect((await s.call("search", { query: QUESTION, collections: ["journal"] })).left_out_local_only).toBeUndefined();
+    expect((await s.call("search", { ...alone(QUESTION), collections: ["docs"] })).left_out_local_only).toBeUndefined();
+    expect((await s.call("search", { ...alone(QUESTION), collections: ["journal"] })).left_out_local_only).toBeUndefined();
     const plain = await withRemote({ localOnly: new Set() });
-    expect((await plain.call("search", { query: QUESTION })).left_out_local_only).toBeUndefined();
+    expect((await plain.call("search", { ...alone(QUESTION) })).left_out_local_only).toBeUndefined();
   });
 
   it("is off when the variable is unset or empty: every search uses the configured provider", async () => {
@@ -874,7 +891,7 @@ describe("local-only collections", () => {
     expect(buildDeps({}).localOnlyInvalid).toEqual([]);
 
     const s = await withRemote({ localOnly: localOnlyFrom(env("")).names });
-    const found = await s.call("search", { query: QUESTION, limit: 10 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 10 });
     expect(found.collections).toEqual(["docs", "journal"]);
     expect(found.local_only).toBeUndefined();
     expect(found.inference.map((i: { provider: string }) => i.provider)).toEqual(["cloudflare", "cloudflare"]);
@@ -901,13 +918,13 @@ describe("named-only collections", () => {
 
   it("leaves them out of a search that names none and says so, and searches them when named, with the configured provider", async () => {
     const s = await withRemote();
-    const byDefault = await s.call("search", { query: QUESTION, limit: 10 });
+    const byDefault = await s.call("search", { ...alone(QUESTION), limit: 10 });
     expect(byDefault).toMatchObject({ collections: ["docs"], left_out_named_only: ["journal"] });
     expect(byDefault.left_out_local_only).toBeUndefined();
     expect(byDefault.results.every((r: { collection: string }) => r.collection === "docs")).toBe(true);
-    expect((await s.call("search", { query: QUESTION, collections: [] })).collections).toEqual(["docs"]);
+    expect((await s.call("search", { ...alone(QUESTION), collections: [] })).collections).toEqual(["docs"]);
     // Named, it is an ordinary collection: the remote provider embeds and reranks, and nothing is reported left out.
-    const named = await s.call("search", { query: QUESTION, collections: ["journal"] });
+    const named = await s.call("search", { ...alone(QUESTION), collections: ["journal"] });
     expect(named.results[0].collection).toBe("journal");
     expect(named.local_only).toBeUndefined();
     expect(named.left_out_named_only).toBeUndefined();
@@ -919,15 +936,15 @@ describe("named-only collections", () => {
     const only = await connected({ namedOnly: new Set(["journal"]) });
     await only.call("create_collection", { name: "journal" });
     await only.call("index_path", { collection: "journal", path: "." });
-    expect(await only.call("search", { query: QUESTION })).toMatchObject({ results: [], left_out_named_only: ["journal"], note: expect.stringContaining("RAG_NAMED_ONLY_COLLECTIONS") });
+    expect(await only.call("search", { ...alone(QUESTION) })).toMatchObject({ results: [], left_out_named_only: ["journal"], note: expect.stringContaining("RAG_NAMED_ONLY_COLLECTIONS") });
   });
 
   it("reports a collection on both lists as local-only, and keeps it local", async () => {
     const s = await withRemote({ localOnly: new Set(["journal"]) });
-    const byDefault = await s.call("search", { query: QUESTION });
+    const byDefault = await s.call("search", { ...alone(QUESTION) });
     expect(byDefault).toMatchObject({ collections: ["docs"], left_out_local_only: ["journal"] });
     expect(byDefault.left_out_named_only).toBeUndefined();
-    expect((await s.call("search", { query: QUESTION, collections: ["journal"] })).local_only).toEqual(["journal"]);
+    expect((await s.call("search", { ...alone(QUESTION), collections: ["journal"] })).local_only).toEqual(["journal"]);
   });
 
   it("reads the variable like the local-only one, and health lists the names, the unknown and the invalid", async () => {
@@ -1008,12 +1025,12 @@ describe("import_chunks", () => {
     expect(s.embedded.length).toBe(before);
 
     // By vector: the question is embedded here, and meets the stored vector.
-    const byVector = await s.call("search", { query: "pressure of the boiler circuit valve", rerank: false, limit: 1 });
+    const byVector = await s.call("search", { ...alone("pressure of the boiler circuit valve"), rerank: false, limit: 1 });
     expect(byVector.results[0]).toMatchObject({ source: SPEC, location: "Part 1" });
     // By full text: the word is only in the body.
-    const byText = await s.call("search", { query: "mosquitoes", rerank: false, limit: 1 });
+    const byText = await s.call("search", { ...alone("mosquitoes"), rerank: false, limit: 1 });
     expect(byText.results[0]).toMatchObject({ source: SPEC, location: "Part 2" });
-    expect((await s.call("search", { query: "pressure valve", limit: 1 })).results[0].source).toBe(SPEC);
+    expect((await s.call("search", { ...alone("pressure valve"), limit: 1 })).results[0].source).toBe(SPEC);
 
     const whole = await s.call("read_document", { collection: "docs", source: SPEC });
     expect(whole.chunks.map((c: { location: string; text: string }) => [c.location, c.text])).toEqual(specChunks.map((c) => [c.location, c.body]));

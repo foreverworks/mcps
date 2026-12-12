@@ -451,7 +451,7 @@
   {
     "name": "search",
     "title": "Search",
-    "description": "Find the passages that answer a question, in any language the model reads (a Romanian question finds a Romanian passage worded differently). Hybrid: the nearest chunks by embedding and the full-text matches of any of its words (accents ignored), fused by reciprocal rank; then the reranker reads the best candidates against the question and decides the order. Collections built with different embedding models are each searched with their own, the question embedded once per model. Each result has its collection, chunk id, source path, location (page or heading), text and scores. expand reads around a hit, read_document the whole document. Query inference can use Cloudflare with local fallback when configured; inference reports the provider and a safe fallback reason. Pass `also`: rephrasings cost little and find more.",
+    "description": "Find the passages that answer a question, in any language the model reads (a Romanian question finds a Romanian passage worded differently). Hybrid: the nearest chunks by embedding and the full-text matches of any of its words (accents ignored), fused by reciprocal rank; then the reranker reads the best candidates against the question and decides the order. Collections built with different embedding models are each searched with their own, the question embedded once per model. Each result has its collection, chunk id, source path, location (page or heading), text and scores. expand reads around a hit, read_document the whole document. Query inference can use Cloudflare with local fallback when configured; inference reports the provider and a safe fallback reason. Every search needs `also`: write three other phrasings of the question before you call. A question in everyday words often misses the passage that says the same thing in the documents' own terms, and those phrasings are what find it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -462,14 +462,15 @@
           "description": "The question, in full sentences: the reranker reads it as written."
         },
         "also": {
-          "description": "Two or three other phrasings of the same question, written before searching: a keyword version, a rewording in other words, and for a question in another language than the documents a translation into theirs. Each is retrieved like the query, the candidates merged, and the reranker reads them against the query. Finds passages the query's own words miss; no answer guesses.",
+          "minItems": 2,
           "maxItems": 4,
           "type": "array",
           "items": {
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
-          }
+          },
+          "description": "Required: three other phrasings of the same question (at least two, at most four), written before searching, in the terms the documents use: a keyword version, and rewordings in other words (for legal texts, the law's own terms for the situation; for a question in another language than the documents, a translation into theirs). Each is retrieved like the query, the candidates merged, and the reranker reads them against the query. Phrase the question, never guess its answer."
         },
         "collections": {
           "description": "Where to search. Default: every regular collection, excluding snapshots, local-only collections and collections searched only when named (health lists both); name a collection to search it. A scope that holds a local-only collection is always searched with local inference, whatever local_inference, inference_timeout_ms and reranker_model say, and the reply lists those under local_only.",
@@ -534,7 +535,8 @@
         }
       },
       "required": [
-        "query"
+        "query",
+        "also"
       ],
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false

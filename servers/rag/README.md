@@ -335,14 +335,20 @@ it".
   matches of any of the question's words of three letters or more (accents
   removed on both sides), fuses them by reciprocal rank (k = 60), and lets the
   reranker read the best `candidates` (20) against the question.
-- **Other phrasings** (`also`, up to 4) are each retrieved the same way, in
-  parallel; their fused lists are fused again (the question's own first on
-  ties), and the reranker still reads the best `candidates` against the
-  question as asked. A client writes them before it searches: a keyword
-  version, a rewording, and for a question in another language than the
-  documents a translation. Words the question lacks (a synonym, the documents'
-  language) reach the full-text half that way, and the cost is one more
-  embedding and two queries per phrasing, not more reranking.
+- **Other phrasings** (`also`, required: at least 2, at most 4, three is best)
+  are each retrieved the same way, in parallel; their fused lists are fused
+  again (the question's own first on ties), and the reranker still reads the
+  best `candidates` against the question as asked. The client writes them
+  before it searches: a keyword version and rewordings in the words the
+  documents use (for a statute, the law's own terms for the situation; for a
+  question in another language than the documents, a translation), never a
+  guess at the answer. Words the question lacks reach the full-text half that
+  way, and the cost is one more embedding and two queries per phrasing, not
+  more reranking. A search without them is refused with a message that says
+  what to send and shows an example. The server does not write them itself:
+  the client is a model that already understands the question, writes three
+  in about 100 output tokens with no extra round trip, and its phrasings beat
+  those of the small hosted models measured for the job (below).
 - **Similar documents** (`similar`) compare vectors that are already stored, so
   no model is called. Each chunk of the document you name (64 spread evenly
   through it, the first and the last included, when it has more) looks up its
@@ -382,6 +388,11 @@ On 100 questions over that corpus, each with every file that answers it,
 `gte-multilingual-reranker-base` reranking 20 candidates: the first result
 held the answer for 54 questions alone and for 64 with two or three
 rephrasings in `also` (10 won, none lost, McNemar p = 0.002), in the same 5 s.
+On 65 questions over 12 Romanian legal codes, three phrasings written by the
+calling model took hit@3 from 0.954 to 1.000 in two independent generations,
+every gain on a question asked in everyday words; a keyword version alone
+gained nothing. Phrasings from fast hosted Llama and Mistral models gained at
+most one question; a Gemma model gained two but added 13 s per search.
 50 candidates instead of 20 gave 58 (not significant) and took 11 s; without
 the reranker, 38.
 

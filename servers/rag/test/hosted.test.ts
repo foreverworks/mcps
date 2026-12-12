@@ -23,6 +23,9 @@ import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
 import { fakeEmbed, fakeRerankScore, memoryStore } from "./memoryStore.js";
 
+/** A search with the query alone: `also` is required, and phrasings equal to the query are dropped by the server. */
+const alone = (query: string): { query: string; also: string[] } => ({ query, also: [query, query] });
+
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 /** Only Workers AI: its account and a token, and the length of the vectors the fake answers with. */
 const ENV = { RAG_CLOUDFLARE_ACCOUNT_ID: ACCOUNT, RAG_CLOUDFLARE_API_TOKEN: "test-token-not-real", RAG_EMBED_DIMENSION: "64" };
@@ -330,7 +333,7 @@ describe("the whole server on Workers AI alone", () => {
     expect((await s.call("list_collections")).collections[0]).toMatchObject({ spent_tokens: indexed.embedding.tokens, chunks: indexed.chunks_embedded });
 
     const before = s.ai.runs.length;
-    const found = await s.call("search", { query: QUESTION, limit: 3 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 3 });
     expect(found.results[0]?.source).toMatch(/contract\.md$/u);
     expect(found.reranked).toBe(true);
     expect(found.inference).toEqual([
@@ -377,12 +380,12 @@ describe("the whole server on Workers AI alone", () => {
     const s = await running({ env: { RAG_CLOUDFLARE_RERANK_MODEL: "@cf/cloudflare/clef-flash" } });
     await s.call("create_collection", { name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
-    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 2 });
     expect(found.inference.at(-1)).toMatchObject({ stage: "rerank", provider: "cloudflare", model: "@cf/cloudflare/clef-flash" });
     expect(found.results[0]?.source).toMatch(/contract\.md$/u);
     expect(s.ai.of("@cf/cloudflare/clef-flash")).toHaveLength(1);
     expect((await s.call("health")).rerank).toMatchObject({ ok: true, model: "@cf/cloudflare/clef-flash" });
-    const other = await s.call("search", { query: QUESTION, limit: 2, reranker_model: "@cf/cloudflare/clef" });
+    const other = await s.call("search", { ...alone(QUESTION), limit: 2, reranker_model: "@cf/cloudflare/clef" });
     expect(other.inference.at(-1)).toMatchObject({ model: "@cf/cloudflare/clef" });
     expect(s.ai.of("@cf/cloudflare/clef")).toHaveLength(1);
   });
@@ -402,7 +405,7 @@ describe("the whole server on Workers AI alone", () => {
     expect(indexed).toMatchObject({ indexed: 3, embedding: { provider: "cloudflare", model: "@cf/baai/bge-m3" } });
     expect(indexed.embedding.tokens).toBeGreaterThan(0);
     expect(s.ai.of("@cf/baai/bge-m3").length).toBeGreaterThan(0);
-    const found = await s.call("search", { query: QUESTION, collections: ["built-locally"], limit: 1 });
+    const found = await s.call("search", { ...alone(QUESTION), collections: ["built-locally"], limit: 1 });
     expect(found.results[0]?.source).toMatch(/contract\.md$/u);
 
     // Recording it at Workers AI changes the record alone: nothing is embedded again, and nothing is probed.
@@ -417,7 +420,7 @@ describe("the whole server on Workers AI alone", () => {
     const s = await running();
     await s.store.ensureSchema(64);
     await s.store.createCollection({ name: "built-locally", description: "", model: "BAAI/bge-m3@0123abc", dimension: 64, provider: "local", provider_model: "BAAI/bge-m3@0123abc" });
-    for (const refused of [await s.call("search", { query: QUESTION }), await s.call("index_path", { collection: "built-locally", path: s.inbox })]) {
+    for (const refused of [await s.call("search", { ...alone(QUESTION) }), await s.call("index_path", { collection: "built-locally", path: s.inbox })]) {
       expect(refused.error).toMatchObject({ kind: "mismatch" });
       expect(refused.error.message).toContain("BAAI/bge-m3@0123abc");
       expect(refused.error.message).toContain("default: @cf/baai/bge-m3");
@@ -432,7 +435,7 @@ describe("the whole server on Workers AI alone", () => {
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const spent = workersAi({ "@cf/baai/bge-m3": SPENT });
     vi.stubGlobal("fetch", spent.handler);
-    const found = await s.call("search", { query: QUESTION });
+    const found = await s.call("search", { ...alone(QUESTION) });
     expect(found.error).toMatchObject({ kind: "provider", provider: "cloudflare", reason: "quota", status: 429 });
     expect(found.error.message).toContain("daily free allocation is spent");
     expect(JSON.stringify(found)).not.toContain("RAG_EMBED_URL");
@@ -446,14 +449,14 @@ describe("the whole server on Workers AI alone", () => {
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const spent = workersAi({ "@cf/baai/bge-reranker-base": SPENT });
     vi.stubGlobal("fetch", spent.handler);
-    const found = await s.call("search", { query: QUESTION, limit: 3 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 3 });
     expect(found.reranked).toBe(false);
     expect(found.results.length).toBeGreaterThan(0);
     expect(found.note).toMatch(/^the reranker failed \(.*daily free allocation is spent/u);
     expect(found.note).not.toContain("RAG_RERANK_URL");
     expect(spent.runs.map((r) => r.model)).toEqual(["@cf/baai/bge-m3", "@cf/baai/bge-reranker-base"]);
     // A search that asks for no rerank never calls it.
-    const plain = await s.call("search", { query: QUESTION, rerank: false });
+    const plain = await s.call("search", { ...alone(QUESTION), rerank: false });
     expect(plain.reranked).toBe(false);
     expect(plain.note).toBeUndefined();
   });
@@ -463,7 +466,7 @@ describe("the whole server on Workers AI alone", () => {
     await s.call("create_collection", { name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const runs = s.ai.runs.length;
-    const refused = await s.call("search", { query: QUESTION, local_inference: true });
+    const refused = await s.call("search", { ...alone(QUESTION), local_inference: true });
     expect(refused.error).toMatchObject({ kind: "input" });
     expect(refused.error.message).toContain("local_inference");
     expect(s.ai.runs.length).toBe(runs);
@@ -507,7 +510,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: false, serves: { model_id: "example/embed", model_sha: "rev1" } });
     const s = await running({ env: CONFIGURED, ai: both(workersAi(), local) });
     expect(await withCollection(s)).toMatchObject({ indexed: 3, embedding: { provider: "cloudflare" } });
-    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 2 });
     expect(found.error).toBeUndefined();
     expect(found.results[0]?.source).toMatch(/contract\.md$/u);
     expect(found.inference[0]).toMatchObject({ stage: "embed", provider: "cloudflare" });
@@ -516,7 +519,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const probes = (n: number) => s.ai.of("@cf/baai/bge-m3").filter((r) => (r.body["text"] as string[]).length === PROBE_TEXTS.length).length === n;
     expect(probes(0)).toBe(true);
     const asked = local.paths.length;
-    await s.call("search", { query: QUESTION, limit: 2 });
+    await s.call("search", { ...alone(QUESTION), limit: 2 });
     expect(local.paths.length).toBeGreaterThan(asked);
     expect(local.paths.every((p) => p === "/info" || p === "/embed")).toBe(true);
   });
@@ -525,7 +528,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: true, serves: { model_id: "example/embed", model_sha: "rev1" } });
     const s = await running({ env: CONFIGURED, ai: both(workersAi(), local) });
     await withCollection(s);
-    const found = await s.call("search", { query: QUESTION, limit: 1 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 1 });
     expect(found.inference[0]).toMatchObject({ provider: "cloudflare" });
     // The local endpoint embedded the probe texts and nothing else; the question went to Workers AI alone.
     const embeds = local.paths.filter((p) => p === "/embed");
@@ -540,7 +543,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     await s.store.createCollection({ name: "docs", description: "", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
     // Local collection, local endpoint up: its chunks are embedded there, and Workers AI is not asked.
     expect(await s.call("index_path", { collection: "docs", path: s.inbox })).toMatchObject({ indexed: 3, embedding: { provider: "local" } });
-    const found = await s.call("search", { query: QUESTION, collections: ["docs"], limit: 1 });
+    const found = await s.call("search", { ...alone(QUESTION), collections: ["docs"], limit: 1 });
     expect(found.error).toBeUndefined();
     expect(found.inference[0]).toMatchObject({ stage: "embed", provider: "local", fallback: { reason: "quota", status: 429 } });
   });
@@ -550,7 +553,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const s = await running({ env: CONFIGURED, ai: both(workersAi({ "@cf/baai/bge-m3": SPENT }), local) });
     await s.store.ensureSchema(64);
     await s.store.createCollection({ name: "docs", description: "", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
-    const found = await s.call("search", { query: QUESTION, collections: ["docs"], limit: 1 });
+    const found = await s.call("search", { ...alone(QUESTION), collections: ["docs"], limit: 1 });
     expect(found.error).toMatchObject({ kind: "mismatch" });
     expect(found.error.message).toContain("RAG_EMBED_IDENTITY");
   });
@@ -559,7 +562,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: true, serves: { model_id: "example/other", model_sha: "rev9" } });
     const s = await running({ env: CONFIGURED, ai: both(workersAi(), local) });
     await withCollection(s);
-    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 2 });
     expect(found.error).toBeUndefined();
     expect(found.inference[0]).toMatchObject({ stage: "embed", provider: "cloudflare" });
     expect(found.inference[0].fallback).toBeUndefined();
@@ -573,7 +576,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: true, hangs: true, serves: { model_id: "example/embed", model_sha: "rev1" } });
     const s = await running({ env: { ...CONFIGURED, RAG_QUERY_TIMEOUT_MS: "50" }, ai: both(workersAi(), local) });
     await withCollection(s);
-    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 2 });
     expect(found.error).toBeUndefined();
     expect(found.inference[0]).toMatchObject({ stage: "embed", provider: "cloudflare" });
     expect(found.inference[0].fallback).toBeUndefined();
@@ -583,7 +586,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: true, embedStatus: 503, serves: { model_id: "example/embed", model_sha: "rev1" } });
     const s = await running({ env: { RAG_EMBED_URL: LOCAL, RAG_QUERY_PROVIDER: "cloudflare" }, ai: both(workersAi(), local) });
     await withCollection(s);
-    const found = await s.call("search", { query: QUESTION, limit: 2 });
+    const found = await s.call("search", { ...alone(QUESTION), limit: 2 });
     expect(found.error).toMatchObject({ kind: "model", status: 503 });
     // Nothing was spent at Workers AI on a probe, and nothing answered the question.
     expect(s.ai.of("@cf/baai/bge-m3").filter((r) => (r.body["text"] as string[]).includes(QUESTION))).toHaveLength(0);
