@@ -7,7 +7,8 @@
  * - initialize (protocol 2025-11-25), tools/list, and live calls of the
  *   server's own tools (LIVE_STEPS: bnr reads today's EUR rate from BNR, ecb
  *   today's USD rate from the ECB; anaf-efactura runs each of its seven tools
- *   against ANAF's public services);
+ *   against ANAF's public services; trademarks searches USPTO for a common
+ *   word, through the shared pacer);
  * - the same through an SDK client of protocol 2026-07-28;
  * - a wrong host (421), a wrong path (404), a GET (405), an empty body (400),
  *   a body over the limit (413);
@@ -16,6 +17,14 @@
  *
  * It also times how long workerd takes to load the bundle and listen, against
  * an empty Worker, and how long the first initialize takes.
+ *
+ * A server whose worker.json binds Durable Objects runs with them (in memory),
+ * and one that paces an upstream (PACED) also runs as two isolates against a
+ * fake upstream on this machine, which notes when each request arrives: a
+ * burst of calls split between the isolates must reach it at least the gap
+ * apart with MCP_PACER bound, and does not without it (the check that the
+ * measure can fail). The same run times a call with the binding and without,
+ * whose difference is the pacer's round trip to its Durable Object.
  *
  *   npx tsx scripts/workers-smoke.ts [--dir <dir>] [server ...]
  *
@@ -27,7 +36,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +60,20 @@ export type LiveResult = {
   readonly data: unknown;
   /** The files attached to the answer. */
   readonly resources: readonly { readonly uri: string; readonly mimeType?: string; readonly text?: string; readonly blob?: string }[];
+};
+
+type Call = { readonly tool: string; readonly arguments: Readonly<Record<string, unknown>> };
+
+/** US first: what trademarks' search answers for the office it searched. */
+type OfficeSection = { readonly office?: string; readonly searched?: boolean; readonly found?: number };
+
+/**
+ * Servers that pace an upstream with a keyed pacer: the variable that points
+ * the server at that upstream, a call that makes exactly one request to it,
+ * and the pacer's gap.
+ */
+export const PACED: Readonly<Record<string, { readonly upstream: string; readonly call: Call; readonly gapMs: number }>> = {
+  trademarks: { upstream: "TRADEMARKS_USPTO_URL", call: { tool: "search_marks", arguments: { name: "Harbor", offices: ["US"] } }, gapMs: 1000 },
 };
 
 /**
@@ -77,6 +100,18 @@ export const LIVE_STEPS: Readonly<Record<string, readonly LiveStep[]>> = {
   bnr: [{ tool: "rate", sdk: true, arguments: () => ({ currency: "EUR" }), check: () => undefined }],
   ecb: [{ tool: "rate", sdk: true, arguments: () => ({ currency: "USD" }), check: () => undefined }],
   "anaf-efactura": ANAF_EFACTURA_STEPS,
+  trademarks: [
+    {
+      tool: "search_marks",
+      sdk: true,
+      arguments: () => ({ name: "Harbor", offices: ["US"] }),
+      // An office that could not be searched is an answer too, so the US must have been searched, and have found marks.
+      check: (result) => {
+        const offices = (result.data as { offices?: readonly OfficeSection[] } | undefined)?.offices ?? [];
+        return offices.some((o) => o.office === "US" && o.searched === true && (o.found ?? 0) > 0) ? undefined : `the US office was not searched, or found nothing: ${JSON.stringify(result.data).slice(0, 300)}`;
+      },
+    },
+  ],
 };
 
 /** Variables a server's Worker needs beyond the shared ones. */
@@ -112,27 +147,62 @@ export const liveResultOf = (result: ToolResult | undefined): LiveResult => {
 /** A Cap'n Proto string literal. */
 const capnpText = (value: string): string => JSON.stringify(value);
 
-/** workerd's configuration for one bundle on one loopback port, with its variables as text bindings. */
-export const workerdConfig = (module: string, config: Pick<WorkerConfig, "compatibility_date" | "compatibility_flags">, port: number, env: Readonly<Record<string, string>>): string =>
-  [
+/** How workerd runs a bundle: the isolates, the Durable Objects, and what the Worker's fetch may reach. */
+export type WorkerdOptions = {
+  /** Bind the Durable Object namespaces worker.json declares (true), or none, to see the Worker without them. */
+  readonly durableObjects?: boolean;
+  /** workerd's network allow list for the Worker's fetch: the internet, and `local` for a fake upstream on this machine. */
+  readonly allow?: readonly string[];
+};
+
+/**
+ * workerd's configuration for one bundle, served on each of `ports` by an
+ * isolate of its own (a service each), with its variables as text bindings.
+ * The first isolate holds the Durable Objects worker.json declares, in
+ * memory, and the others bind to that same namespace, as every isolate of a
+ * deployed Worker does.
+ */
+export const workerdConfig = (
+  module: string,
+  config: Pick<WorkerConfig, "compatibility_date" | "compatibility_flags" | "durable_objects">,
+  ports: number | readonly number[],
+  env: Readonly<Record<string, string>>,
+  { durableObjects = true, allow = ["public"] }: WorkerdOptions = {},
+): string => {
+  const listening = typeof ports === "number" ? [ports] : ports;
+  const objects = durableObjects ? (config.durable_objects ?? []) : [];
+  const classes = [...new Set(objects.map((binding) => binding.class_name))];
+  const texts = Object.entries(env).map(([name, text]) => `(name = ${capnpText(name)}, text = ${capnpText(text)})`);
+  const worker = (i: number): string[] => {
+    const namespaces = objects.map(
+      (binding) => `(name = ${capnpText(binding.name)}, durableObjectNamespace = ${i === 0 ? capnpText(binding.class_name) : `(className = ${capnpText(binding.class_name)}, serviceName = "main")`})`,
+    );
+    return [
+      `const ${i === 0 ? "worker" : `worker${i}`} :Workerd.Worker = (`,
+      `  modules = [ (name = ${capnpText(module)}, esModule = embed ${capnpText(module)}) ],`,
+      `  compatibilityDate = ${capnpText(config.compatibility_date)},`,
+      `  compatibilityFlags = [${config.compatibility_flags.map(capnpText).join(", ")}],`,
+      ...(i === 0 && classes.length > 0
+        ? [`  durableObjectNamespaces = [${classes.map((name) => `(className = ${capnpText(name)}, uniqueKey = ${capnpText(`smoke-${name}`)})`).join(", ")}],`, "  durableObjectStorage = (inMemory = void),"]
+        : []),
+      `  bindings = [${[...texts, ...namespaces].join(", ")}],`,
+      ");",
+    ];
+  };
+  const serviceOf = (i: number): string => (i === 0 ? "main" : `main${i}`);
+  return [
     'using Workerd = import "/workerd/workerd.capnp";',
     "const config :Workerd.Config = (",
     "  services = [",
-    "    (name = \"main\", worker = .worker),",
-    '    (name = "internet", network = (allow = ["public"], tlsOptions = (trustBrowserCas = true))),',
+    ...listening.map((_, i) => `    (name = ${capnpText(serviceOf(i))}, worker = .${i === 0 ? "worker" : `worker${i}`}),`),
+    `    (name = "internet", network = (allow = [${allow.map(capnpText).join(", ")}], tlsOptions = (trustBrowserCas = true))),`,
     "  ],",
-    `  sockets = [ (name = "http", address = ${capnpText(`127.0.0.1:${port}`)}, http = (), service = "main") ],`,
+    `  sockets = [ ${listening.map((port, i) => `(name = ${capnpText(`http${i === 0 ? "" : i}`)}, address = ${capnpText(`127.0.0.1:${port}`)}, http = (), service = ${capnpText(serviceOf(i))})`).join(", ")} ],`,
     ");",
-    "const worker :Workerd.Worker = (",
-    `  modules = [ (name = ${capnpText(module)}, esModule = embed ${capnpText(module)}) ],`,
-    `  compatibilityDate = ${capnpText(config.compatibility_date)},`,
-    `  compatibilityFlags = [${config.compatibility_flags.map(capnpText).join(", ")}],`,
-    `  bindings = [${Object.entries(env)
-      .map(([name, text]) => `(name = ${capnpText(name)}, text = ${capnpText(text)})`)
-      .join(", ")}],`,
-    ");",
+    ...listening.flatMap((_, i) => worker(i)),
     "",
   ].join("\n");
+};
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -322,8 +392,98 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
   return { lines, ok: state.ok, initializeMs };
 };
 
+/** A fake upstream on this machine: when each request reached it, and an empty JSON object for an answer. */
+const fakeUpstream = async (): Promise<{ readonly url: string; readonly arrivals: number[]; readonly close: () => Promise<void> }> => {
+  const arrivals: number[] = [];
+  const server = createHttpServer((req, res) => {
+    arrivals.push(performance.now());
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (typeof address !== "object" || address === null) throw new Error("the fake upstream has no port");
+  return { url: `http://127.0.0.1:${address.port}/`, arrivals, close: () => new Promise((resolve) => server.close(() => resolve())) };
+};
+
+const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+};
+
+/** How many calls the burst makes, split between the two isolates, and how many are timed one by one. */
+export const BURST_CALLS = 6;
+const TIMED_CALLS = 5;
+
+/**
+ * One paced server as two isolates against a fake upstream: a burst of
+ * BURST_CALLS calls, half on each isolate, all at once, and the gaps between
+ * their arrivals at the upstream; then TIMED_CALLS calls one by one, each
+ * well after the slot before it, so none waits, and how long each took.
+ */
+const pacedRun = async (server: string, source: string, config: WorkerConfig, bound: boolean) => {
+  const spec = PACED[server];
+  if (spec === undefined) throw new Error(`${server} paces no upstream`);
+  const upstream = await fakeUpstream();
+  const dir = mkdtempSync(join(tmpdir(), "workers-paced-"));
+  copyFileSync(source, join(dir, config.main_module));
+  const ports = [await freePort(), await freePort()] as const;
+  const env = { ...smokeEnv(server), MCP_HTTP_RATE: "100/100", [spec.upstream]: upstream.url };
+  writeFileSync(join(dir, "config.capnp"), workerdConfig(config.main_module, config, ports, env, { durableObjects: bound, allow: ["public", "local"] }));
+  const run = await startWorkerd(dir, ports[0]);
+  try {
+    const call = (port: number, from: string, id: number): Promise<Answer> =>
+      send(port, { path: `/${server}`, from, body: rpc(id, "tools/call", { name: spec.call.tool, arguments: spec.call.arguments }) });
+    await Promise.all(Array.from({ length: BURST_CALLS }, (_, i) => call(ports[i % 2] ?? ports[0], `192.0.2.${30 + i}`, 10 + i)));
+    const arrived = [...upstream.arrivals].sort((a, b) => a - b);
+    const spacings = arrived.slice(1).map((at, i) => at - (arrived[i] ?? at));
+    const latencies: number[] = [];
+    for (let i = 0; i < TIMED_CALLS; i++) {
+      await new Promise((resolve) => setTimeout(resolve, spec.gapMs + 150));
+      const started = performance.now();
+      await call(ports[1], "192.0.2.40", 20 + i);
+      latencies.push(performance.now() - started);
+    }
+    return { arrivals: arrived.length, spacings, latencyMs: median(latencies), log: run.log.join("") };
+  } finally {
+    run.child.kill();
+    await upstream.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+/** The shared pacer's checks for one paced server: lines, and whether every one passed. */
+const pacedChecks = async (server: string, source: string, config: WorkerConfig): Promise<{ readonly lines: readonly string[]; readonly ok: boolean }> => {
+  const spec = PACED[server];
+  if (spec === undefined) return { lines: [], ok: true };
+  const lines: string[] = [];
+  const state = { ok: true };
+  const check = (passed: boolean, line: string): void => {
+    lines.push(`${passed ? "ok  " : "FAIL"} ${line}`);
+    if (!passed) state.ok = false;
+  };
+  const ms = (values: readonly number[]): string => values.map((v) => v.toFixed(0)).join(", ");
+  const shared = await pacedRun(server, source, config, true);
+  // Timers fire to the millisecond, and the upstream notes arrival a little after the call leaves: a few ms short of the gap is the clocks, not the pacer.
+  check(
+    shared.arrivals === BURST_CALLS && Math.min(...shared.spacings) >= spec.gapMs - 15 && shared.log.includes("paced across every isolate through MCP_PACER"),
+    `with MCP_PACER, ${BURST_CALLS} calls at once from 2 isolates reached the upstream ${ms(shared.spacings)} ms apart (gap ${spec.gapMs} ms)`,
+  );
+  const alone = await pacedRun(server, source, { ...config, durable_objects: [] }, false);
+  check(
+    alone.arrivals === BURST_CALLS && Math.min(...alone.spacings) < spec.gapMs / 2 && alone.log.includes("MCP_PACER is not bound"),
+    `without it, each isolate paced alone: ${ms(alone.spacings)} ms apart`,
+  );
+  lines.push(`     a call with a free slot: ${shared.latencyMs.toFixed(1)} ms through MCP_PACER, ${alone.latencyMs.toFixed(1)} ms without (median of ${TIMED_CALLS}; the Durable Object's round trip in workerd is the difference)`);
+  return { lines, ok: state.ok };
+};
+
 /** How long workerd takes to listen with this module, in a fresh folder. */
-const timed = async (module: string, source: string, config: Pick<WorkerConfig, "compatibility_date" | "compatibility_flags">, env: Readonly<Record<string, string>>) => {
+const timed = async (module: string, source: string, config: Pick<WorkerConfig, "compatibility_date" | "compatibility_flags" | "durable_objects">, env: Readonly<Record<string, string>>) => {
   const dir = mkdtempSync(join(tmpdir(), "workers-smoke-"));
   copyFileSync(source, join(dir, module));
   const port = await freePort();
@@ -348,14 +508,18 @@ const main = async (): Promise<void> => {
       const bundle = join(dir, `${server}.mjs`);
       if (!existsSync(bundle)) throw new Error(`no ${bundle}`);
       const config = JSON.parse(readFileSync(join(dir, `${server}.json`), "utf8")) as WorkerConfig;
-      const baseline = await timed("empty.mjs", join(empty, "empty.mjs"), config, {});
+      const baseline = await timed("empty.mjs", join(empty, "empty.mjs"), { compatibility_date: config.compatibility_date, compatibility_flags: config.compatibility_flags }, {});
       baseline.child.kill();
       const run = await timed(config.main_module, bundle, config, smokeEnv(server));
       try {
         const result = await smoke(server, run.port);
-        console.log(`${server} in workerd (${config.compatibility_date}, ${config.compatibility_flags.join(" ")}): listening after ${run.startupMs.toFixed(0)} ms, an empty Worker after ${baseline.startupMs.toFixed(0)} ms`);
-        for (const line of result.lines) console.log(`  ${line}`);
-        if (!result.ok) {
+        const paced = await pacedChecks(server, bundle, config);
+        const objects = (config.durable_objects ?? []).map((binding) => `${binding.name} = ${binding.class_name}`).join(", ");
+        console.log(
+          `${server} in workerd (${config.compatibility_date}, ${config.compatibility_flags.join(" ")}${objects ? `; Durable Objects ${objects}` : ""}): listening after ${run.startupMs.toFixed(0)} ms, an empty Worker after ${baseline.startupMs.toFixed(0)} ms`,
+        );
+        for (const line of [...result.lines, ...paced.lines]) console.log(`  ${line}`);
+        if (!result.ok || !paced.ok) {
           failed.push(server);
           console.log(run.log.join(""));
         }

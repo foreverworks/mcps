@@ -180,7 +180,8 @@ anything but `POST`, a 429 with `Retry-After`, a 400 or 413 for the body, a
 504 out of time) and the same audit lines, from the same code. A server that
 has a Worker build has a `src/worker.ts`, which is
 `export default serveWorker({ ... })` from `@foreverworks/mcp-kit/worker`
-with the options its Node entry gives `serve`; bnr, ecb and anaf-efactura have one.
+with the options its Node entry gives `serve`; bnr, ecb, anaf-efactura and
+trademarks (its `search` toolset) have one.
 
 Each server's Worker is one ES module, built by `scripts/workers.ts` with
 esbuild and published by this repository's CI as a GitHub prerelease tagged
@@ -193,7 +194,10 @@ server:
   from the server's package when it was built.
 - `<server>.json`, the Worker's settings, which a deployment reads instead of
   repeating them: `main_module` (the module's name),
-  `compatibility_date` and `compatibility_flags`.
+  `compatibility_date` and `compatibility_flags`, and for a server that paces
+  an upstream, `durable_objects`: each Durable Object namespace binding the
+  Worker takes, as its `name` and the `class_name` the module exports for it
+  ([below](#pacing-an-upstream-across-isolates)).
 - `SHA256SUMS`, the digest of each, as `sha256sum` writes them.
 
 Build the same thing from a checkout with
@@ -296,6 +300,62 @@ What differs from Node, all of it the runtime's:
   message that says why can be worded differently.
 - **Startup work happens once per isolate**, and Workers start isolates as
   traffic needs them, so a cold request also pays for the module to load.
+
+##### Pacing an upstream across isolates
+
+Some servers hold an upstream to a pace its operator asks for: trademarks
+sends USPTO's search one request a second. On Node that pacer is one queue in
+one process. A Worker runs in many isolates at once, each with a queue of its
+own, and Cloudflare's Rate Limiting bindings count too loosely to hold an
+upstream to one call a second. So a Worker whose `<server>.json` lists
+`durable_objects` paces through a Durable Object when it has the binding:
+
+| Binding | Type | Class |
+|---|---|---|
+| `MCP_PACER` | Durable Object namespace | `UpstreamPacer`, exported by the server's module |
+
+Each upstream gets one object, named after it. Every isolate asks it for a
+slot before a call; it hands slots out in the order it is asked, the pacer's
+gap apart, and the isolate waits for its slot, so calls start the gap apart
+across the whole Worker. A call whose slot would come after its deadline (the
+server's timeout for that request), or behind 64 others, is refused before it
+is sent, as a timed-out request, which is what the same call meets on Node
+when it waits that long. The object keeps one number in memory, when its next
+slot opens, and stores nothing. Asking costs a round trip to the object per
+call, a few milliseconds where it runs near the isolate. Unlike the Node
+pacer, it spaces the starts of calls and does not wait for the one before to
+end. Without the binding, each isolate paces its own calls, and its first
+request logs that it does.
+
+The class needs a migration that creates it, once, in the Worker that exports
+it. It stores nothing, so the SQLite backend, which every plan has, is the
+one to name. With OpenTofu, in the version above:
+
+```hcl
+  bindings = [
+    # ... the variables and rate limits
+    { type = "durable_object_namespace", name = "MCP_PACER", class_name = "UpstreamPacer" },
+  ]
+  migrations = {
+    new_tag            = "v1"
+    new_sqlite_classes = ["UpstreamPacer"]
+  }
+```
+
+`cloudflare_workers_script` takes the same `bindings` entry and `migrations`
+object. With wrangler:
+
+```jsonc
+{
+  "durable_objects": { "bindings": [{ "name": "MCP_PACER", "class_name": "UpstreamPacer" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UpstreamPacer"] }]
+}
+```
+
+`npx tsx scripts/workers-smoke.ts` runs a paced server as two isolates bound
+to one object, against an upstream of its own on the machine, and checks that
+a burst split between them reaches it the gap apart, and that without the
+binding it does not.
 
 #### Sign-in with OAuth, for remote connectors
 

@@ -19,7 +19,10 @@
  * The worker config is the server's `worker.json`, published as it is:
  * `main_module` (the bundle's name), `compatibility_date` and
  * `compatibility_flags`, which a deployment (OpenTofu's cloudflare_worker,
- * or wrangler) reads instead of repeating them. The date may be no later than
+ * or wrangler) reads instead of repeating them, and, for a server that paces
+ * an upstream, `durable_objects`: each Durable Object namespace binding the
+ * Worker takes, by its `name` and the `class_name` the module exports for it
+ * (the build checks that it does). The date may be no later than
  * the pinned workerd supports, which is the date the smoke runs at
  * (scripts/workers-smoke.ts).
  */
@@ -35,8 +38,34 @@ import { build } from "esbuild";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** What a server's worker.json holds: the three settings a deployment of the bundle needs. */
-export type WorkerConfig = { readonly main_module: string; readonly compatibility_date: string; readonly compatibility_flags: readonly string[] };
+/** A Durable Object namespace binding the Worker takes: its name in `env`, and the class the module exports for it. */
+export type DurableObjectBinding = { readonly name: string; readonly class_name: string };
+
+/** What a server's worker.json holds: the settings a deployment of the bundle needs. */
+export type WorkerConfig = {
+  readonly main_module: string;
+  readonly compatibility_date: string;
+  readonly compatibility_flags: readonly string[];
+  readonly durable_objects?: readonly DurableObjectBinding[];
+};
+
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** worker.json's `durable_objects`, checked: a list of bindings, each a name and a class, with no name twice. */
+const durableObjectsOf = (server: string, raw: unknown): readonly DurableObjectBinding[] => {
+  const at = `servers/${server}/worker.json: durable_objects`;
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error(`${at} is not a list of bindings`);
+  const bindings = raw.map((entry: unknown, i): DurableObjectBinding => {
+    const binding = entry as Partial<Record<keyof DurableObjectBinding, unknown>> | null;
+    const keys = Object.keys(binding ?? {}).sort();
+    if (keys.join() !== "class_name,name") throw new Error(`${at}[${i}] has ${keys.join(", ") || "nothing"}: each holds exactly name and class_name`);
+    if (typeof binding?.name !== "string" || !IDENTIFIER.test(binding.name) || typeof binding.class_name !== "string" || !IDENTIFIER.test(binding.class_name)) throw new Error(`${at}[${i}]: name and class_name are identifiers`);
+    return { name: binding.name, class_name: binding.class_name };
+  });
+  const names = bindings.map((b) => b.name);
+  if (new Set(names).size !== names.length) throw new Error(`${at} binds a name twice`);
+  return bindings;
+};
 
 /** Node's modules a public server's bundle must not import: nothing it runs listens, spawns or opens a raw socket pool of its own. */
 export const FORBIDDEN_IMPORTS: readonly string[] = ["http", "https", "http2", "child_process", "worker_threads", "cluster"].flatMap((name) => [name, `node:${name}`]);
@@ -56,7 +85,10 @@ export const workerConfigOf = (server: string, raw: unknown, newest: string): Wo
   const config = raw as Partial<Record<keyof WorkerConfig, unknown>> | null;
   const keys = Object.keys(config ?? {}).sort();
   const wanted = ["compatibility_date", "compatibility_flags", "main_module"];
-  if (keys.join() !== wanted.join()) throw new Error(`servers/${server}/worker.json has ${keys.join(", ") || "nothing"}: it holds exactly ${wanted.join(", ")}`);
+  const optional = ["durable_objects"];
+  if (keys.filter((key) => !optional.includes(key)).join() !== wanted.join()) {
+    throw new Error(`servers/${server}/worker.json has ${keys.join(", ") || "nothing"}: it holds exactly ${wanted.join(", ")}, and ${optional.join(", ")} if the Worker takes any`);
+  }
   if (config?.main_module !== `${server}.mjs`) throw new Error(`servers/${server}/worker.json: main_module is ${String(config?.main_module)}, not ${server}.mjs`);
   const date = config.compatibility_date;
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`servers/${server}/worker.json: compatibility_date is not a date`);
@@ -64,7 +96,8 @@ export const workerConfigOf = (server: string, raw: unknown, newest: string): Wo
   const flags = config.compatibility_flags;
   if (!Array.isArray(flags) || !flags.every((flag) => typeof flag === "string" && /^[a-z0-9_]+$/.test(flag))) throw new Error(`servers/${server}/worker.json: compatibility_flags is not a list of flag names`);
   if (!flags.includes("nodejs_compat")) throw new Error(`servers/${server}/worker.json: compatibility_flags must include nodejs_compat (the Worker reads its variables from process.env)`);
-  return { main_module: config.main_module, compatibility_date: date, compatibility_flags: flags as readonly string[] };
+  const base = { main_module: config.main_module, compatibility_date: date, compatibility_flags: flags as readonly string[] };
+  return config.durable_objects === undefined ? base : { ...base, durable_objects: durableObjectsOf(server, config.durable_objects) };
 };
 
 /** The lines sha256sum prints for these files, in name order, so the file is the same for the same bytes. */
@@ -80,8 +113,11 @@ export const workerServers = (): readonly string[] =>
     .filter((name) => existsSync(join(ROOT, "servers", name, "src", "worker.ts")))
     .sort();
 
-/** One server's bundle, its bytes, and what it imports from outside itself. */
-const bundle = async (server: string, outfile: string): Promise<{ readonly bytes: Uint8Array; readonly imports: readonly string[]; readonly packages: readonly string[] }> => {
+/** One server's bundle, its bytes, what it imports from outside itself, and what it exports. */
+const bundle = async (
+  server: string,
+  outfile: string,
+): Promise<{ readonly bytes: Uint8Array; readonly imports: readonly string[]; readonly packages: readonly string[]; readonly exports: readonly string[] }> => {
   const result = await build({
     absWorkingDir: ROOT,
     entryPoints: [`servers/${server}/src/worker.ts`],
@@ -103,7 +139,7 @@ const bundle = async (server: string, outfile: string): Promise<{ readonly bytes
   const output = Object.values(result.metafile.outputs)[0];
   const imports = [...new Set((output?.imports ?? []).filter((i) => i.external).map((i) => i.path))].sort();
   const packages = [...new Set(Object.keys(output?.inputs ?? {}).flatMap((input) => /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(input)?.[1] ?? []))].sort();
-  return { bytes: readFileSync(outfile), imports, packages };
+  return { bytes: readFileSync(outfile), imports, packages, exports: [...(output?.exports ?? [])].sort() };
 };
 
 const main = async (): Promise<void> => {
@@ -125,8 +161,10 @@ const main = async (): Promise<void> => {
   try {
     for (const server of servers) {
       const configText = readFileSync(join(ROOT, "servers", server, "worker.json"));
-      workerConfigOf(server, JSON.parse(configText.toString("utf8")) as unknown, newest);
+      const config = workerConfigOf(server, JSON.parse(configText.toString("utf8")) as unknown, newest);
       const built = await bundle(server, join(out, `${server}.mjs`));
+      const missing = (config.durable_objects ?? []).filter((binding) => !built.exports.includes(binding.class_name));
+      if (missing.length > 0) throw new Error(`${server}: worker.json binds ${missing.map((b) => `${b.name} to the class ${b.class_name}`).join(", ")}, which the Worker module does not export`);
       const forbidden = built.imports.filter((path) => FORBIDDEN_IMPORTS.includes(path));
       const carried = built.packages.filter((name) => FORBIDDEN_PACKAGES.includes(name));
       if (forbidden.length > 0 || carried.length > 0) throw new Error(`${server}: the Worker bundle imports ${[...forbidden, ...carried].join(", ")}, which a public server on Workers must not run`);
@@ -137,7 +175,7 @@ const main = async (): Promise<void> => {
       assets.set(`${server}.mjs`, built.bytes);
       assets.set(`${server}.json`, configText);
       const gzip = gzipSync(built.bytes, { level: 9 }).length;
-      console.log(`${server}: ${server}.mjs ${built.bytes.length} bytes, ${gzip} gzip; imports ${built.imports.join(" ") || "nothing"}`);
+      console.log(`${server}: ${server}.mjs ${built.bytes.length} bytes, ${gzip} gzip; imports ${built.imports.join(" ") || "nothing"}; exports ${built.exports.join(" ")}`);
     }
   } finally {
     rmSync(again, { recursive: true, force: true });

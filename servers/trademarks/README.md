@@ -116,6 +116,17 @@ its own on a shared host; [docs/configuration.md](../../docs/configuration.md#a-
 It searches the US, and a search that names the EU says plainly that it was not
 searched and why. Add `TRADEMARKS_SOURCES=uspto` to leave the EU source out too.
 
+That server also runs as a Cloudflare Worker, with no machine of your own:
+deploy `trademarks.mjs` and its settings `trademarks.json` from one of this
+repository's `workers-*` releases, pinned by the digest in its `SHA256SUMS`.
+It serves `TRADEMARKS_TOOLSETS=search` on `TRADEMARKS_SOURCES=uspto` unless
+you set them, and searches the EU only with `EUIPO_CLIENT_ID` and
+`EUIPO_CLIENT_SECRET` set as the Worker's secrets (a Worker has no files).
+Bind `MCP_PACER` so that USPTO still gets one request a second from the whole
+Worker rather than from each of its isolates:
+[A public server on Cloudflare Workers](../../docs/configuration.md#a-public-server-on-cloudflare-workers)
+has the variables, the rate limits and the pacer's binding.
+
 What each tool needs:
 
 | Tools | Office | Needs |

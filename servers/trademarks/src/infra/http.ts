@@ -10,7 +10,9 @@ import { driftError, fail, inputError } from "../domain/errors.js";
  *
  * Both registers are public services run by public offices for people, so
  * the pace is set well under anything that could read as load: one request at
- * a time per source, `gapMs` apart, across every session the process serves.
+ * a time per source, `gapMs` apart, across every session the process serves,
+ * and on a Cloudflare Worker with the kit's MCP_PACER binding, across every
+ * isolate (the pacer's key is the source).
  * A name check costs one request per office.
  */
 export const USER_AGENT = "mcps-trademarks/1.0 (+https://github.com/foreverworks/mcps)";
@@ -21,6 +23,12 @@ export type RegisterHttpPolicy = {
   /** Who is on the other end, in the kit's messages. */
   readonly service: string;
   readonly gapMs: number;
+  /**
+   * The pacer's key, which pacers of one upstream share across a Worker's
+   * isolates (the kit's makePacer); `source` when unset. Two pacers of one
+   * source at different gaps need two keys.
+   */
+  readonly paceKey?: string;
   readonly auth?: HttpAuth;
   /**
    * What a 401/403 after `auth` means: EUIPO issued a token, so the API's refusal is the product
@@ -66,8 +74,12 @@ const failureFor =
     }
   };
 
+/** A search answers in about a second; twenty is a hung connection. */
+const TIMEOUT_MS = 20_000;
+
 export const makeRegisterHttp = (policy: RegisterHttpPolicy, { fetch: injected, ...options }: RegisterHttpOptions = {}): HttpRequest => {
-  const pace = makePacer(policy.gapMs, options.sleep === undefined ? {} : { sleep: options.sleep });
+  // The deadline of a turn is the request's timeout, which on Node runs while the call queues.
+  const pace = makePacer(policy.gapMs, { key: policy.paceKey ?? policy.source, maxWaitMs: options.timeoutMs ?? TIMEOUT_MS, ...(options.sleep === undefined ? {} : { sleep: options.sleep }) });
   const send: typeof fetch = injected ?? liveFetch;
   return makeHttp({
     service: policy.service,
@@ -75,8 +87,7 @@ export const makeRegisterHttp = (policy: RegisterHttpPolicy, { fetch: injected, 
     isRetryable: (status) => status === 429 || status >= 500,
     fail: failureFor(policy),
     attempts: 3,
-    // A search answers in about a second; twenty is a hung connection.
-    timeoutMs: 20_000,
+    timeoutMs: TIMEOUT_MS,
     headers: { "user-agent": USER_AGENT, accept: "application/json", ...policy.headers },
     fetch: (input, init) => pace(() => send(input, init)),
     ...options,

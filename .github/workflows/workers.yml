@@ -96,7 +96,7 @@ jobs:
               fi
             fi
             gh release create "$tag" --draft --prerelease --target "$SHA" --title "$tag" \
-              --notes "The Cloudflare Worker of each public server, built from ${SHA}: \`<server>.mjs\` is the module, \`<server>.json\` its main_module, compatibility_date and compatibility_flags. Pin each file by its digest in SHA256SUMS; docs/configuration.md (A public server on Cloudflare Workers) says how to deploy them."
+              --notes "The Cloudflare Worker of each public server, built from ${SHA}: \`<server>.mjs\` is the module, \`<server>.json\` its main_module, compatibility_date and compatibility_flags, and the Durable Object bindings it takes, if any. Pin each file by its digest in SHA256SUMS; docs/configuration.md (A public server on Cloudflare Workers) says how to deploy them."
           else
             echo "$tag is a draft from an earlier run: finishing it"
           fi

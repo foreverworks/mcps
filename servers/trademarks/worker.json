@@ -1,0 +1,6 @@
+{
+  "main_module": "trademarks.mjs",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": [{ "name": "MCP_PACER", "class_name": "UpstreamPacer" }]
+}

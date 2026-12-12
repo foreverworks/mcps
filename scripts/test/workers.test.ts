@@ -21,6 +21,16 @@ describe("the Worker build", () => {
     expect(() => workerConfigOf("bnr", { ...CONFIG, name: "bnr" }, "2026-12-10")).toThrow(/holds exactly compatibility_date, compatibility_flags, main_module/);
   });
 
+  it("takes the Durable Object bindings a Worker declares, each a name and the class its module exports", () => {
+    const paced = { ...CONFIG, durable_objects: [{ name: "MCP_PACER", class_name: "UpstreamPacer" }] };
+    expect(workerConfigOf("bnr", paced, "2026-12-10")).toEqual(paced);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, durable_objects: [] }, "2026-12-10")).toThrow(/durable_objects is not a list of bindings/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, durable_objects: [{ name: "MCP_PACER" }] }, "2026-12-10")).toThrow(/holds exactly name and class_name/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, durable_objects: [{ name: "MCP PACER", class_name: "UpstreamPacer" }] }, "2026-12-10")).toThrow(/are identifiers/);
+    const twice = { name: "MCP_PACER", class_name: "UpstreamPacer" };
+    expect(() => workerConfigOf("bnr", { ...CONFIG, durable_objects: [twice, twice] }, "2026-12-10")).toThrow(/binds a name twice/);
+  });
+
   it("finds every server with a Worker entry, each with a worker.json that passes", () => {
     const servers = workerServers();
     expect(servers).toEqual(expect.arrayContaining(["anaf-efactura", "bnr", "ecb"]));
@@ -54,5 +64,18 @@ describe("the Worker build", () => {
     expect(config).toContain('compatibilityFlags = ["nodejs_compat"]');
     expect(config).toContain('bindings = [(name = "MCP_HTTP_PATH", text = "/bnr")]');
     expect(config).toContain('address = "127.0.0.1:18000"');
+    expect(config).not.toContain("durableObject");
+  });
+
+  it("runs a paced Worker as isolates that share one Durable Object namespace, held in memory by the first", () => {
+    const paced = { ...CONFIG, durable_objects: [{ name: "MCP_PACER", class_name: "UpstreamPacer" }] };
+    const config = workerdConfig("bnr.mjs", paced, [18_000, 18_001], {}, { allow: ["public", "local"] });
+    expect(config).toContain('durableObjectNamespaces = [(className = "UpstreamPacer", uniqueKey = "smoke-UpstreamPacer")]');
+    expect(config).toContain("durableObjectStorage = (inMemory = void)");
+    expect(config).toContain('(name = "MCP_PACER", durableObjectNamespace = "UpstreamPacer")');
+    expect(config).toContain('(name = "MCP_PACER", durableObjectNamespace = (className = "UpstreamPacer", serviceName = "main"))');
+    expect(config).toContain('(name = "http1", address = "127.0.0.1:18001", http = (), service = "main1")');
+    expect(config).toContain('allow = ["public", "local"]');
+    expect(workerdConfig("bnr.mjs", paced, 18_000, {}, { durableObjects: false })).not.toContain("durableObject");
   });
 });

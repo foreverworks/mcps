@@ -1,6 +1,6 @@
 import { once } from "@foreverworks/mcp-kit";
 
-import type { Deps, RecordsPort, RegisterPort } from "./app/ports.js";
+import type { Deps, OutboxPort, RecordsPort, RegisterPort } from "./app/ports.js";
 import { makeEuipoRegister } from "./infra/euipo.js";
 import { makeEuipoAuth } from "./infra/euipo/auth.js";
 import { environmentOf, EUIPO_ENDPOINTS, loadEuipoCredentials, SOURCE as EUIPO } from "./infra/euipo/credentials.js";
@@ -32,9 +32,11 @@ const enabledSources = (env: NodeJS.ProcessEnv): ReadonlySet<string> => {
  * The composition root: the only module naming both a port and what
  * implements it. Credentials are read on the first call that needs them and
  * kept; a failed read is retried on the next call, so the server starts (and
- * lists its tools, and searches the US) without any.
+ * lists its tools, and searches the US) without any. `outbox` takes the place
+ * of the folder download_mark_documents writes to, for a runtime with no
+ * files (worker.ts), where nothing works out where that folder would be.
  */
-export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: RegisterHttpOptions = {}): Deps => {
+export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: RegisterHttpOptions = {}, outbox?: OutboxPort): Deps => {
   const enabled = enabledSources(env);
   const registers: RegisterPort[] = [];
 
@@ -71,9 +73,9 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: Registe
     const tsdr = { source: TSDR, service: "USPTO TSDR", badRequest: "input" as const, auth, authRefusal: "auth" as const };
     // 60 reads a minute per key, and 4 document bundles: paced under both. A bundle of an old file runs to megabytes.
     const http = makeRegisterHttp({ ...tsdr, gapMs: 1000 }, options);
-    const documents = makeRegisterHttp({ ...tsdr, gapMs: 15_000 }, { timeoutMs: 120_000, ...options });
+    const documents = makeRegisterHttp({ ...tsdr, gapMs: 15_000, paceKey: `${TSDR}-documents` }, { timeoutMs: 120_000, ...options });
     records.push(makeTsdrRecords(http, documents, env["TRADEMARKS_TSDR_URL"]?.trim() || TSDR_BASE));
   }
 
-  return { registers, records, outbox: makeOutbox(env), now: Date.now };
+  return { registers, records, outbox: outbox ?? makeOutbox(env), now: Date.now };
 };
