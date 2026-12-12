@@ -42,6 +42,9 @@ export type ParsedImport =
 
 const bad = (line: number, message: string): ParsedImport => ({ ok: false, line, message });
 
+/** Source and location are joined with newlines into a chunk id, and a name with a control character is no name. */
+const CONTROL = /[\u0000-\u001f\u007f]/u;
+
 const DOCUMENT_KEYS = new Set(["source", "sha256", "chunks"]);
 const CHUNK_KEYS = new Set(["location", "body", "vector", "embedding"]);
 
@@ -94,7 +97,8 @@ const parseChunk = (value: unknown, dimension: number): ImportedChunk | string =
   if (location.length > MAX_LOCATION_CHARS) return `"location" is over ${MAX_LOCATION_CHARS} characters`;
   if (typeof body !== "string" || body.trim() === "") return '"body" must be a string with some text in it';
   if (body.length > MAX_BODY_CHARS) return `"body" is over ${MAX_BODY_CHARS} characters`;
-  if (location.includes("\u0000") || body.includes("\u0000")) return "a NUL character cannot be stored";
+  if (CONTROL.test(location)) return '"location" holds a control character';
+  if (body.includes("\u0000")) return "a NUL character cannot be stored";
   const vector = vectorOf(value, dimension);
   return typeof vector === "string" ? vector : { location, body, vector };
 };
@@ -127,7 +131,8 @@ export const parseImport = (bytes: Uint8Array, dimension: number): ParsedImport 
     if (typeof source !== "string" || source.trim() === "") return bad(line, '"source" must be a non-empty string');
     if (source !== source.trim()) return bad(line, '"source" has white space at its start or end');
     if (source.startsWith("/")) return bad(line, `"source" ${JSON.stringify(source.slice(0, 60))} starts with /: that is a file under a root, which index_path owns; an imported source is a name such as https://example.org/doc#part-2`);
-    if (source.length > MAX_SOURCE_CHARS || source.includes("\u0000")) return bad(line, `"source" is over ${MAX_SOURCE_CHARS} characters or holds a NUL character`);
+    if (source.length > MAX_SOURCE_CHARS) return bad(line, `"source" is over ${MAX_SOURCE_CHARS} characters`);
+    if (CONTROL.test(source)) return bad(line, '"source" holds a control character');
     const before = lines.get(source);
     if (before !== undefined) return bad(line, `source ${JSON.stringify(source.slice(0, 60))} is the one on line ${before}: each source once per file`);
     lines.set(source, line);

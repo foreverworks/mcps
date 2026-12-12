@@ -152,7 +152,7 @@
   {
     "name": "import_chunks",
     "title": "Import chunks with their embeddings",
-    "description": "Store text chunks together with embeddings computed elsewhere, so nothing is embedded here: for a dataset published with its vectors, where index_path would embed every text again. The file is JSONL (UTF-8), one document per line: {\"source\": \"https://example.org/doc#part-2\", \"sha256\": \"<hex>\" (optional), \"chunks\": [{\"location\": \"Part 2\", \"body\": \"the text\", \"vector\": \"<base64 of the vector as little-endian float32>\"} or {\"location\", \"body\", \"embedding\": [numbers]}]}. A source is a name that never starts with / (a path under a folder is index_path's), once per file; a chunk has some text and a vector of exactly the collection's dimension, all finite and normalised (L2 norm 0.98 to 1.02). Every line is checked before anything is written, at most 50000 documents, and the first line that is wrong is named. model must equal the collection's model exactly, as list_collections shows it (the model's name and revision): a search embeds the question with the collection's own query model, so imported vectors must come from that same model, with the same pooling and normalisation, or they are never found. A document whose sha256 is unchanged is passed over (without one, it is the hash of its chunks' locations and texts), and a changed one keeps the vectors of the chunks whose text and place did not change. prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source as written. No embedding provider is used and nothing is spent.",
+    "description": "Store text chunks together with embeddings computed elsewhere, so nothing is embedded here: for a dataset published with its vectors, where index_path would embed every text again. The file is JSONL (UTF-8), one document per line: {\"source\": \"https://example.org/doc#part-2\", \"sha256\": \"<hex>\" (optional), \"chunks\": [{\"location\": \"Part 2\", \"body\": \"the text\", \"vector\": \"<base64 of the vector as little-endian float32>\"} or {\"location\", \"body\", \"embedding\": [numbers]}]}. A source is a name that never starts with / (a path under a folder is index_path's), once per file; a chunk has some text and a vector of exactly the collection's dimension, all finite and normalised (L2 norm 0.98 to 1.02). Every line is checked before anything is written, at most 50000 documents, and the first line that is wrong is named. model must equal the collection's model exactly, as list_collections shows it (the model's name and revision): a search embeds the question with the collection's own query model, so imported vectors must come from that same model, with the same pooling and normalisation, or they are never found. A document whose sha256 is unchanged is passed over (without one, it is the hash of its chunks' locations and texts), and a changed one keeps the vectors of the chunks whose text and place did not change. force rewrites every document and every vector of the file, for vectors made again under the same model name. prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source exactly as written. No embedding provider is used and nothing is spent.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -188,6 +188,11 @@
           "minLength": 1,
           "maxLength": 200,
           "description": "The embedding model the vectors came from, exactly as the collection records it (model@revision, as list_collections shows). A different one is refused and nothing is written."
+        },
+        "force": {
+          "default": false,
+          "description": "Rewrite every document of the file even when its sha256 is unchanged, and give every chunk the file's vector, the ones already stored too. For vectors made again under the same model name, such as after a fixed pipeline.",
+          "type": "boolean"
         },
         "prune": {
           "default": false,
@@ -409,7 +414,7 @@
   {
     "name": "remove_source",
     "title": "Remove a source",
-    "description": "Remove one indexed file, or every indexed file under a folder, from a collection's index; or one imported document (import_chunks) by its source as written. The files themselves are not touched.",
+    "description": "Remove one indexed file, or every indexed file under a folder, from a collection's index; or one imported document (import_chunks) by its source exactly as written, which removes that source only. The files themselves are not touched.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -422,7 +427,7 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "The absolute path as list_sources shows it, or a folder above several; an imported document's source exactly as list_sources shows it. Not / itself: drop_collection removes everything."
+          "description": "The absolute path as list_sources shows it, or a folder above several; an imported document's source exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."
         }
       },
       "required": [

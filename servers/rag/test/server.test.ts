@@ -7,10 +7,11 @@ import { chmod, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { checkPolicy, connectInMemory, guard, idempotentWrites, McpServer } from "@foreverworks/mcp-kit";
+import { checkPolicy, connectInMemory, guard, idempotentWrites, inCall, McpServer } from "@foreverworks/mcp-kit";
 import { describe, expect, it } from "vitest";
 
 import { makeQueryInference } from "../src/app/inference.js";
+import { importChunks } from "../src/app/usecases/importing.js";
 import type { Deps, EmbeddingModel, RemoteEmbedder, RemoteReranker, Reranker, Store } from "../src/app/ports.js";
 import { asAppError, fail } from "../src/domain/errors.js";
 import { NO_USAGE, PROBE_TEXTS } from "../src/domain/provider.js";
@@ -1115,6 +1116,9 @@ describe("import_chunks", () => {
       ["both encodings", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "b", vector: "AAAA", embedding: [1] }] }), /exactly one of "vector"/u],
       ["neither encoding", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "b" }] }), /exactly one of "vector"/u],
       ["a source that is a path", doc("/srv/docs/a.md", guideChunks), /line 2: "source" "\/srv\/docs\/a.md" starts with \//u],
+      ["a source with a newline", doc("https://example.org/a\nb", guideChunks), /"source" holds a control character/u],
+      ["a source with a DEL", doc("https://example.org/a\u007fb", guideChunks), /"source" holds a control character/u],
+      ["a location with a tab", JSON.stringify({ source: SPEC, chunks: [{ location: "a\tb", body: "text", embedding: unit("garden path") }] }), /line 2: chunk 1: "location" holds a control character/u],
       ["an empty source", doc("", guideChunks), /"source" must be a non-empty string/u],
       ["a source with white space around it", doc(" https://example.org/a", guideChunks), /white space/u],
       ["the same source twice", doc(GUIDE, guideChunks), /line 2: source "https:\/\/example.org\/guide" is the one on line 1/u],
@@ -1217,6 +1221,53 @@ describe("import_chunks", () => {
     expect(await s.call("remove_source", { collection: "docs", path: SPEC })).toMatchObject({ documents_removed: 0 });
     expect((await s.call("list_sources", { collection: "docs", prefix: "https://" })).sources.map((x: { source: string }) => x.source)).toEqual([GUIDE]);
     expect(s.store.rows().some((r) => r.source === SPEC)).toBe(false);
+  });
+
+  it("removes an imported document by its exact source only, never what is under it or what starts like it", async () => {
+    const s = await ready();
+    const A = "https://example.org/docs/a";
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc(`${A}/b`, guideChunks), doc("https://example.org/docs/ab", guideChunks)]) });
+    expect(await s.call("remove_source", { collection: "docs", path: "https:" })).toMatchObject({ documents_removed: 0 });
+    expect(await s.call("remove_source", { collection: "docs", path: `${A}/` })).toMatchObject({ documents_removed: 0 });
+    expect(await s.call("remove_source", { collection: "docs", path: A })).toMatchObject({ documents_removed: 1 });
+    expect((await s.call("list_sources", { collection: "docs" })).sources.map((x: { source: string }) => x.source)).toEqual([`${A}/b`, "https://example.org/docs/ab"]);
+  });
+
+  describe("force", () => {
+    it("rewrites an unchanged document and gives every chunk the file's vector, the stored ones too", async () => {
+      const s = await ready();
+      const file = attach([doc(SPEC, specChunks)]);
+      await s.call("import_chunks", { collection: "docs", model: MODEL, file });
+      const remade = JSON.stringify({ source: SPEC, chunks: specChunks.map((c) => ({ location: c.location, body: c.body, embedding: unit("something else entirely") })) });
+      // Without force the document is passed over, and the stored vectors stay.
+      const plain = await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([remade]) });
+      expect(plain).toMatchObject({ unchanged: 1, imported: 0 });
+      expect(plain.rewritten).toBeUndefined();
+      expect(s.store.rows().find((r) => r.location === "Part 1")?.embedding.map((x) => Math.round(x * 1e4))).toEqual(unit(specChunks[0]?.body ?? "").map((x) => Math.round(x * 1e4)));
+      const forced = await s.call("import_chunks", { collection: "docs", model: MODEL, force: true, file: attach([remade]) });
+      expect(forced).toMatchObject({ documents: 1, imported: 1, unchanged: 0, added: 0, kept: 0, removed: 0, rewritten: 2 });
+      const want = unit("something else entirely").map((x) => Math.round(x * 1e4));
+      expect(s.store.rows().map((r) => r.embedding.map((x) => Math.round(x * 1e4)))).toEqual([want, want]);
+      expect(s.store.rows()).toHaveLength(2);
+    });
+  });
+
+  it("does not prune when the call is cancelled during its last document", async () => {
+    const s = await ready();
+    const A = "https://example.org/docs/a";
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc("https://example.org/docs/b", guideChunks)]) });
+    const abort = new AbortController();
+    const bytes = Buffer.from(`${doc(A, specChunks)}\n`);
+    const deps = {
+      store: { ...s.store, saveDocument: async (...args: Parameters<Store["saveDocument"]>) => { const saved = await s.store.saveDocument(...args); abort.abort(); return saved; } },
+      sources: { read: async () => ({ bytes, sha256: "0".repeat(64), size: bytes.length, name: "c.jsonl" }) },
+      now: () => new Date(),
+      localOnly: new Set<string>(),
+      models: () => [],
+    } as unknown as Deps;
+    const out = await inCall({ signal: abort.signal }, () => importChunks(deps, { collection: "docs", file: { path: "x" }, model: MODEL, force: false, prune: true, prefix: "https://example.org/docs/" }));
+    expect(out).toMatchObject({ imported: 1, pruned: 0, prune_skipped: "the call was cancelled", cancelled: true });
+    expect((await s.call("list_sources", { collection: "docs" })).total).toBe(2);
   });
 
   it("describes the file, the model check and the query model in the tool", async () => {

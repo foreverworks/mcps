@@ -153,12 +153,13 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "model must equal the collection's model exactly, as list_collections shows it (the model's name and revision): a search embeds the question with the collection's own query model, " +
         "so imported vectors must come from that same model, with the same pooling and normalisation, or they are never found. A document whose sha256 is unchanged is passed over " +
         "(without one, it is the hash of its chunks' locations and texts), and a changed one keeps the vectors of the chunks whose text and place did not change. " +
-        "prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. " +
-        "search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source as written. No embedding provider is used and nothing is spent.",
+        "force rewrites every document and every vector of the file, for vectors made again under the same model name. prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. " +
+        "search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source exactly as written. No embedding provider is used and nothing is spent.",
       inputSchema: {
         collection,
         file: fileArg("The JSONL file of documents and their chunks", deps.sources.read),
         model: z.string().trim().min(1).max(200).describe("The embedding model the vectors came from, exactly as the collection records it (model@revision, as list_collections shows). A different one is refused and nothing is written."),
+        force: z.boolean().default(false).describe("Rewrite every document of the file even when its sha256 is unchanged, and give every chunk the file's vector, the ones already stored too. For vectors made again under the same model name, such as after a fixed pipeline."),
         prune: z.boolean().default(false).describe("After a fully valid import, also remove the collection's documents whose source starts with prefix and is not in the file. Needs prefix."),
         prefix: z
           .string()
@@ -169,21 +170,21 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe(`For prune: the sources it may remove start with this (at least ${MIN_PREFIX_CHARS} characters, never starting with /, e.g. https://example.org/docs/). Sources outside it are never touched.`),
       },
     },
-    handled((a) => importChunks(deps, { collection: a.collection, file: fileSourceOf(a.file), model: a.model, prune: a.prune, prefix: a.prefix })),
+    handled((a) => importChunks(deps, { collection: a.collection, file: fileSourceOf(a.file), model: a.model, force: a.force, prune: a.prune, prefix: a.prefix })),
   );
 
   server.registerTool(
     "remove_source",
     {
       title: "Remove a source",
-      description: "Remove one indexed file, or every indexed file under a folder, from a collection's index; or one imported document (import_chunks) by its source as written. The files themselves are not touched.",
+      description: "Remove one indexed file, or every indexed file under a folder, from a collection's index; or one imported document (import_chunks) by its source exactly as written, which removes that source only. The files themselves are not touched.",
       inputSchema: {
         collection,
         path: z
           .string()
           .trim()
           .min(1)
-          .describe("The absolute path as list_sources shows it, or a folder above several; an imported document's source exactly as list_sources shows it. Not / itself: drop_collection removes everything."),
+          .describe("The absolute path as list_sources shows it, or a folder above several; an imported document's source exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."),
       },
     },
     handled((a) => removeSource(deps, a)),

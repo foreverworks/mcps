@@ -121,9 +121,9 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
       const bytes = Buffer.from(Object.entries(docs).map(([source, chunks]) => JSON.stringify({ source, chunks: chunks.map((c) => ({ location: "Part", body: c.body, embedding: vector(c.at) })) })).join("\n"));
       return { read: async () => ({ bytes, sha256: "0".repeat(64), size: bytes.length, name: "chunks.jsonl" }) };
     };
-    const run = (docs: Record<string, { body: string; at: number }[]>, extra: { prune: boolean; prefix?: string }) => {
+    const run = (docs: Record<string, { body: string; at: number }[]>, extra: { prune: boolean; prefix?: string; force?: boolean }) => {
       const deps = { store: store(), sources: file(docs), now: () => new Date(), localOnly: new Set<string>() } as unknown as Deps;
-      return importChunks(deps, { collection: "imports", file: { path: "x" }, model: MODEL, ...extra });
+      return importChunks(deps, { collection: "imports", file: { path: "x" }, model: MODEL, force: false, ...extra });
     };
     const A = "https://example.org/docs/a";
     const B = "https://example.org/docs/b";
@@ -139,5 +139,9 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
     expect(left.rows.map((r) => [r.source, r.kind, r.chunks])).toEqual([[A, "import", 2], [C, "import", 1]]);
     const [kept] = await store().nearest({ collections: ["imports"] }, vector(0), 1);
     expect((await store().chunks([{ collection: "imports", id: kept?.id ?? "" }]))[0]?.body).toBe("alpha text");
+    // force gives every chunk the file's vector, the stored one too.
+    const third = await run({ [A]: [{ body: "alpha text", at: 4 }, { body: "alpha more", at: 4 }] }, { prune: false, force: true });
+    expect(third).toMatchObject({ imported: 1, added: 0, kept: 0, rewritten: 2 });
+    expect((await store().nearest({ collections: ["imports"] }, vector(4), 5)).filter((h) => h.value > 0.99)).toHaveLength(2);
   });
 });

@@ -285,7 +285,7 @@ each call (see Confirmation in [docs/security.md](../../docs/security.md)).
 | `drop_collection` | write | Deletes a collection and everything indexed in it. The files are not touched. |
 | `index_path` | write | Indexes a file or a folder: text extracted (OCR for scanned pages and images), cut into chunks with stable ids and their page or heading, and only new chunks embedded; unchanged files are passed over and do not count toward `max_files`, so a second call goes on from the first. `prune` removes sources no longer in the folder. |
 | `import_chunks` | write | Stores chunks whose embeddings were computed elsewhere (a JSONL file, one document per line, vectors as base64 float32 or number arrays), so nothing is embedded here. The whole file is checked first and the first wrong line is named; `model` must equal the collection's model, and an unchanged document is passed over. `prune` with a `prefix` removes documents under it that the file no longer holds. |
-| `remove_source` | write | Removes one indexed file, or every one under a folder, or one imported document by its source. |
+| `remove_source` | write | Removes one indexed file, or every one under a folder, or one imported document by its exact source. |
 | `list_sources` | read | The indexed files of a collection, with sha256, size, pages and chunks. |
 | `search` | read | Hybrid search (vectors and full text, fused by reciprocal rank) reranked, optionally over several phrasings of the question merged; passages with source, location and scores. |
 | `expand` | read | The chunks around a search result, in order. |
@@ -401,7 +401,7 @@ it (`name@revision`); the vectors must come from that model, with the pooling
 and normalisation its own endpoint uses, because a search embeds the question
 with the collection's own query model and compares it with these vectors. The
 whole file is checked before anything is written, and the reply names the
-first wrong line: a source that is empty, repeated in the file or starts with
+first wrong line: a source that is empty, holds a control character, is repeated in the file or starts with
 `/` (that is a file under a root, which `index_path` owns, so an imported
 document is never read again, re-embedded or pruned by it); a chunk with no
 text; a vector of another length, with a value that is not finite, or whose L2
@@ -413,8 +413,13 @@ is unchanged is passed over; a changed one keeps the stored vector of every
 chunk whose text and place did not change. `prune: true` with a `prefix` of at
 least 8 characters (never starting with `/`) also removes the collection's
 documents under it that the file does not hold, once the whole file is valid.
-Search, `expand`, `similar` and `read_document` treat imported chunks as
-indexed ones, and `remove_source` removes an imported document by its source.
+`force: true` rewrites every document of the file even when its sha256 is
+unchanged, and gives every chunk the file's vector, those already stored
+included; use it when the vectors were made again under the same model name
+(a fixed pipeline, for example), which would otherwise be passed over as
+unchanged. Search, `expand`, `similar` and `read_document` treat imported
+chunks as indexed ones, and `remove_source` removes an imported document by
+its source exactly as written: that source only, nothing under it.
 
 ### Query inference at Workers AI
 

@@ -112,7 +112,7 @@ export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } =
       let added = 0;
       for (const c of list) {
         const at = chunks.findIndex((r) => r.collection === collection && r.id === c.id);
-        if (at >= 0) chunks[at] = { ...(chunks[at] as Row), ordinal: c.ordinal };
+        if (at >= 0) chunks[at] = { ...(chunks[at] as Row), ordinal: c.ordinal, ...(c.embedding === undefined ? {} : { embedding: c.embedding }) };
         else if (c.embedding !== undefined) {
           chunks.push({ collection, source: document.source, id: c.id, ordinal: c.ordinal, location: c.location, body: c.body, embedding: c.embedding });
           added += 1;

@@ -19,11 +19,12 @@ export type ImportArgs = {
   readonly collection: string;
   readonly file: FileSource;
   readonly model: string;
+  readonly force: boolean;
   readonly prune: boolean;
   readonly prefix?: string | undefined;
 };
 
-type Written = { readonly source: string; readonly chunks: number; readonly added: number; readonly kept: number; readonly removed: number };
+type Written = { readonly source: string; readonly chunks: number; readonly added: number; readonly kept: number; readonly removed: number; readonly rewritten?: number };
 
 const cancelled = (): boolean => callSignal()?.aborted === true;
 
@@ -47,14 +48,15 @@ const chunksOf = (document: ImportedDocument) => {
  * the kept ones meanwhile, the save is tried once more with those as new, so a
  * document is never stored without chunks it claims.
  */
-const saveOne = async (deps: Deps, collection: string, extraction: string, document: ImportedDocument): Promise<Written> => {
+const saveOne = async (deps: Deps, collection: string, extraction: string, document: ImportedDocument, force: boolean): Promise<Written> => {
   const chunks = chunksOf(document);
   const stored: DocumentToStore = { source: document.source, sha256: document.sha256, size: document.size, kind: "import", pages: undefined, extraction };
   let known = await deps.store.chunkIds(collection, document.source);
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const list: ChunkToStore[] = chunks.map(({ vector, ...c }) => ({ ...c, embedding: known.has(c.id) ? undefined : Array.from(vector) }));
+    // With force every chunk carries the file's vector, so the store overwrites the one it has.
+    const list: ChunkToStore[] = chunks.map(({ vector, ...c }) => ({ ...c, embedding: known.has(c.id) && !force ? undefined : Array.from(vector) }));
     const result = await deps.store.saveDocument(collection, stored, list);
-    if (result.saved) return { source: document.source, chunks: chunks.length, added: result.added, kept: result.kept, removed: result.removed };
+    if (result.saved) return { source: document.source, chunks: chunks.length, added: result.added, kept: result.kept, removed: result.removed, ...(force ? { rewritten: chunks.filter((c) => known.has(c.id)).length } : {}) };
     const missing = new Set(result.missing);
     known = new Set([...known].filter((id) => !missing.has(id)));
   }
@@ -113,10 +115,12 @@ export const importChunks = async (deps: Deps, args: ImportArgs) => {
     }
     if (i % 100 === 0) reportProgress(i, documents.length, document.source);
     const existing = await deps.store.document(collection.name, document.source);
-    if (existing !== undefined && existing.sha256 === document.sha256 && existing.extraction === extraction) unchanged.push(document.source);
-    else imported.push(await saveOne(deps, collection.name, extraction, document));
+    if (!args.force && existing !== undefined && existing.sha256 === document.sha256 && existing.extraction === extraction) unchanged.push(document.source);
+    else imported.push(await saveOne(deps, collection.name, extraction, document, args.force));
   }
 
+  // Cancelled during the last document: it was saved, but a prune would go on past the client's stop.
+  if (cancelled()) stopped = true;
   const pruneSkipped = !args.prune ? undefined : stopped ? "the call was cancelled" : undefined;
   let pruned: readonly string[] = [];
   if (args.prune && args.prefix !== undefined && pruneSkipped === undefined) {
@@ -134,6 +138,7 @@ export const importChunks = async (deps: Deps, args: ImportArgs) => {
     added: sum((w) => w.added),
     kept: sum((w) => w.kept),
     removed: sum((w) => w.removed),
+    ...(args.force ? { rewritten: sum((w) => w.rewritten ?? 0) } : {}),
     ...(args.prune ? { pruned: pruned.length, ...(pruneSkipped === undefined ? {} : { prune_skipped: pruneSkipped }) } : {}),
     seconds: Math.round((deps.now().getTime() - started) / 100) / 10,
     ...(stopped ? { cancelled: true } : {}),

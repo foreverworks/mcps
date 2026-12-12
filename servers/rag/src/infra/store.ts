@@ -494,15 +494,16 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         let added = 0;
         for (let i = 0; i < fresh.length; i += INSERT_BATCH) {
           const batch = fresh.slice(i, i + INSERT_BATCH);
-          const inserted = await query(
+          const inserted = await query<{ inserted: boolean }>(
             client,
             `INSERT INTO rag_chunk (collection, source, id, ordinal, location, body, embedding, fts)
              SELECT $1, $2, u.id, u.ordinal, u.location, u.body, u.embedding::vector, to_tsvector('simple', unaccent(u.body))
              FROM unnest($3::text[], $4::int[], $5::text[], $6::text[], $7::text[]) AS u(id, ordinal, location, body, embedding)
-             ON CONFLICT (collection, id) DO NOTHING`,
+             ON CONFLICT (collection, id) DO UPDATE SET embedding = EXCLUDED.embedding
+             RETURNING (xmax = 0) AS inserted`,
             [collection, document.source, batch.map((c) => c.id), batch.map((c) => c.ordinal), batch.map((c) => c.location), batch.map((c) => c.body), batch.map((c) => vectorText(c.embedding))],
           );
-          added += inserted.rowCount ?? 0;
+          added += inserted.rows.filter((r) => r.inserted).length;
         }
         return { saved: true, added, kept: keep.length, removed: removed.rowCount ?? 0 };
       }),
