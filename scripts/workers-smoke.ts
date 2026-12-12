@@ -496,7 +496,7 @@ const main = async (): Promise<void> => {
   const args = process.argv.slice(2);
   const dirAt = args.indexOf("--dir");
   const dir = dirAt >= 0 ? (args[dirAt + 1] ?? "workers") : "workers";
-  const named = args.filter((arg, i) => arg !== "--dir" && i !== dirAt + 1);
+  const named = args.filter((arg, i) => arg !== "--dir" && (dirAt < 0 || i !== dirAt + 1));
   const servers = named.length > 0 ? named : readdirSync(dir).filter((name) => name.endsWith(".mjs")).map((name) => name.slice(0, -".mjs".length)).sort();
   if (servers.length === 0) throw new Error(`no Worker bundle in ${dir}: run scripts/workers.ts first`);
 
