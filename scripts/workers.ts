@@ -95,6 +95,8 @@ const bundle = async (server: string, outfile: string): Promise<{ readonly bytes
     // Node's modules, as workerd provides them under nodejs_compat; and the runtime's own.
     external: ["node:*", "cloudflare:*", ...builtinModules],
     loader: { ".png": "binary" },
+    // A CommonJS dependency (proper-lockfile, graceful-fs) calls require("path"): esbuild's ESM shim cannot, workerd's node:module can.
+    banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
     metafile: true,
     logLevel: "warning",
   });

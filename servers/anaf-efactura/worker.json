@@ -1,0 +1,5 @@
+{
+  "main_module": "anaf-efactura.mjs",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"]
+}

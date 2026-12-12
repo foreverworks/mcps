@@ -193,6 +193,16 @@ MCP_HTTP_PUBLIC_HOSTS=mcp.example.com MCP_HTTP_PATH=/anaf-efactura \
 MCP_HTTP_CLIENT_IP_HEADER=cf-connecting-ip npx -y @foreverworks/mcp-anaf-efactura
 ```
 
+It also runs as a Cloudflare Worker, with no machine of your own: deploy
+`anaf-efactura.mjs` and its settings `anaf-efactura.json` from one of this
+repository's `workers-*` releases, pinned by the digest in its `SHA256SUMS`,
+with `ANAF_EFACTURA_TOOLSETS=registry,documents` among its variables. The
+Worker serves exactly the tools above, and does not start with any other
+toolset, or with the variable unset, which loads them all. It keeps no file
+and no state, so `ANAF_DOWNLOADS_DIR` has no use there and must stay unset.
+[A public server on Cloudflare Workers](../../docs/configuration.md#a-public-server-on-cloudflare-workers)
+has the other variables and the rate limits.
+
 ### Files in and out
 
 A document goes in byte for byte, never as text a model retyped (except on a server with no grant, which has no disk and takes the XML as text and answers its hash, [above](#serving-it-to-anyone)), because

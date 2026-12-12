@@ -12,11 +12,19 @@ export type SealTrust = {
   readonly organizationIdentifier: string;
 };
 
-const oneLine = (dn: string): string => dn.split("\n").join(", ");
+/**
+ * A distinguished name on one line. The Workers runtime (BoringSSL) does not name the organizationIdentifier
+ * attribute (OID 2.5.4.97) as Node (OpenSSL) does, so it is named here: the same text on both.
+ */
+export const oneLine = (dn: string): string =>
+  dn
+    .split("\n")
+    .map((line) => line.replace(/^2\.5\.4\.97=/, "organizationIdentifier="))
+    .join(", ");
 
 const describe = (certificate: X509Certificate): SealCertificate => {
   const subject = certificate.toLegacyObject().subject as Readonly<Record<string, string | readonly string[] | undefined>>;
-  const orgId = subject["organizationIdentifier"];
+  const orgId = subject["organizationIdentifier"] ?? subject["2.5.4.97"];
   return compact({
     subject: oneLine(certificate.subject),
     organizationIdentifier: typeof orgId === "string" ? orgId : undefined,

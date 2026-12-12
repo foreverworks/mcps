@@ -4,8 +4,10 @@
  * over HTTP as a client on the internet would, through the public host
  * `mcp.example.com`:
  *
- * - initialize (protocol 2025-11-25), tools/list, and a live call of the
- *   server's own tool (LIVE_CALLS: bnr reads today's EUR rate from BNR, ecb today's USD rate from the ECB);
+ * - initialize (protocol 2025-11-25), tools/list, and live calls of the
+ *   server's own tools (LIVE_STEPS: bnr reads today's EUR rate from BNR, ecb
+ *   today's USD rate from the ECB; anaf-efactura runs each of its seven tools
+ *   against ANAF's public services);
  * - the same through an SDK client of protocol 2026-07-28;
  * - a wrong host (421), a wrong path (404), a GET (405), an empty body (400),
  *   a body over the limit (413);
@@ -17,7 +19,7 @@
  *
  *   npx tsx scripts/workers-smoke.ts [--dir <dir>] [server ...]
  *
- * The live call reaches the server's upstream from this machine, and is tried
+ * The live calls reach the server's upstream from this machine, each tried
  * three times with a pause between before it counts as failed, so a blip at
  * the upstream does not fail a build and an outage does. Exits 1 on any check
  * that fails.
@@ -34,6 +36,7 @@ import { fileURLToPath } from "node:url";
 
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
+import { SMOKE_ENV as ANAF_EFACTURA_ENV, STEPS as ANAF_EFACTURA_STEPS } from "./workers-smoke-anaf-efactura.js";
 import type { WorkerConfig } from "./workers.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -42,11 +45,42 @@ const WORKERD = join(ROOT, "node_modules", ".bin", "workerd");
 const HOST = "mcp.example.com";
 const UNMETERED_TOKEN = "workers-smoke-unmetered-token";
 
-/** A call of each server's own tool that reads its live upstream, and what its answer must hold. */
-export const LIVE_CALLS: Readonly<Record<string, { readonly tool: string; readonly arguments: Readonly<Record<string, unknown>> }>> = {
-  bnr: { tool: "rate", arguments: { currency: "EUR" } },
-  ecb: { tool: "rate", arguments: { currency: "USD" } },
+/** What a live call answered, as a step's check reads it. */
+export type LiveResult = {
+  /** The first text block parsed as JSON, else the structured content, else the text itself. */
+  readonly data: unknown;
+  /** The files attached to the answer. */
+  readonly resources: readonly { readonly uri: string; readonly mimeType?: string; readonly text?: string; readonly blob?: string }[];
 };
+
+/**
+ * One live call of a server's tool. `arguments` may use what earlier steps put
+ * in `state`; `check` says what is wrong with the answer, or nothing, and may
+ * put things in `state` for the steps after it. `sdk` also runs the step
+ * through the SDK client of protocol 2026-07-28, which only a step that needs
+ * no state may do; `pauseMs` is the wait after it, for an upstream that allows
+ * a request a second (default LIVE_PAUSE_MS).
+ */
+export type LiveStep = {
+  readonly tool: string;
+  readonly arguments: (state: Map<string, string>) => Record<string, unknown>;
+  readonly check: (result: LiveResult, state: Map<string, string>) => string | undefined;
+  readonly sdk?: boolean;
+  readonly pauseMs?: number;
+};
+
+/** The wait after a live step, so a server whose upstream allows about a request a second is not hurried. */
+export const LIVE_PAUSE_MS = 1_500;
+
+/** The live calls of each server's own tools, in order. */
+export const LIVE_STEPS: Readonly<Record<string, readonly LiveStep[]>> = {
+  bnr: [{ tool: "rate", sdk: true, arguments: () => ({ currency: "EUR" }), check: () => undefined }],
+  ecb: [{ tool: "rate", sdk: true, arguments: () => ({ currency: "USD" }), check: () => undefined }],
+  "anaf-efactura": ANAF_EFACTURA_STEPS,
+};
+
+/** Variables a server's Worker needs beyond the shared ones. */
+const SERVER_ENV: Readonly<Record<string, Readonly<Record<string, string>>>> = { "anaf-efactura": ANAF_EFACTURA_ENV };
 
 /** The variables the smoke gives every Worker: a small rate and body limit, so the 429 and 413 are cheap to reach. */
 export const smokeEnv = (server: string): Readonly<Record<string, string>> => ({
@@ -56,7 +90,24 @@ export const smokeEnv = (server: string): Readonly<Record<string, string>> => ({
   MCP_HTTP_RATE: "0.5/12",
   MCP_HTTP_MAX_BODY: "16384",
   MCP_HTTP_UNMETERED_TOKEN_SHA256: createHash("sha256").update(UNMETERED_TOKEN).digest("hex"),
+  ...SERVER_ENV[server],
 });
+
+type ToolResult = { readonly isError?: boolean; readonly structuredContent?: unknown; readonly content?: readonly { readonly type: string; readonly text?: string; readonly resource?: LiveResult["resources"][number] }[] };
+
+/** A tool's result as a step's check reads it. */
+export const liveResultOf = (result: ToolResult | undefined): LiveResult => {
+  const text = result?.content?.find((c) => c.type === "text")?.text;
+  const data = ((): unknown => {
+    if (text === undefined) return result?.structuredContent;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return result?.structuredContent ?? text;
+    }
+  })();
+  return { data, resources: (result?.content ?? []).flatMap((c) => (c.type === "resource" && c.resource !== undefined ? [c.resource] : [])) };
+};
 
 /** A Cap'n Proto string literal. */
 const capnpText = (value: string): string => JSON.stringify(value);
@@ -219,15 +270,18 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
   const tools = ((JSON.parse(list.body || "{}") as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((t) => t.name);
   check(list.status === 200 && tools.length > 0, `tools/list: ${list.status}, ${tools.join(", ")}`);
 
-  const live = LIVE_CALLS[server];
-  if (live !== undefined) {
+  const steps = LIVE_STEPS[server] ?? [];
+  const memory = new Map<string, string>();
+  for (const [index, step] of steps.entries()) {
+    const args = step.arguments(memory);
     const outcome = await withRetries(async () => {
-      const call = await send(port, { path, from: "192.0.2.14", body: rpc(3, "tools/call", { name: live.tool, arguments: live.arguments }) });
-      const result = (JSON.parse(call.body || "{}") as { result?: { isError?: boolean; structuredContent?: unknown } }).result;
-      const text = `${call.status}, ${JSON.stringify(result?.structuredContent ?? result ?? call.body)}`;
-      return call.status === 200 && result !== undefined && result.isError !== true ? { ok: true, text } : { ok: false, text };
+      const call = await send(port, { path, from: `192.0.2.${20 + index}`, body: rpc(3, "tools/call", { name: step.tool, arguments: args }) });
+      const result = (JSON.parse(call.body || "{}") as { result?: ToolResult }).result;
+      const problem = call.status !== 200 || result === undefined || result.isError === true ? `${call.status}, ${call.body.slice(0, 300)}` : step.check(liveResultOf(result), memory);
+      return problem === undefined ? { ok: true, text: `${call.status}, ${call.body.length} bytes` } : { ok: false, text: problem };
     });
-    check(outcome.ok, `tools/call ${live.tool} ${JSON.stringify(live.arguments)}: ${outcome.text}`);
+    check(outcome.ok, `tools/call ${step.tool}: ${outcome.text}`);
+    await new Promise((resolve) => setTimeout(resolve, step.pauseMs ?? LIVE_PAUSE_MS));
   }
 
   const client = new Client({ name: "workers-smoke", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
@@ -235,12 +289,13 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
     await client.connect(new StreamableHTTPClientTransport(new URL(`https://${HOST}${path}`), { fetch: fetchVia(port, "192.0.2.11") }));
     const modernTools = (await client.listTools()).tools.map((t) => t.name);
     check(client.getNegotiatedProtocolVersion() === "2026-07-28" && modernTools.join() === tools.join(), `protocol ${client.getNegotiatedProtocolVersion()} through the SDK client: tools/list, ${modernTools.length} tools`);
-    if (live !== undefined) {
+    for (const step of steps.filter((candidate) => candidate.sdk === true)) {
       const outcome = await withRetries(async () => {
-        const result = await client.callTool({ name: live.tool, arguments: { ...live.arguments } });
+        const result = await client.callTool({ name: step.tool, arguments: step.arguments(new Map()) });
         return result.isError === true ? { ok: false, text: JSON.stringify(result.content) } : { ok: true, text: "ok" };
       });
-      check(outcome.ok, `protocol 2026-07-28 tools/call ${live.tool}: ${outcome.text}`);
+      check(outcome.ok, `protocol 2026-07-28 tools/call ${step.tool}: ${outcome.text}`);
+      await new Promise((resolve) => setTimeout(resolve, step.pauseMs ?? LIVE_PAUSE_MS));
     }
   } catch (error: unknown) {
     check(false, `protocol 2026-07-28 through the SDK client: ${error instanceof Error ? error.message : String(error)}`);
