@@ -9,6 +9,7 @@ import { apiError, asAppError, fail, OUTCOME_UNKNOWN } from "../domain/errors.js
 import { flagParams } from "../domain/upload.js";
 import { looksLikePdf } from "../domain/validation.js";
 import { ANAF_PUBLIC, type Endpoints } from "./config.js";
+import { REQUEST_TIMEOUT_MS } from "./http.js";
 import { preview, type Request } from "./http.js";
 import { greetingOf } from "./anafApi/greeting.js";
 import {
@@ -34,6 +35,9 @@ const PLAIN = "text/plain";
 
 /** PlatitorTvaRest's limit: one request a second per client (doc_WS_V9.txt, rule a). */
 const REGISTRY_GAP_MS = 1_000;
+
+/** Names the registry to the kit's shared pacer: on a Worker with the MCP_PACER binding, every isolate takes its turns from one place. */
+const REGISTRY_PACE_KEY = "anaf-vat-registry";
 
 /** The answer less its `cui`, which on a real response is the certificate holder's CNP: never echoed, on a drift either. */
 const withoutCui = (value: unknown): unknown =>
@@ -80,7 +84,8 @@ const receipt = <H>(schema: z.ZodType<H>, raw: string, url: string, reason: stri
  * app.json nor a live grant.
  */
 export const makeAnafApi = (endpoints: () => Promise<Endpoints>, request: Request, publicRequest: Request): AnafPort => {
-  const paced = makePacer(REGISTRY_GAP_MS);
+  // A turn that would come after the request's own timeout is refused, as on Node it would run out while queued.
+  const paced = makePacer(REGISTRY_GAP_MS, { key: REGISTRY_PACE_KEY, maxWaitMs: REQUEST_TIMEOUT_MS });
   // /validare, /transformare and the registry are POSTs that change nothing, so
   // repeating one after a 5xx or a dropped connection is harmless.
   const post = <T>(url: string, spec: RequestSpec): Promise<T> => publicRequest<T>(url, { ...spec, method: "POST", idempotent: true });

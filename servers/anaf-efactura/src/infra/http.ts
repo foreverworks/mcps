@@ -42,11 +42,14 @@ const asAnafFailure = (failure: HttpFailure): never => {
   }
 };
 
+/** How long one attempt to ANAF may take. */
+export const REQUEST_TIMEOUT_MS = 60_000;
+
 /**
  * Four attempts of up to sixty seconds each: ANAF is a government API and slow
  * to recover, but nothing here is urgent either.
  */
-const POLICY = { service: "ANAF", isRetryable, fail: asAnafFailure, attempts: 4, timeoutMs: 60_000 } as const;
+const POLICY = { service: "ANAF", isRetryable, fail: asAnafFailure, attempts: 4, timeoutMs: REQUEST_TIMEOUT_MS } as const;
 
 /**
  * An authenticated request to ANAF. A token revoked before its stated expiry

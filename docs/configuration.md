@@ -304,7 +304,8 @@ What differs from Node, all of it the runtime's:
 ##### Pacing an upstream across isolates
 
 Some servers hold an upstream to a pace its operator asks for: trademarks
-sends USPTO's search one request a second. On Node that pacer is one queue in
+sends USPTO's search one request a second, and anaf-efactura ANAF's VAT
+registry. On Node that pacer is one queue in
 one process. A Worker runs in many isolates at once, each with a queue of its
 own, and Cloudflare's Rate Limiting bindings count too loosely to hold an
 upstream to one call a second. So a Worker whose `<server>.json` lists
