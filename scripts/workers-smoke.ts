@@ -108,6 +108,9 @@ export type LiveStep = {
 /** The wait after a live step, so a server whose upstream allows about a request a second is not hurried. */
 export const LIVE_PAUSE_MS = 1_500;
 
+/** Servers whose Worker serves a part of their toolsets (TRADEMARKS_TOOLSETS and the like): each tool it lists must still be Node's. */
+const TOOLSET_WORKERS: ReadonlySet<string> = new Set(["trademarks"]);
+
 /** The live calls of each server's own tools, in order. */
 export const LIVE_STEPS: Readonly<Record<string, readonly LiveStep[]>> = {
   bnr: [{ tool: "rate", sdk: true, arguments: () => ({ currency: "EUR" }), check: () => undefined }],
@@ -547,17 +550,20 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
   const listed = (JSON.parse(list.body || "{}") as { result?: { tools?: { name: string }[] } }).result?.tools ?? [];
   const tools = listed.map((t) => t.name);
   check(list.status === 200 && tools.length > 0, `tools/list: ${list.status}, ${tools.join(", ")}`);
-  // A server that keeps a snapshot of its tool list (test/tools.snapshot.json) must list the same tools on Workers as on Node, in any order,
-  // without the schemas' `$schema` (the wire has it, the SDK's parse of the Node snapshot drops it).
+  // A server that keeps a snapshot of its tool list (test/tools.snapshot.json) must list on Workers each tool as Node
+  // lists it, in any order, without the schemas' `$schema` (the wire has it, the SDK's parse of the Node snapshot drops
+  // it); and all of them, unless its Worker serves a part of its toolsets (TOOLSET_WORKERS).
   const snapshotPath = join(ROOT, "servers", server, "test", "tools.snapshot.json");
   if (existsSync(snapshotPath)) {
     const canonical = (value: unknown): unknown =>
       Array.isArray(value) ? value.map(canonical) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([k]) => k !== "$schema").sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)])) : value;
     const byName = (tools: readonly { name: string }[]): string => JSON.stringify(canonical([...tools].sort((a, b) => a.name.localeCompare(b.name))));
     const node = JSON.parse(readFileSync(snapshotPath, "utf8")) as { name: string }[];
-    const same = byName(listed) === byName(node);
     const differing = listed.filter((t) => byName([t]) !== byName(node.filter((n) => n.name === t.name)));
-    check(same, `tools/list is the Node server's (test/tools.snapshot.json)${same ? "" : `: differs in ${differing.map((t) => t.name).join(", ") || "the set of tools"}; worker: ${byName(differing.slice(0, 1)).slice(0, 900)}`}`);
+    const missing = TOOLSET_WORKERS.has(server) ? [] : node.filter((n) => !listed.some((t) => t.name === n.name)).map((n) => n.name);
+    const same = differing.length === 0 && missing.length === 0;
+    const what = TOOLSET_WORKERS.has(server) ? `each of its ${listed.length} tools is the Node server's` : "tools/list is the Node server's";
+    check(same, `${what} (test/tools.snapshot.json)${same ? "" : `: ${differing.length > 0 ? `differs in ${differing.map((t) => t.name).join(", ")}; worker: ${byName(differing.slice(0, 1)).slice(0, 900)}` : ""}${missing.length > 0 ? ` missing ${missing.join(", ")}` : ""}`}`);
   }
 
   const steps = LIVE_STEPS[server] ?? [];
