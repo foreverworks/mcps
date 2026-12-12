@@ -62,9 +62,27 @@ const LOCALITY_PREFIXES = ["", "municipiul ", "oras ", "loc. ", "sat ", "comuna 
 
 export type Registry = ReturnType<typeof makeRegistry>;
 
+type CaenName = { readonly name: string; readonly version: number };
+
+/** The name in the revision asked, else Rev. 2's, else the newest. */
+const caenPick = (rows: readonly CaenName[], version: number | undefined): CaenName | undefined =>
+  (version !== undefined ? rows.find((r) => r.version === version) : undefined) ?? rows.find((r) => r.version === 2) ?? rows[0];
+
 export const makeRegistry = (data: DataPort) => {
   const sql = data.sql;
   const all = <T>(statement: string, ...params: SqlValue[]): Promise<T[]> => sql.all<T>(statement, params);
+  /** Every name of each code, newest revision first: codes deduplicated, at most 90 bound at once (D1 takes 100). */
+  const caenRows = async (codes: readonly string[]): Promise<Map<string, CaenName[]>> => {
+    const out = new Map<string, CaenName[]>();
+    if (!data.has("onrc")) return out;
+    const unique = [...new Set(codes)];
+    for (let i = 0; i < unique.length; i += 90) {
+      const chunk = unique.slice(i, i + 90);
+      const rows = await all<CaenName & { code: string }>(`SELECT code, name, version FROM ${o("caen_names")} WHERE code IN (${chunk.map(() => "?").join(", ")}) ORDER BY version DESC`, ...chunk);
+      for (const { code, name, version } of rows) out.set(code, [...(out.get(code) ?? []), { name, version }]);
+    }
+    return out;
+  };
   /** A table of the register, and of the statements, as this database names it. */
   const o = (name: string): string => sql.table("onrc", name);
   const mf = (name: string): string => sql.table("mf", name);
@@ -79,10 +97,10 @@ export const makeRegistry = (data: DataPort) => {
     branchesOf: async (regKey: string): Promise<BranchRow[]> => (data.has("onrc") ? all<BranchRow>(`SELECT kind, name, euid, cui, country FROM ${o("branches")} WHERE reg_key = ?`, regKey) : []),
     statusNames: async (): Promise<ReadonlyMap<number, string>> =>
       data.has("onrc") ? new Map((await all<{ code: number; name: string }>(`SELECT code, name FROM ${o("status_names")}`)).map((r) => [r.code, r.name])) : new Map(),
-    caenName: async (code: string, version?: number): Promise<{ readonly name: string; readonly version: number } | undefined> => {
-      if (!data.has("onrc")) return undefined;
-      const rows = await all<{ name: string; version: number }>(`SELECT name, version FROM ${o("caen_names")} WHERE code = ? ORDER BY version DESC`, code);
-      return (version !== undefined ? rows.find((r) => r.version === version) : undefined) ?? rows.find((r) => r.version === 2) ?? rows[0];
+    /** The names of several codes, each in the revision asked if it has one there, in one query per 90 codes rather than one per code. */
+    caenNames: async (wanted: readonly { readonly code: string; readonly version?: number | undefined }[]): Promise<(CaenName | undefined)[]> => {
+      const rows = await caenRows(wanted.map((w) => w.code));
+      return wanted.map((w) => caenPick(rows.get(w.code) ?? [], w.version));
     },
     /**
      * Four-digit classes (what search_companies takes) whose name has every word, or that belong to a group or
@@ -160,8 +178,9 @@ export const makeRegistry = (data: DataPort) => {
       const where = ["pn.people_names MATCH ?"];
       const params: SqlValue[] = [q.match];
       if (q.role !== undefined) {
-        where.push("p.role LIKE ?");
-        params.push(`%${q.role}%`);
+        // instr, not LIKE: D1 refuses a LIKE pattern over 50 bytes, and a role's % or _ is not a wildcard. Case folds for ASCII only, as LIKE did.
+        where.push("instr(lower(p.role), ?) > 0");
+        params.push(q.role.toLowerCase());
       }
       if (q.county !== undefined) {
         where.push("f.county_f = ?");

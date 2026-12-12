@@ -37,18 +37,20 @@ const statusesOf = (names: ReadonlyMap<number, string>, f: { statuses: string | 
     .map((c) => ({ code: Number(c), name: names.get(Number(c)) ?? "unknown status code" }));
 };
 
-const activitiesOf = (registry: Registry, f: FirmRow): Promise<{ code: string; version?: number; name?: string }[]> =>
-  Promise.all(
-    (f.activities ?? "")
-      .split(",")
-      .filter((a) => a !== "")
-      .map(async (a) => {
-        const [code = "", v = ""] = a.split(":");
-        const version = v === "" ? undefined : Number(v);
-        const named = await registry.caenName(code, version);
-        return { code, ...(version !== undefined ? { version } : {}), ...(named !== undefined ? { name: named.name } : {}) };
-      }),
-  );
+const activitiesOf = async (registry: Registry, f: FirmRow): Promise<{ code: string; version?: number; name?: string }[]> => {
+  const wanted = (f.activities ?? "")
+    .split(",")
+    .filter((a) => a !== "")
+    .map((a) => {
+      const [code = "", v = ""] = a.split(":");
+      return { code, version: v === "" ? undefined : Number(v) };
+    });
+  const names = await registry.caenNames(wanted);
+  return wanted.map(({ code, version }, i) => {
+    const named = names[i];
+    return { code, ...(version !== undefined ? { version } : {}), ...(named !== undefined ? { name: named.name } : {}) };
+  });
+};
 
 /**
  * A main activity code's name. Statements before 2025 use CAEN Rev. 2. From the
@@ -58,7 +60,7 @@ const activitiesOf = (registry: Registry, f: FirmRow): Promise<{ code: string; v
  * named, and one that means different things in each is given both names.
  */
 const mainCaenName = async (registry: Registry, code: string, statementYear: number | undefined): Promise<{ name: string; revision: string } | undefined> => {
-  const [rev2, rev3] = await Promise.all([registry.caenName(code, 2), registry.caenName(code, 3)]);
+  const [rev2, rev3] = await registry.caenNames([{ code, version: 2 }, { code, version: 3 }]);
   const two = rev2?.version === 2 ? rev2 : undefined;
   const three = rev3?.version === 3 ? rev3 : undefined;
   if (statementYear !== undefined && statementYear < 2025) return two !== undefined ? { name: two.name, revision: "Rev. 2" } : undefined;

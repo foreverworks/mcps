@@ -28,7 +28,7 @@ const main = async (): Promise<void> => {
       modules: true,
       script: "export default { fetch() { return new Response('ok'); } }",
       d1Databases: { DB: "companies" },
-      ...(values.persist !== undefined ? { d1Persist: resolve(values.persist) } : {}),
+      ...(values.persist !== undefined ? { resourcePersistencePath: resolve(values.persist) } : {}),
     }),
   );
   const db = await mf.getD1Database("DB");

@@ -2,6 +2,7 @@ import { createHash, type Hash } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { once } from "node:events";
 import { finished } from "node:stream/promises";
 
 /** One file of the export, as the job that imports it needs to know it. */
@@ -52,13 +53,7 @@ export const makeSqlFiles = (dir: string, options: { readonly maxBytes: number }
       current.hash.update(chunk);
       current.bytes += chunk.length;
       current.statements++;
-      if (!current.out.write(chunk)) {
-        const out = current.out;
-        await new Promise<void>((resolve, reject) => {
-          out.once("drain", resolve);
-          out.once("error", reject);
-        });
-      }
+      if (!current.out.write(chunk)) await once(current.out, "drain");
     },
     finish: async (): Promise<readonly SqlFile[]> => {
       await close();

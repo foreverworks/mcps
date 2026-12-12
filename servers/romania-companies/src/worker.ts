@@ -28,6 +28,7 @@ import icon from "../icons/icon-48.png";
 import pkg from "../package.json" with { type: "json" };
 import type { DataPort, Deps } from "./app/ports.js";
 import { TIME_ZONE } from "./domain/calendar.js";
+import { fail } from "./domain/errors.js";
 import { makeAnaf } from "./infra/anaf.js";
 import { makeD1Data } from "./infra/d1data.js";
 import { makeRegistry } from "./infra/registry.js";
@@ -61,9 +62,21 @@ const follower = followPointer({
   },
 });
 
-const live = async (): Promise<DataPort> => (await follower.current()).value;
+/** The database to answer from; with none loaded yet (nothing published, or it does not answer), the tool says the data is not ready. */
+const live = async (): Promise<DataPort> => {
+  try {
+    return (await follower.current()).value;
+  } catch (thrown: unknown) {
+    return fail({ kind: "not_ready", message: `the company data is not available yet: ${thrown instanceof Error ? thrown.message : String(thrown)}` });
+  }
+};
 
-/** The data port the tools see: always the database the pointer named last, switched between requests, never inside one query. */
+/**
+ * The data port the tools see: each query asks for the database the pointer
+ * named last. A refresh lands between queries, so one tool call made just as
+ * the pointer moves may read some rows from each database; both hold the same
+ * sources a rebuild apart, joined on the same keys.
+ */
 const data: DataPort = {
   start: () => undefined,
   refreshNow: async () => undefined,
