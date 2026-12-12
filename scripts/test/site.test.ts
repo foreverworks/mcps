@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 import { topicsOf, type Manifest } from "../packaging.js";
 import { checkSite, relativeUrl, resolveHref, type Layout } from "../site/links.js";
 import { githubSlug, renderReadme, sectionsOf } from "../site/markdown.js";
-import { openingOf, type Repository } from "../site/pages.js";
+import { openingOf, type Repository, type Server } from "../site/pages.js";
+import { hostedPage, questionsOf } from "../site/hosted.js";
 import { privacyPage, supportPage, termsPage } from "../site/policies.js";
 
 const REPO = "https://github.com/example/mcps";
@@ -226,5 +227,45 @@ describe("the pages about the hosted servers", () => {
   it("stop the build for a hosted server the privacy page cannot describe, or one hosted elsewhere", () => {
     expect(() => privacyPage(repository, site, "Example Works", [manifest("mystery", "https://mcp.foreverworks.com/mystery")])).toThrow(/add it to UPSTREAM/);
     expect(() => termsPage(repository, site, "Example Works", [manifest("bnr", "https://example.com/bnr")])).toThrow(/not under https:\/\/mcp.foreverworks.com/);
+  });
+});
+
+describe("the page that presents the hosted servers", () => {
+  const repository: Repository = { url: REPO, name: "mcps", license: "MIT", readme: "", topics: [] };
+  const site = "https://example.github.io/mcps/";
+  const readme = (asks: string): string => `# X\n\n## Use it hosted\n\nNothing to install.\n\n${asks}\n\n## Tools\n\n- \"not a question\"\n`;
+  const server = (name: string, audience: string, remote: string | undefined, text: string): Server => ({
+    manifest: { server: name, title: name.toUpperCase(), tagline: `${name} tagline`, audience, maturity: "beta", remote, repository: { directory: `servers/${name}` } } as unknown as Manifest,
+    readme: text,
+    reach: "1 tool, read-only",
+  });
+  const asks = 'Three things to ask it there:\n\n- "What is `one`?"\n- "And two?"';
+  const servers = [
+    server("bnr", "romania", "https://mcp.foreverworks.com/bnr", readme(asks)),
+    server("ecb", "general", "https://mcp.foreverworks.com/ecb", readme(asks)),
+    server("oblio", "romania", undefined, "# Oblio\n"),
+  ];
+
+  it("takes the questions a README suggests for its hosted server, and only those", () => {
+    expect(questionsOf(servers[0] as Server)).toEqual(['"What is `one`?"', '"And two?"']);
+  });
+
+  it("stops the build for a hosted server whose README suggests nothing to ask", () => {
+    expect(() => questionsOf(server("x", "general", "https://mcp.foreverworks.com/x", "# X\n"))).toThrow(/no "## Use it hosted" section/);
+    expect(() => questionsOf(server("x", "general", "https://mcp.foreverworks.com/x", readme("Just use it.")))).toThrow(/things to ask it there/);
+  });
+
+  it("shows each hosted server's address and questions under its audience, links its page, and leaves out the rest", () => {
+    const page = hostedPage(servers, repository, site);
+    expect(page.path).toBe("hosted/");
+    expect(page.html).toContain("<code>https://mcp.foreverworks.com/bnr</code>");
+    expect(page.html).toContain("<code>https://mcp.foreverworks.com/ecb</code>");
+    expect(page.html).toContain("<code>one</code>");
+    expect(page.html).not.toContain("not a question");
+    expect(page.html).not.toContain("OBLIO");
+    expect(page.html).toContain('href="../servers/bnr/#use-it-hosted"');
+    expect(page.html.indexOf("For companies in Romania")).toBeLessThan(page.html.indexOf("For everyone"));
+    expect(page.html).toContain("These are 2 of the 3 servers");
+    expect(page.html).toMatch(/<nav aria-label="Site">.*aria-current="page">Hosted<\/a>.*<\/nav>/);
   });
 });

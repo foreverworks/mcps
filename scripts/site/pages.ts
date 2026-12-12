@@ -6,7 +6,7 @@
  * themselves. No sentence here describes a server; the words around the
  * data are the site's own labels.
  */
-import { AUDIENCE, AUDIENCES, MATURITIES, MATURITY, PRIVACY_PATH, shipsOf, SUPPORT_PATH, TERMS_PATH, type Audience, type Manifest } from "../packaging.js";
+import { AUDIENCE, AUDIENCES, HOSTED_PATH, MATURITIES, MATURITY, PRIVACY_PATH, shipsOf, SUPPORT_PATH, TERMS_PATH, type Audience, type Manifest } from "../packaging.js";
 import { relativeUrl } from "./links.js";
 import { escapeHtml as esc, renderInline, renderReadme, sectionsOf, type LinkResolver } from "./markdown.js";
 
@@ -86,7 +86,7 @@ ${f.keywords === undefined ? "" : `<meta name="keywords" content="${esc(f.keywor
 <header class="bar">
 <div class="wrap">
 <a class="mark" href="${to("")}"><img src="${to("assets/mark.svg")}" alt="" width="28" height="28">${esc(f.repository.name)}</a>
-<nav aria-label="Site"><ul>${audiences}<li><a href="${to(PRIVACY_PATH)}"${f.here === PRIVACY_PATH ? ' aria-current="page"' : ""}>Privacy</a></li><li><a href="${to(TERMS_PATH)}"${f.here === TERMS_PATH ? ' aria-current="page"' : ""}>Terms</a></li><li><a href="${to(SUPPORT_PATH)}"${f.here === SUPPORT_PATH ? ' aria-current="page"' : ""}>Support</a></li><li><a href="${esc(f.repository.url)}">GitHub</a></li></ul></nav>
+<nav aria-label="Site"><ul>${audiences}<li><a href="${to(HOSTED_PATH)}"${f.here === HOSTED_PATH ? ' aria-current="page"' : ""}>Hosted</a></li><li><a href="${to(PRIVACY_PATH)}"${f.here === PRIVACY_PATH ? ' aria-current="page"' : ""}>Privacy</a></li><li><a href="${to(TERMS_PATH)}"${f.here === TERMS_PATH ? ' aria-current="page"' : ""}>Terms</a></li><li><a href="${to(SUPPORT_PATH)}"${f.here === SUPPORT_PATH ? ' aria-current="page"' : ""}>Support</a></li><li><a href="${esc(f.repository.url)}">GitHub</a></li></ul></nav>
 </div>
 </header>
 <main id="main">

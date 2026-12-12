@@ -62,6 +62,9 @@ export const privacyUrl = `${SITE}${PRIVACY_PATH}`;
 export const TERMS_PATH = "terms/";
 export const SUPPORT_PATH = "support/";
 
+/** The page that presents the hosted servers, where the root of HOSTED_ORIGIN leads. */
+export const HOSTED_PATH = "hosted/";
+
 /** Where the hosted servers answer: each server's own path under it (`mcp.remote` in its package.json). */
 export const HOSTED_ORIGIN = "https://mcp.foreverworks.com";
 

@@ -367,3 +367,22 @@ main { display: block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; scroll-behavior: auto !important; }
 }
+
+/* The hosted servers' page: the steps on the band, then a card per server with its address and what to ask it. */
+.steps { margin: 0; padding-left: 1.25rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
+.steps pre { margin: var(--space-2xs) 0 0; overflow-x: auto; }
+.hosted { padding-top: var(--space-xl); }
+.hosted-group h2 { font-size: var(--text-2xl); margin: 0 0 var(--space-md); }
+.hosted-card h3 { font-size: var(--text-lg); margin: 0; align-self: center; }
+.hosted-card h3 a { color: var(--color-ink); text-decoration: none; }
+.hosted-card h3 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-md); }
+.hosted-card:hover h3 a { text-decoration: underline; text-decoration-color: var(--color-accent); }
+.hosted-card h3 a:focus-visible { outline: none; }
+.hosted-card h3 a:focus-visible::after { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.hosted-card .address { grid-column: 1 / -1; display: grid; gap: var(--space-3xs); margin: var(--space-2xs) 0 0; }
+.hosted-card .address span, .hosted-card .asks > p { color: var(--color-muted); font-size: var(--text-xs); letter-spacing: 0.04em; text-transform: uppercase; margin: 0; }
+/* Above the card's link, so a click selects the address to copy instead of opening the server's page. */
+.hosted-card .address code { position: relative; z-index: 1; user-select: all; cursor: text; overflow-wrap: anywhere; padding: var(--space-2xs) var(--space-xs); border: var(--rule); border-radius: var(--radius-sm); background: var(--color-paper-3); color: var(--color-ink); }
+.hosted-card .asks { grid-column: 1 / -1; padding-top: var(--space-xs); border-top: var(--rule); }
+.hosted-card .asks ul { margin: var(--space-3xs) 0 0; padding-left: 1.1rem; color: var(--color-ink-2); font-size: var(--text-sm); display: grid; gap: var(--space-3xs); }
+.hosted .pair { padding-inline: 0; }
