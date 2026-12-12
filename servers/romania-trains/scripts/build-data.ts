@@ -14,7 +14,8 @@
  * read first, and when its files (address and last change) and operators are
  * what that pointer's source lists, nothing is downloaded or written: it
  * prints "unchanged: ..." and exits 0. A missing file is no pointer, and the
- * build goes ahead. Prints one summary line and exits non-zero on failure.
+ * build goes ahead. Prints one summary line and exits non-zero on failure,
+ * a timetable file that could not be read included.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -45,12 +46,14 @@ const main = async (): Promise<void> => {
     } else console.log(`${SERVER}: no pointer at ${values.current}, building`);
   }
   const loaded = await makeDataGov(Date.now, day).loaded();
+  // A snapshot missing an operator's file would replace a complete one: the build fails instead, and the live data stays.
+  if (loaded.failures.length > 0) throw new Error(`${loaded.failures.length} timetable file(s) failed: ${loaded.failures.map((f) => `${f.resource}: ${f.message}`).join("; ")}`);
   const bytes = encodeSnapshot(loaded);
   const source = sourceOf(catalogue, loaded.checkedAt, loaded.failures);
   const written = writeDataObject({ dir: resolve(values.out), server: SERVER, format: SNAPSHOT_FORMAT, ext: "json", bytes, source });
   console.log(
     `${SERVER}: ${loaded.timetables.length} timetables, ${source.operators.length} operators, ${loaded.network.trains.length} trains, ${loaded.network.stations.size} stations; ` +
-      `${written.bytes} bytes, ${written.storedBytes} gzipped, ${written.objectPath}${loaded.failures.length > 0 ? `; ${loaded.failures.length} file(s) failed` : ""}`,
+      `${written.bytes} bytes, ${written.storedBytes} gzipped, ${written.objectPath}`,
   );
 };
 

@@ -102,6 +102,10 @@ whatever the zone of the machine it runs on. The shared variables every
 server here reads (HTTP transport, limits) are in
 [docs/configuration.md](../../docs/configuration.md).
 
+Under `MCP_EGRESS_ALLOW`, allow `data.gov.ro`, where the timetables are read, and `mersultrenurilor.infofer.ro`, where the live map is.
+
+To host it yourself for anyone, as the hosted copy above is, it also runs as a Cloudflare Worker: deploy `romania-trains.mjs` and its settings `romania-trains.json` from one of this repository's `workers-*` releases, pinned by the digest in its `SHA256SUMS`. A Worker never reads the timetable XML: a scheduled job runs `npx tsx servers/romania-trains/scripts/build-data.ts --out <dir>` (with `--current <pointer.json>` it reads data.gov.ro's catalogue first and writes nothing when no timetable changed), uploads the snapshot it writes to the bucket bound as `MCP_DATA`, and moves the pointer `romania-trains/current.json` to it. The Worker follows the pointer and keeps the timetables in about 22 MB; it reads only the live map itself, so its `MCP_EGRESS_ALLOW` is `mersultrenurilor.infofer.ro`. [A public server on Cloudflare Workers](../../docs/configuration.md#a-public-server-on-cloudflare-workers) has the variables and the rate limits.
+
 ## First run
 
 The first call downloads every timetable in force, about 20 MB of XML a year

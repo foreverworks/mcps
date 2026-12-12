@@ -17,7 +17,7 @@ import { fake, NOW } from "../test/fixtures.js";
 
 export type Seed = { readonly r2: Readonly<Record<string, Uint8Array>> };
 
-/** Writes a snapshot of `loaded` as the job would and reads back the two objects the bucket holds. */
+/** Writes the snapshot `bytes` as the job would and reads back the two objects the bucket holds. */
 export const seedOf = (bytes: Uint8Array, source: Readonly<Record<string, unknown>>): Seed => {
   const dir = mkdtempSync(join(tmpdir(), "romania-trains-seed-"));
   try {

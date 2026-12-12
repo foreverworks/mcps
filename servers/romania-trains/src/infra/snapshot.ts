@@ -145,6 +145,7 @@ export const decodeSnapshot = (bytes: Uint8Array): Snapshot => {
     });
     return { operator, validFrom, validTo, exportedOn: exportedOn ?? undefined, resourceName, resourceUrl, trains };
   });
+  if (!Array.isArray(document.skipped) || !Array.isArray(document.failures)) unreadable("the skipped or failed files are missing");
   return {
     timetables,
     skipped: document.skipped.map(([operator, reason]): Skipped => ({ operator: operatorAt(operator), reason })),
