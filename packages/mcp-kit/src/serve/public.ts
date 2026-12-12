@@ -90,11 +90,12 @@ export const publicHostsFrom = (raw: string): readonly PublicHost[] => {
  */
 export const hostAccepted = (
   header: string | undefined,
-  bound: number,
+  bound: number | undefined,
   publicHosts: readonly PublicHost[],
   allowedHosts: readonly AllowedHost[] = [],
 ): boolean => {
-  if (header === `127.0.0.1:${bound}` || header === `localhost:${bound}`) return true;
+  // No bound port (a Worker listens on none): no loopback name is this server's, only the listed ones.
+  if (bound !== undefined && (header === `127.0.0.1:${bound}` || header === `localhost:${bound}`)) return true;
   const asked = hostPort(header ?? "");
   if (asked === undefined) return false;
   return (

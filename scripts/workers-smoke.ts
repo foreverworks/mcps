@@ -17,8 +17,10 @@
  *
  *   npx tsx scripts/workers-smoke.ts [--dir <dir>] [server ...]
  *
- * The live call reaches the server's upstream from this machine. Exits 1 on
- * any check that fails.
+ * The live call reaches the server's upstream from this machine, and is tried
+ * three times with a pause between before it counts as failed, so a blip at
+ * the upstream does not fail a build and an outage does. Exits 1 on any check
+ * that fails.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -170,6 +172,26 @@ const fetchVia =
     });
   };
 
+/** How often, and after how long, a live call is tried again: a blip at the upstream should not fail a build, an outage still does. */
+export const LIVE_ATTEMPTS = 3;
+const LIVE_BACKOFF_MS = [2_000, 6_000];
+
+/**
+ * A live call, tried up to LIVE_ATTEMPTS times with a growing pause between.
+ * The answer of the last attempt, saying how many were made when none passed,
+ * so a failure reads as the upstream being down rather than the Worker broken.
+ */
+const withRetries = async (attempt: () => Promise<{ readonly ok: boolean; readonly text: string }>): Promise<{ readonly ok: boolean; readonly text: string }> => {
+  const tries: string[] = [];
+  for (let n = 0; n < LIVE_ATTEMPTS; n++) {
+    const outcome = await attempt().catch((error: unknown) => ({ ok: false, text: error instanceof Error ? error.message : String(error) }));
+    if (outcome.ok) return n === 0 ? outcome : { ok: true, text: `${outcome.text} (attempt ${n + 1})` };
+    tries.push(outcome.text);
+    if (n < LIVE_ATTEMPTS - 1) await new Promise((resolve) => setTimeout(resolve, LIVE_BACKOFF_MS[n] ?? 6_000));
+  }
+  return { ok: false, text: `failed ${LIVE_ATTEMPTS} times, so the server's upstream is likely down (the checks that need no upstream say whether the Worker is): ${tries.at(-1)}` };
+};
+
 const rpc = (id: number, method: string, params: unknown): string => JSON.stringify({ jsonrpc: "2.0", id, method, params });
 const INITIALIZE = rpc(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "workers-smoke", version: "1.0.0" } });
 
@@ -198,9 +220,13 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
 
   const live = LIVE_CALLS[server];
   if (live !== undefined) {
-    const call = await send(port, { path, body: rpc(3, "tools/call", { name: live.tool, arguments: live.arguments }) });
-    const result = (JSON.parse(call.body || "{}") as { result?: { isError?: boolean; structuredContent?: unknown } }).result;
-    check(call.status === 200 && result !== undefined && result.isError !== true, `tools/call ${live.tool} ${JSON.stringify(live.arguments)}: ${call.status}, ${JSON.stringify(result?.structuredContent ?? result)}`);
+    const outcome = await withRetries(async () => {
+      const call = await send(port, { path, from: "192.0.2.14", body: rpc(3, "tools/call", { name: live.tool, arguments: live.arguments }) });
+      const result = (JSON.parse(call.body || "{}") as { result?: { isError?: boolean; structuredContent?: unknown } }).result;
+      const text = `${call.status}, ${JSON.stringify(result?.structuredContent ?? result ?? call.body)}`;
+      return call.status === 200 && result !== undefined && result.isError !== true ? { ok: true, text } : { ok: false, text };
+    });
+    check(outcome.ok, `tools/call ${live.tool} ${JSON.stringify(live.arguments)}: ${outcome.text}`);
   }
 
   const client = new Client({ name: "workers-smoke", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
@@ -209,8 +235,11 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
     const modernTools = (await client.listTools()).tools.map((t) => t.name);
     check(client.getNegotiatedProtocolVersion() === "2026-07-28" && modernTools.join() === tools.join(), `protocol ${client.getNegotiatedProtocolVersion()} through the SDK client: tools/list, ${modernTools.length} tools`);
     if (live !== undefined) {
-      const result = await client.callTool({ name: live.tool, arguments: { ...live.arguments } });
-      check(result.isError !== true, `protocol 2026-07-28 tools/call ${live.tool}: ${result.isError === true ? "error" : "ok"}`);
+      const outcome = await withRetries(async () => {
+        const result = await client.callTool({ name: live.tool, arguments: { ...live.arguments } });
+        return result.isError === true ? { ok: false, text: JSON.stringify(result.content) } : { ok: true, text: "ok" };
+      });
+      check(outcome.ok, `protocol 2026-07-28 tools/call ${live.tool}: ${outcome.text}`);
     }
   } catch (error: unknown) {
     check(false, `protocol 2026-07-28 through the SDK client: ${error instanceof Error ? error.message : String(error)}`);

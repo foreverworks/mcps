@@ -4,11 +4,12 @@ name: workers
 # prerelease tagged `workers-<12-character commit>`: each server's module
 # `<server>.mjs`, its settings `<server>.json`, and `SHA256SUMS`, for a
 # deployment to pin by digest (docs/configuration.md, A public server on
-# Cloudflare Workers). It runs on main once ci has passed for the commit (ci's
-# `workers` job built and smoke-tested the same bytes), or when started by
-# hand. On main it publishes only when some asset differs from the newest
-# `workers-*` release, so the releases page holds one release per change;
-# started by hand it always publishes.
+# Cloudflare Workers). It runs on main once ci has passed for a push to main
+# of this repository (ci's `workers` job built and smoke-tested the same
+# bytes), or when started by hand on main. It publishes only a commit that is
+# on main and newer than the newest `workers-*` release, and on its own only
+# when some asset differs from that release, so the releases page holds one
+# release per change; started by hand it publishes whenever the commit is new.
 on:
   workflow_run:
     workflows: [ci]
@@ -26,12 +27,19 @@ permissions:
 
 jobs:
   publish:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    if: >-
+      ${{
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_run' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)
+      }}
     # GitHub-hosted, as ci is: node and npm, and the gh CLI the runner has.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      # The release and its tag.
+      # The release and its tag, written by gh with the token below; the checkout keeps no credentials.
       contents: write
     env:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -39,6 +47,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.SHA }}
+          # main and the release tags, to tell whether this commit is still the one to publish.
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -53,19 +64,42 @@ jobs:
         run: |
           set -euo pipefail
           tag="workers-${SHA:0:12}"
-          if gh release view "$tag" > /dev/null 2>&1; then
+          # A commit no longer on main (a run that outlived a rewrite) is never published.
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$SHA" FETCH_HEAD; then
+            echo "$SHA is not on main: nothing to publish"
+            exit 0
+          fi
+          releases=$(gh release list --limit 100 --json tagName,isDraft,createdAt)
+          state=$(jq -r --arg tag "$tag" '[.[] | select(.tagName == $tag)] | if length == 0 then "none" elif .[0].isDraft then "draft" else "published" end' <<< "$releases")
+          if [ "$state" = "published" ]; then
             echo "$tag is already published"
             exit 0
           fi
-          newest=$(gh release list --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("workers-"))] | sort_by(.createdAt) | last | .tagName // ""')
-          if [ -n "$newest" ] && [ "$BY_HAND" != "true" ]; then
-            mkdir -p previous
-            gh release download "$newest" --pattern SHA256SUMS --dir previous
-            if cmp -s previous/SHA256SUMS workers/SHA256SUMS; then
-              echo "the bundles are the bytes $newest holds: nothing to publish"
-              exit 0
+          if [ "$state" = "none" ]; then
+            newest=$(jq -r '[.[] | select((.tagName | startswith("workers-")) and (.isDraft | not))] | sort_by(.createdAt) | last | .tagName // ""' <<< "$releases")
+            if [ -n "$newest" ]; then
+              # A run for an older commit that finishes after a newer one's must not publish it as the newest.
+              git fetch --no-tags origin "refs/tags/$newest:refs/tags/$newest"
+              published=$(git rev-parse "$newest^{commit}")
+              if [ "$published" != "$SHA" ] && git merge-base --is-ancestor "$SHA" "$published"; then
+                echo "$newest holds a newer commit than $SHA: nothing to publish"
+                exit 0
+              fi
+              if [ "$BY_HAND" != "true" ]; then
+                mkdir -p previous
+                gh release download "$newest" --pattern SHA256SUMS --dir previous
+                if cmp -s previous/SHA256SUMS workers/SHA256SUMS; then
+                  echo "the bundles are the bytes $newest holds: nothing to publish"
+                  exit 0
+                fi
+              fi
             fi
+            gh release create "$tag" --draft --prerelease --target "$SHA" --title "$tag" \
+              --notes "The Cloudflare Worker of each public server, built from ${SHA}: \`<server>.mjs\` is the module, \`<server>.json\` its main_module, compatibility_date and compatibility_flags. Pin each file by its digest in SHA256SUMS; docs/configuration.md (A public server on Cloudflare Workers) says how to deploy them."
+          else
+            echo "$tag is a draft from an earlier run: finishing it"
           fi
-          gh release create "$tag" workers/* --prerelease --target "$SHA" --title "$tag" \
-            --notes "The Cloudflare Worker of each public server, built from ${SHA}: \`<server>.mjs\` is the module, \`<server>.json\` its main_module, compatibility_date and compatibility_flags. Pin each file by its digest in SHA256SUMS; docs/configuration.md (A public server on Cloudflare Workers) says how to deploy them."
+          # Every asset is in place before the release is visible; a rerun replaces what an earlier one uploaded.
+          gh release upload "$tag" workers/* --clobber
+          gh release edit "$tag" --draft=false --prerelease

@@ -151,14 +151,19 @@ const readBody = async (request: Request, maxBytes: number): Promise<{ readonly 
   return { ok: true, bytes };
 };
 
-/** A Response whose stream, when it ends or is cancelled, closes the server that writes it (an SSE answer outlives the handler). */
-const closingWhenDone = (response: Response, close: () => void): Response => {
+/**
+ * A Response whose body, when it ends, fails or is cancelled, calls `done`:
+ * an SSE answer outlives the handler that returned it, and the server that
+ * writes it and the time limit both last until it ends, as on Node, where
+ * the listener waits for the whole answer to be written.
+ */
+const endingWith = (response: Response, done: () => void): Response => {
   if (response.body === null) {
-    close();
+    done();
     return response;
   }
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>({ flush: () => close() });
-  response.body.pipeTo(writable).catch(() => close());
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>({ flush: () => done() });
+  response.body.pipeTo(writable).catch(() => done());
   return new Response(readable, { status: response.status, statusText: response.statusText, headers: response.headers });
 };
 
@@ -199,8 +204,8 @@ export const serveWorker = (options: ServeOptions): WorkerHandler => {
 
   const answer = async (request: Request, workerEnv: WorkerEnv | undefined): Promise<Response> => {
     const caller = publicCallerOf(request.headers.get(CALLER_HEADER) ?? undefined, undefined, door.sharedRanges ?? [], await isUnmetered(request.headers.get("authorization"), door.unmetered ?? []));
-    // No port is bound, so no loopback Host is this Worker's: 0 matches none. The URL's host is the Host header's on Workers; a Request made in code may carry only the URL.
-    const wrongHost = hostRefusal(request.headers.get("host") ?? new URL(request.url).host, 0, door.hosts, allowedHosts);
+    // No port is bound, so no loopback Host is this Worker's: only the listed names. The URL's host is the Host header's on Workers; a Request made in code may carry only the URL.
+    const wrongHost = hostRefusal(request.headers.get("host") ?? new URL(request.url).host, undefined, door.hosts, allowedHosts);
     if (wrongHost !== undefined) return plain(wrongHost);
     const offRoute = routeRefusal(request.url, request.method, path);
     if (offRoute !== undefined) return plain(offRoute);
@@ -215,7 +220,13 @@ export const serveWorker = (options: ServeOptions): WorkerHandler => {
     const dispatch = await dispatchOf(request, body);
     const server: McpServer | undefined = dispatch.era === "legacy" ? fresh(runtime, "legacy", "http") : undefined;
     const close = (): void => void server?.close();
+    // Step 7's limit covers the whole answer, a stream included: when it runs out before the answer starts, a 504;
+    // after, the server is closed, which ends the stream, as the Node listener's timer does.
     const timer: { id?: ReturnType<typeof setTimeout> } = {};
+    const done = (): void => {
+      clearTimeout(timer.id);
+      close();
+    };
     const timedOut = new Promise<Response>((resolve) => {
       timer.id = setTimeout(() => {
         close();
@@ -223,20 +234,18 @@ export const serveWorker = (options: ServeOptions): WorkerHandler => {
       }, limits.timeoutMs);
     });
     const served = requestContext.run({ client: caller.client }, async (): Promise<Response> => {
-      if (dispatch.era === "modern" || server === undefined) return modern.fetch(request, { parsedBody: body });
+      if (dispatch.era === "modern" || server === undefined) return endingWith(await modern.fetch(request, { parsedBody: body }), done);
       // No session id generator is what makes the transport stateless.
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: dispatch.json });
       await server.connect(transport);
-      return closingWhenDone(await transport.handleRequest(request, { parsedBody: body }), close);
+      return endingWith(await transport.handleRequest(request, { parsedBody: body }), done);
     });
     try {
       return await Promise.race([served, timedOut]);
     } catch (error: unknown) {
       console.error(`${options.name}: request failed:`, error);
-      close();
+      done();
       return plain(INTERNAL_ERROR);
-    } finally {
-      clearTimeout(timer.id);
     }
   };
 

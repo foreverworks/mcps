@@ -268,6 +268,40 @@ describe("serveWorker, out of time", () => {
   });
 });
 
+describe("serveWorker, the host", () => {
+  it("answers the listed names only: no loopback name is a Worker's, whatever its port", async () => {
+    const worker = serveWorker({ name: "rates", version: "0.0.0", register, policy, env: { ...BASE_ENV, MCP_HTTP_ALLOWED_HOSTS: "internal.example.com" }, log: () => undefined });
+    for (const host of ["localhost:0", "127.0.0.1:0", "localhost", "127.0.0.1", "[::1]:0"]) {
+      expect((await answerOf(await worker.fetch(workerRequest({ host, from: "192.0.2.97", body: JSON.stringify(INIT) })))).status, host).toBe(421);
+    }
+    expect((await worker.fetch(workerRequest({ host: "internal.example.com", from: "192.0.2.97", body: JSON.stringify(INIT) }))).status).toBe(200);
+    expect((await worker.fetch(workerRequest({ host: `${HOST}:443`, from: "192.0.2.97", body: JSON.stringify(INIT) }))).status).toBe(200);
+  });
+});
+
+describe("serveWorker, a stream out of time", () => {
+  it("ends an SSE answer when MCP_HTTP_TIMEOUT_MS runs out after it started, as the Node listener does", async () => {
+    const worker = serveWorker({ name: "rates", version: "0.0.0", register, policy, env: { ...BASE_ENV, MCP_HTTP_TIMEOUT_MS: "400" }, log: () => undefined });
+    const call = { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "count", arguments: {}, _meta: { progressToken: 7 } } };
+    const response = await worker.fetch(workerRequest({ from: "192.0.2.96", body: JSON.stringify(call) }));
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    const started = Date.now();
+    const text = await response.text();
+    // The first progress came through, the call's three steps take over 750 ms, and the stream ended at the limit without the result.
+    expect(text).toContain('"progress":1');
+    expect(text).not.toContain('"text":"three"');
+    expect(Date.now() - started).toBeLessThan(700);
+  });
+
+  it("keeps an SSE answer that ends within the limit whole", async () => {
+    const worker = serveWorker({ name: "rates", version: "0.0.0", register, policy, env: { ...BASE_ENV, MCP_HTTP_TIMEOUT_MS: "5000" }, log: () => undefined });
+    const call = { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "count", arguments: {}, _meta: { progressToken: 8 } } };
+    const text = await (await worker.fetch(workerRequest({ from: "192.0.2.98", body: JSON.stringify(call) }))).text();
+    expect(text).toContain('"progress":3');
+    expect(text).toContain('"text":"three"');
+  });
+});
+
 describe("unmetered tokens", () => {
   it("reads hex digests, and refuses anything else", () => {
     expect(unmeteredFrom(` ${DIGEST.toUpperCase()} ,`)).toHaveLength(1);

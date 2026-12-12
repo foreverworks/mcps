@@ -72,8 +72,8 @@ export const NOT_FOUND: Refused = { status: 404, message: "not found" };
 export const POST_ONLY: Refused = { status: 405, message: "stateless server: POST only" };
 export const INTERNAL_ERROR: Refused = { status: 500, message: "internal error" };
 
-/** Step 2: the Host header, against the bound port's loopback names, the public names and the allowed ones (serve/public.ts). */
-export const hostRefusal = (header: string | undefined, bound: number, publicHosts: readonly PublicHost[], allowedHosts: readonly AllowedHost[]): Refused | undefined =>
+/** Step 2: the Host header, against the bound port's loopback names (none when `bound` is undefined), the public names and the allowed ones (serve/public.ts). */
+export const hostRefusal = (header: string | undefined, bound: number | undefined, publicHosts: readonly PublicHost[], allowedHosts: readonly AllowedHost[]): Refused | undefined =>
   // A DNS-rebinding page cannot present a token anyway; this refuses a stray Host too, and on a public server it is the only check.
   hostAccepted(header, bound, publicHosts, allowedHosts) ? undefined : WRONG_HOST;
 
