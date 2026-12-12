@@ -1,0 +1,5 @@
+---
+"@foreverworks/mcp-kit": minor
+---
+
+A public server can run on Cloudflare Workers: `serveWorker` from the new `@foreverworks/mcp-kit/worker` entry takes the options `serve` takes and returns the Worker's fetch handler, with the same checks in the same order and the same answers as the Node listener, from code both now share. It serves public mode only and refuses at load what Node would refuse at start. Callers are told apart by `cf-connecting-ip`; Cloudflare's Rate Limiting bindings `MCP_RATE_LIMITER` and `MCP_SHARED_RATE_LIMITER` take the place of the in-memory buckets when the Worker has them, with `MCP_HTTP_RATE_LIMIT_PERIOD` as the period. `identityOf` and `versionOf` read a server's identity from its package.json and icon given as values, for a runtime with no files. On Node and Workers alike, `MCP_HTTP_UNMETERED_TOKEN_SHA256` lists the SHA-256 digests of tokens whose holders skip a public server's rate limit and nothing else; their audit lines name the client `public-unmetered`.
