@@ -29,6 +29,25 @@ import { isPacerNamespace, PACER_BINDING, sharedSlots } from "./sharedPacer.js";
 export { identityOf, versionOf, type PackageIdentity } from "./identity.js";
 export { PACER_BINDING, PACER_CLASS, UpstreamPacer } from "./sharedPacer.js";
 export type { ServeOptions } from "./serve/runtime.js";
+export {
+  bucketOf,
+  d1Of,
+  DATA_BINDING,
+  followPointer,
+  gunzipInto,
+  isFormat,
+  parsePointer,
+  type BindingPointer,
+  type D1Like,
+  type D1StatementLike,
+  type DataBucket,
+  type DataObject,
+  type DataPointer,
+  type Followed,
+  type Follower,
+  type FollowOptions,
+  type ObjectPointer,
+} from "./workerData.js";
 
 /**
  * A public server (serve/public.ts: no sign-in, read-only tools) as a
@@ -59,6 +78,12 @@ export type { ServeOptions } from "./serve/runtime.js";
  * key (makePacer) then takes its turns from that upstream's object. Without
  * the binding each isolate paces its own calls, and the isolate's first
  * request logs that it does.
+ *
+ * A server with public data (workerData.ts) declares R2 buckets or D1
+ * databases in its worker.json; they reach its code only with a request, like
+ * the pacer, so `bind` is called with the Worker's `env` at each request,
+ * before the answer, and hands the bindings to the server's own data adapters
+ * (bucketOf, d1Of). A `bind` that throws is a 500 for that request.
  */
 
 /** The header Cloudflare sets to the address a request came from; the client cannot set it. */
@@ -217,7 +242,7 @@ const pacingOf = (name: string, deadlineMs: number): ((env: WorkerEnv | undefine
  * The Worker for a public server. Everything that can be checked before a
  * request is checked here, while the module loads.
  */
-export const serveWorker = (options: ServeOptions): WorkerHandler => {
+export const serveWorker = (options: ServeOptions & { readonly bind?: (env: WorkerEnv) => void }): WorkerHandler => {
   const env = options.env ?? (globalThis as { readonly process?: { readonly env?: NodeJS.ProcessEnv } }).process?.env ?? {};
   checkPolicy(options.name, options.register, options.policy);
   const config = workerConfigFrom(env);
@@ -293,6 +318,7 @@ export const serveWorker = (options: ServeOptions): WorkerHandler => {
       // Nothing a request can do may take the isolate down: a handler that throws is a 500.
       try {
         pacing(workerEnv);
+        options.bind?.(workerEnv ?? {});
         return await answer(request, workerEnv);
       } catch (error: unknown) {
         console.error(`${options.name}: request failed:`, error);

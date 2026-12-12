@@ -197,7 +197,12 @@ server:
   `compatibility_date` and `compatibility_flags`, and for a server that paces
   an upstream, `durable_objects`: each Durable Object namespace binding the
   Worker takes, as its `name` and the `class_name` the module exports for it
-  ([below](#pacing-an-upstream-across-isolates)).
+  ([below](#pacing-an-upstream-across-isolates)); and for a server that reads
+  public data, `r2_buckets` and `d1_databases`: each a list of
+  `{ "name": ... }`, the binding's name in the Worker's `env` and nothing
+  else, so the deployment maps the names to its own buckets and databases
+  ([below](#public-data-from-r2-and-d1)). No name is used twice across all
+  the bindings.
 - `SHA256SUMS`, the digest of each, as `sha256sum` writes them.
 
 Build the same thing from a checkout with
@@ -360,6 +365,74 @@ object. With wrangler:
 to one object, against an upstream of its own on the machine, and checks that
 a burst split between them reaches it the gap apart, and that without the
 binding it does not.
+
+##### Public data from R2 and D1
+
+A server whose tools answer from a dataset (a register, a list of rates by
+day) does not fetch or build it inside the Worker, whose isolate has 128 MB.
+The data is built outside, by the server's own code, in a scheduled job of
+the deployment, and uploaded; the Worker only reads it. The bindings come
+from `<server>.json`:
+
+| Binding | Type | Used by |
+|---|---|---|
+| `MCP_DATA` | R2 bucket | data kept as gzip objects |
+| `MCP_DB_BLUE`, `MCP_DB_GREEN` | D1 databases | data a server queries with SQL |
+
+The Worker's code gets them with the request: `serveWorker` takes an optional
+`bind(env)`, called at each request before the answer, where a server hands
+its bindings to its own data code with `bucketOf(env)` and `d1Of(env, name)`
+(each throws a plain error naming the binding when it is missing).
+
+**The pointer.** Data is never overwritten in place. The job writes an object
+into the idle one of two slots, `<server>/blue.<ext>` or
+`<server>/green.<ext>`, checks it, and only then rewrites
+`<server>/current.json`:
+
+```json
+{
+  "format": "<server>/1",
+  "built_at": "2026-12-01T03:00:00Z",
+  "key": "<server>/green.bin",
+  "bytes": 123456789,
+  "sha256": "<hex of the stored object>",
+  "source": { "url": "https://example.com/data.csv", "etag": "..." }
+}
+```
+
+`bytes` is the uncompressed size, `sha256` the digest of the stored (gzip)
+object, `source` what it was built from. A D1 pointer has `"binding":
+"MCP_DB_BLUE"` (or `GREEN`) in place of `key`, `bytes` and `sha256`. A build
+that fails never reaches the pointer, so the live slot is untouched, and the
+last good data keeps answering.
+
+**Following it.** `followPointer({ server, formats, load })` keeps the data in
+memory. It reads the pointer at most once a minute (one small `get`), calls
+`load(bucket, pointer)` only when the key, digest or binding changed, and runs
+one load at a time. While a load runs, other requests answer from the data
+they have; if the load fails, or the pointer names a `format` the code does not
+know, the old data stays and the answer carries a `stale` sentence saying why.
+With no data ever loaded, the request fails with a clear error. Objects are
+stored as gzip bytes, and `gunzipInto(body, bytes)` reads one into a single
+array of exactly the pointer's `bytes`, so the heap never holds the data twice;
+it throws when the object is longer or shorter. Check the heap after loading
+the real data: the isolate's limit is 128 MB.
+
+**The builder.** `writeDataObject({ dir, server, format, ext, bytes, source })`,
+from the main entry of `@foreverworks/mcp-kit`, gzips the data (level 9, the
+same bytes every time) into `<dir>/<server>.<ext>.gz` and writes
+`<dir>/pointer.json` without its `key`, which the job adds when it uploads the
+object to the idle slot. A server's builder is a command the job runs
+(`npx tsx servers/<server>/scripts/build-data.ts --out <dir>`) that exits
+non-zero on any failure.
+
+`npx tsx scripts/workers-smoke.ts` runs a server that declares `r2_buckets` or
+`d1_databases` under Miniflare, which provides the bindings in memory, with the
+same checks as any other server. It seeds them first from the optional
+`servers/<server>/scripts/worker-seed.ts`, which exports
+`seed(): Promise<{ r2?: Record<string, Uint8Array>; d1?: Record<string, string> }>`:
+object keys to bytes for the bucket, and for each D1 binding SQL with one
+statement per line.
 
 #### Sign-in with OAuth, for remote connectors
 

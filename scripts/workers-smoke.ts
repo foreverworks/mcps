@@ -26,6 +26,18 @@
  * measure can fail). The same run times a call with the binding and without,
  * whose difference is the pacer's round trip to its Durable Object.
  *
+ * A server whose worker.json declares `r2_buckets` or `d1_databases` (public
+ * data, mcp-kit's workerData.ts) runs under Miniflare instead, which provides
+ * those bindings in memory, with the same checks and its LIVE_STEPS. Its
+ * bindings are seeded first from the optional module
+ * `servers/<server>/scripts/worker-seed.ts`, which exports
+ * `seed(): Promise<WorkerSeed>`: `r2` maps object keys to bytes (put in the
+ * bucket named MCP_DATA, else the first declared), `d1` maps a database
+ * binding's name to SQL run in it, one statement per line (D1's `exec`). Miniflare
+ * runs the workerd of its own release, which may be older than the pinned one:
+ * the Worker then runs at the older of the two compatibility dates, and the
+ * run says so. The servers without data keep the pinned workerd.
+ *
  *   npx tsx scripts/workers-smoke.ts [--dir <dir>] [server ...]
  *
  * The live calls reach the server's upstream from this machine, each tried
@@ -35,13 +47,14 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
@@ -142,6 +155,106 @@ export const liveResultOf = (result: ToolResult | undefined): LiveResult => {
     }
   })();
   return { data, resources: (result?.content ?? []).flatMap((c) => (c.type === "resource" && c.resource !== undefined ? [c.resource] : [])) };
+};
+
+/** What a server's `scripts/worker-seed.ts` puts in the bindings before the smoke runs. */
+export type WorkerSeed = {
+  /** Object key to bytes, for the R2 bucket (the one named MCP_DATA, else the first declared). */
+  readonly r2?: Readonly<Record<string, Uint8Array>>;
+  /** D1 binding name to SQL, one statement per line, run in that database. */
+  readonly d1?: Readonly<Record<string, string>>;
+};
+
+/** Whether a server's Worker needs bindings only Miniflare provides: it declares R2 buckets or D1 databases. */
+export const needsMiniflare = (config: Pick<WorkerConfig, "r2_buckets" | "d1_databases"> & Readonly<Record<string, unknown>>): boolean => (config.r2_buckets ?? []).length > 0 || (config.d1_databases ?? []).length > 0;
+
+/** The bucket a seed's `r2` goes into: MCP_DATA when declared, else the first. */
+export const seedBucketOf = (config: Pick<WorkerConfig, "r2_buckets">): string | undefined => {
+  const names = (config.r2_buckets ?? []).map((binding) => binding.name);
+  return names.includes("MCP_DATA") ? "MCP_DATA" : names[0];
+};
+
+/** The older of two `YYYY-MM-DD` dates. */
+export const olderDate = (a: string, b: string): string => (a < b ? a : b);
+
+/** workerd's date as a package version names it (`1.<YYYYMMDD>.<n>`), as a compatibility date. */
+const dateOfWorkerd = (version: string): string => {
+  const match = /^1\.(\d{4})(\d{2})(\d{2})\.\d+$/.exec(version);
+  if (match === null) throw new Error(`workerd ${version} is not a version that names its date`);
+  return `${match[1]}-${match[2]}-${match[3]}`;
+};
+
+/** The compatibility date of the workerd that Miniflare runs (its own release's, not the pinned one). */
+const miniflareWorkerdDate = (): string => {
+  const requireFromMiniflare = createRequire(createRequire(import.meta.url).resolve("miniflare"));
+  const { version } = JSON.parse(readFileSync(requireFromMiniflare.resolve("workerd/package.json"), "utf8")) as { readonly version: string };
+  return dateOfWorkerd(version);
+};
+
+/** The options Miniflare runs one bundle with: its variables as plain bindings, and the storage and Durable Object bindings worker.json declares. */
+export const miniflareOptions = (
+  bundle: string,
+  config: Pick<WorkerConfig, "compatibility_date" | "compatibility_flags" | "durable_objects" | "r2_buckets" | "d1_databases">,
+  port: number,
+  env: Readonly<Record<string, string>>,
+  date: string,
+) => ({
+  modules: [{ type: "ESModule" as const, path: bundle }],
+  modulesRoot: dirname(bundle),
+  compatibilityDate: date,
+  compatibilityFlags: [...config.compatibility_flags],
+  bindings: { ...env },
+  r2Buckets: (config.r2_buckets ?? []).map((binding) => binding.name),
+  d1Databases: (config.d1_databases ?? []).map((binding) => binding.name),
+  durableObjects: Object.fromEntries((config.durable_objects ?? []).map((binding) => [binding.name, binding.class_name])),
+  unsafeEphemeralDurableObjects: true,
+  // Miniflare drops cf-connecting-ip by default, the header a Worker's caller is read from: the smoke sets it.
+  stripCfConnectingIp: false,
+  // Miniflare 5 takes a configuration shape of its own; convertV4MiniflareOptions maps the flat options of the releases before it, which these are.
+  host: "127.0.0.1",
+  port,
+});
+
+/** The module that seeds a server's bindings, if it has one. */
+const seedOf = async (server: string): Promise<WorkerSeed> => {
+  const path = join(ROOT, "servers", server, "scripts", "worker-seed.ts");
+  if (!existsSync(path)) return {};
+  const module = (await import(pathToFileURL(path).href)) as { readonly seed?: () => Promise<WorkerSeed> };
+  if (typeof module.seed !== "function") throw new Error(`servers/${server}/scripts/worker-seed.ts does not export seed()`);
+  return module.seed();
+};
+
+/** A bundle under Miniflare, its bindings seeded; how long it took to listen; and how to stop it. */
+const startMiniflare = async (server: string, bundle: string, config: WorkerConfig): Promise<{ readonly port: number; readonly startupMs: number; readonly log: string[]; readonly date: string; readonly stop: () => Promise<void> }> => {
+  const { Miniflare, Log, LogLevel, convertV4MiniflareOptions } = await import("miniflare");
+  const log: string[] = [];
+  class Collected extends Log {
+    protected override log(message: string): void {
+      log.push(message);
+    }
+  }
+  const date = olderDate(config.compatibility_date, miniflareWorkerdDate());
+  const port = await freePort();
+  const started = performance.now();
+  const mf = new Miniflare(convertV4MiniflareOptions({ ...miniflareOptions(resolve(bundle), config, port, smokeEnv(server), date), log: new Collected(LogLevel.INFO) }));
+  try {
+    await mf.ready;
+    const seed = await seedOf(server);
+    const bucket = seedBucketOf(config);
+    if (seed.r2 !== undefined) {
+      if (bucket === undefined) throw new Error(`servers/${server}/scripts/worker-seed.ts seeds r2, and worker.json declares no r2_buckets`);
+      const r2 = await mf.getR2Bucket(bucket);
+      for (const [key, bytes] of Object.entries(seed.r2)) await r2.put(key, bytes);
+    }
+    for (const [name, sql] of Object.entries(seed.d1 ?? {})) {
+      if (!(config.d1_databases ?? []).some((binding) => binding.name === name)) throw new Error(`servers/${server}/scripts/worker-seed.ts seeds ${name}, which worker.json does not declare in d1_databases`);
+      await (await mf.getD1Database(name)).exec(sql);
+    }
+  } catch (error: unknown) {
+    await mf.dispose().catch(() => undefined);
+    throw error;
+  }
+  return { port, startupMs: performance.now() - started, log, date, stop: () => mf.dispose() };
 };
 
 /** A Cap'n Proto string literal. */
@@ -508,6 +621,22 @@ const main = async (): Promise<void> => {
       const bundle = join(dir, `${server}.mjs`);
       if (!existsSync(bundle)) throw new Error(`no ${bundle}`);
       const config = JSON.parse(readFileSync(join(dir, `${server}.json`), "utf8")) as WorkerConfig;
+      if (needsMiniflare(config)) {
+        const run = await startMiniflare(server, bundle, config);
+        try {
+          const result = await smoke(server, run.port);
+          const bindings = [...(config.r2_buckets ?? []).map((b) => `R2 ${b.name}`), ...(config.d1_databases ?? []).map((b) => `D1 ${b.name}`), ...(config.durable_objects ?? []).map((b) => `Durable Object ${b.name}`)].join(", ");
+          console.log(`${server} in Miniflare (${run.date}${run.date === config.compatibility_date ? "" : `, the date of Miniflare's workerd, older than worker.json's ${config.compatibility_date}`}, ${config.compatibility_flags.join(" ")}; ${bindings}): listening and seeded after ${run.startupMs.toFixed(0)} ms`);
+          for (const line of result.lines) console.log(`  ${line}`);
+          if (!result.ok) {
+            failed.push(server);
+            console.log(run.log.join("\n"));
+          }
+        } finally {
+          await run.stop();
+        }
+        continue;
+      }
       const baseline = await timed("empty.mjs", join(empty, "empty.mjs"), { compatibility_date: config.compatibility_date, compatibility_flags: config.compatibility_flags }, {});
       baseline.child.kill();
       const run = await timed(config.main_module, bundle, config, smokeEnv(server));

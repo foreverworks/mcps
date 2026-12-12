@@ -261,6 +261,30 @@ describe("serveWorker, with Cloudflare's Rate Limiting bindings", () => {
   });
 });
 
+describe("serveWorker, handing its bindings to the server's own data", () => {
+  it("calls bind with the request's env before answering, and answers 500 when bind throws", async () => {
+    const seen: WorkerEnv[] = [];
+    const worker = serveWorker({
+      name: "rates",
+      version: "0.0.0",
+      register,
+      policy,
+      env: BASE_ENV,
+      log: () => undefined,
+      bind: (env) => {
+        seen.push(env);
+        if (env["BREAK"] === true) throw new Error("MCP_DATA is not bound");
+      },
+    });
+    const env: WorkerEnv = { MCP_DATA: { get: async () => null } };
+    const ok = await answerOf(await worker.fetch(workerRequest({ from: "192.0.2.91", body: JSON.stringify(INIT) }), env));
+    expect(ok.status).toBe(200);
+    expect(seen).toEqual([env]);
+    const broken = await answerOf(await worker.fetch(workerRequest({ from: "192.0.2.92", body: JSON.stringify(INIT) }), { BREAK: true }));
+    expect(broken).toEqual({ status: 500, contentType: "text/plain; charset=utf-8", retryAfter: null, body: "internal error\n" });
+  });
+});
+
 describe("serveWorker, with the shared pacer's binding", () => {
   // Made when the server is built, as a server's composition makes its pacers.
   const pace = makePacer(80, { key: "upstream" });

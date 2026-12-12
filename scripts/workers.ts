@@ -22,7 +22,11 @@
  * or wrangler) reads instead of repeating them, and, for a server that paces
  * an upstream, `durable_objects`: each Durable Object namespace binding the
  * Worker takes, by its `name` and the `class_name` the module exports for it
- * (the build checks that it does). The date may be no later than
+ * (the build checks that it does), and, for a server whose data is built
+ * outside the Worker and read from Cloudflare storage (mcp-kit's workerData.ts),
+ * `r2_buckets` and `d1_databases`: each a list of `{ "name": <identifier> }`,
+ * the binding's name in `env`, no ids (a deployment maps names to resources).
+ * No name may be used twice across all the bindings. The date may be no later than
  * the pinned workerd supports, which is the date the smoke runs at
  * (scripts/workers-smoke.ts).
  */
@@ -41,12 +45,17 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** A Durable Object namespace binding the Worker takes: its name in `env`, and the class the module exports for it. */
 export type DurableObjectBinding = { readonly name: string; readonly class_name: string };
 
+/** An R2 bucket or a D1 database binding the Worker takes: its name in `env`. */
+export type StorageBinding = { readonly name: string };
+
 /** What a server's worker.json holds: the settings a deployment of the bundle needs. */
 export type WorkerConfig = {
   readonly main_module: string;
   readonly compatibility_date: string;
   readonly compatibility_flags: readonly string[];
   readonly durable_objects?: readonly DurableObjectBinding[];
+  readonly r2_buckets?: readonly StorageBinding[];
+  readonly d1_databases?: readonly StorageBinding[];
 };
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -67,6 +76,19 @@ const durableObjectsOf = (server: string, raw: unknown): readonly DurableObjectB
   return bindings;
 };
 
+/** worker.json's `r2_buckets` or `d1_databases`, checked: a list of bindings, each exactly a name. */
+const storageOf = (server: string, field: "r2_buckets" | "d1_databases", raw: unknown): readonly StorageBinding[] => {
+  const at = `servers/${server}/worker.json: ${field}`;
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error(`${at} is not a list of bindings`);
+  return raw.map((entry: unknown, i): StorageBinding => {
+    const binding = entry as Partial<Record<keyof StorageBinding, unknown>> | null;
+    const keys = Object.keys(binding ?? {}).sort();
+    if (keys.join() !== "name") throw new Error(`${at}[${i}] has ${keys.join(", ") || "nothing"}: each holds exactly name`);
+    if (typeof binding?.name !== "string" || !IDENTIFIER.test(binding.name)) throw new Error(`${at}[${i}]: name is an identifier`);
+    return { name: binding.name };
+  });
+};
+
 /** Node's modules a public server's bundle must not import: nothing it runs listens, spawns or opens a raw socket pool of its own. */
 export const FORBIDDEN_IMPORTS: readonly string[] = ["http", "https", "http2", "child_process", "worker_threads", "cluster"].flatMap((name) => [name, `node:${name}`]);
 
@@ -85,7 +107,7 @@ export const workerConfigOf = (server: string, raw: unknown, newest: string): Wo
   const config = raw as Partial<Record<keyof WorkerConfig, unknown>> | null;
   const keys = Object.keys(config ?? {}).sort();
   const wanted = ["compatibility_date", "compatibility_flags", "main_module"];
-  const optional = ["durable_objects"];
+  const optional = ["durable_objects", "r2_buckets", "d1_databases"];
   if (keys.filter((key) => !optional.includes(key)).join() !== wanted.join()) {
     throw new Error(`servers/${server}/worker.json has ${keys.join(", ") || "nothing"}: it holds exactly ${wanted.join(", ")}, and ${optional.join(", ")} if the Worker takes any`);
   }
@@ -96,8 +118,19 @@ export const workerConfigOf = (server: string, raw: unknown, newest: string): Wo
   const flags = config.compatibility_flags;
   if (!Array.isArray(flags) || !flags.every((flag) => typeof flag === "string" && /^[a-z0-9_]+$/.test(flag))) throw new Error(`servers/${server}/worker.json: compatibility_flags is not a list of flag names`);
   if (!flags.includes("nodejs_compat")) throw new Error(`servers/${server}/worker.json: compatibility_flags must include nodejs_compat (the Worker reads its variables from process.env)`);
-  const base = { main_module: config.main_module, compatibility_date: date, compatibility_flags: flags as readonly string[] };
-  return config.durable_objects === undefined ? base : { ...base, durable_objects: durableObjectsOf(server, config.durable_objects) };
+  const result: WorkerConfig = {
+    main_module: config.main_module,
+    compatibility_date: date,
+    compatibility_flags: flags as readonly string[],
+    ...(config.durable_objects === undefined ? {} : { durable_objects: durableObjectsOf(server, config.durable_objects) }),
+    ...(config.r2_buckets === undefined ? {} : { r2_buckets: storageOf(server, "r2_buckets", config.r2_buckets) }),
+    ...(config.d1_databases === undefined ? {} : { d1_databases: storageOf(server, "d1_databases", config.d1_databases) }),
+  };
+  // One namespace for every kind of binding: `env` holds them all by name.
+  const names = [...(result.durable_objects ?? []), ...(result.r2_buckets ?? []), ...(result.d1_databases ?? [])].map((binding) => binding.name);
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  if (twice !== undefined) throw new Error(`servers/${server}/worker.json binds the name ${twice} twice`);
+  return result;
 };
 
 /** The lines sha256sum prints for these files, in name order, so the file is the same for the same bytes. */

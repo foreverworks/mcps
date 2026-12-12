@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { workerdConfig } from "../workers-smoke.js";
+import { miniflareOptions, needsMiniflare, olderDate, seedBucketOf, workerdConfig } from "../workers-smoke.js";
 import { sha256Sums, workerConfigOf, workerdDateOf, workerServers } from "../workers.js";
 
 const CONFIG = { main_module: "bnr.mjs", compatibility_date: "2026-12-01", compatibility_flags: ["nodejs_compat"] };
@@ -29,6 +29,28 @@ describe("the Worker build", () => {
     expect(() => workerConfigOf("bnr", { ...CONFIG, durable_objects: [{ name: "MCP PACER", class_name: "UpstreamPacer" }] }, "2026-12-10")).toThrow(/are identifiers/);
     const twice = { name: "MCP_PACER", class_name: "UpstreamPacer" };
     expect(() => workerConfigOf("bnr", { ...CONFIG, durable_objects: [twice, twice] }, "2026-12-10")).toThrow(/binds a name twice/);
+  });
+
+  it("takes the R2 buckets and D1 databases a Worker declares, each exactly a name, kept as written", () => {
+    const stored = { ...CONFIG, r2_buckets: [{ name: "MCP_DATA" }] };
+    expect(workerConfigOf("bnr", stored, "2026-12-10")).toEqual(stored);
+    const queried = { ...CONFIG, d1_databases: [{ name: "MCP_DB_BLUE" }, { name: "MCP_DB_GREEN" }] };
+    expect(workerConfigOf("bnr", queried, "2026-12-10")).toEqual(queried);
+    const all = { ...CONFIG, durable_objects: [{ name: "MCP_PACER", class_name: "UpstreamPacer" }], ...stored, ...queried };
+    expect(workerConfigOf("bnr", all, "2026-12-10")).toEqual(all);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [] }, "2026-12-10")).toThrow(/r2_buckets is not a list of bindings/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, d1_databases: "MCP_DB_BLUE" }, "2026-12-10")).toThrow(/d1_databases is not a list of bindings/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "MCP_DATA", id: "abc" }] }, "2026-12-10")).toThrow(/r2_buckets\[0\] has id, name: each holds exactly name/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{}] }, "2026-12-10")).toThrow(/has nothing/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, d1_databases: [{ name: "MCP DB" }] }, "2026-12-10")).toThrow(/d1_databases\[0\]: name is an identifier/);
+  });
+
+  it("refuses a name used twice, in one list or across the bindings", () => {
+    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "MCP_DATA" }, { name: "MCP_DATA" }] }, "2026-12-10")).toThrow(/binds the name MCP_DATA twice/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "MCP_DATA" }], d1_databases: [{ name: "MCP_DATA" }] }, "2026-12-10")).toThrow(/binds the name MCP_DATA twice/);
+    expect(() =>
+      workerConfigOf("bnr", { ...CONFIG, durable_objects: [{ name: "MCP_DATA", class_name: "UpstreamPacer" }], r2_buckets: [{ name: "MCP_DATA" }] }, "2026-12-10"),
+    ).toThrow(/binds the name MCP_DATA twice/);
   });
 
   it("finds every server with a Worker entry, each with a worker.json that passes", () => {
@@ -77,5 +99,39 @@ describe("the Worker build", () => {
     expect(config).toContain('(name = "http1", address = "127.0.0.1:18001", http = (), service = "main1")');
     expect(config).toContain('allow = ["public", "local"]');
     expect(workerdConfig("bnr.mjs", paced, 18_000, {}, { durableObjects: false })).not.toContain("durableObject");
+  });
+});
+
+describe("the Worker smoke for a server with data", () => {
+  const data = { ...CONFIG, r2_buckets: [{ name: "MCP_DATA" }], d1_databases: [{ name: "MCP_DB_BLUE" }, { name: "MCP_DB_GREEN" }], durable_objects: [{ name: "MCP_PACER", class_name: "UpstreamPacer" }] };
+
+  it("runs under Miniflare when the Worker declares R2 buckets or D1 databases, and under workerd otherwise", () => {
+    expect(needsMiniflare(CONFIG)).toBe(false);
+    expect(needsMiniflare({ ...CONFIG, durable_objects: [{ name: "MCP_PACER", class_name: "UpstreamPacer" }] })).toBe(false);
+    expect(needsMiniflare({ r2_buckets: [{ name: "MCP_DATA" }] })).toBe(true);
+    expect(needsMiniflare({ d1_databases: [{ name: "MCP_DB_BLUE" }] })).toBe(true);
+  });
+
+  it("seeds the bucket named MCP_DATA, else the first", () => {
+    expect(seedBucketOf({ r2_buckets: [{ name: "OTHER" }, { name: "MCP_DATA" }] })).toBe("MCP_DATA");
+    expect(seedBucketOf({ r2_buckets: [{ name: "OTHER" }] })).toBe("OTHER");
+    expect(seedBucketOf({})).toBeUndefined();
+  });
+
+  it("gives Miniflare the declared bindings, the variables as text, the caller header, and the older of the two dates", () => {
+    const options = miniflareOptions("/tmp/bnr.mjs", data, 18_000, { MCP_HTTP_PATH: "/bnr" }, olderDate("2026-12-10", "2026-12-08"));
+    expect(options).toMatchObject({
+      modules: [{ type: "ESModule", path: "/tmp/bnr.mjs" }],
+      modulesRoot: "/tmp",
+      compatibilityDate: "2026-12-08",
+      compatibilityFlags: ["nodejs_compat"],
+      bindings: { MCP_HTTP_PATH: "/bnr" },
+      r2Buckets: ["MCP_DATA"],
+      d1Databases: ["MCP_DB_BLUE", "MCP_DB_GREEN"],
+      durableObjects: { MCP_PACER: "UpstreamPacer" },
+      stripCfConnectingIp: false,
+      host: "127.0.0.1",
+      port: 18_000,
+    });
   });
 });

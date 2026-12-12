@@ -18,6 +18,7 @@
 export { makeErrorKit, makeRequired, type ErrorKit } from "./errors.js";
 export { asFailure, failure, makeHandled, outcomeOf, type EnvelopeVocabulary, type ToolResult } from "./envelope.js";
 export { once } from "./once.js";
+export { gzipDeterministic, writeDataObject, type DataObjectInput, type WrittenData } from "./dataObject.js";
 export { cnp, iban, romanianCif, type Checked } from "./identifiers.js";
 export { packageIdentity, productIcons, type PackageIdentity } from "./packageIdentity.js";
 export { identityOf, pngIconOf, versionOf } from "./identity.js";

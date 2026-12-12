@@ -1,0 +1,200 @@
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+
+import { describe, expect, it } from "vitest";
+
+import { bucketOf, d1Of, DATA_BINDING, followPointer, gunzipInto, parsePointer, type DataBucket, type DataPointer } from "../src/worker.js";
+
+const SHA = "a".repeat(64);
+const pointerText = (over: Record<string, unknown> = {}): string =>
+  JSON.stringify({ format: "demo/1", built_at: "2026-12-01T03:00:00Z", key: "demo/blue.bin", bytes: 5, sha256: SHA, source: { url: "https://example.com/data" }, ...over });
+
+const streamOf = (bytes: Uint8Array, chunk = 7): ReadableStream<Uint8Array> => {
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      if (at >= bytes.length) return controller.close();
+      controller.enqueue(bytes.slice(at, at + chunk));
+      at += chunk;
+    },
+  });
+};
+const text = (s: string): Uint8Array => new TextEncoder().encode(s);
+const object = (bytes: Uint8Array) => ({ body: streamOf(bytes), size: bytes.length, etag: "e" });
+
+describe("bindings", () => {
+  it("hands back the binding, or says what to declare", () => {
+    const bucket = { get: async () => null };
+    expect(bucketOf({ [DATA_BINDING]: bucket })).toBe(bucket);
+    expect(() => bucketOf({})).toThrow("MCP_DATA is not bound: declare it in worker.json and bind it in the deployment");
+    expect(() => bucketOf(undefined, "OTHER")).toThrow(/OTHER is not bound/);
+    expect(() => bucketOf({ MCP_DATA: "x" })).toThrow(/not an R2 bucket binding/);
+    const db = { prepare: () => undefined, batch: async () => [] };
+    expect(d1Of({ MCP_DB_BLUE: db }, "MCP_DB_BLUE")).toBe(db);
+    expect(() => d1Of({}, "MCP_DB_GREEN")).toThrow(/MCP_DB_GREEN is not bound/);
+    expect(() => d1Of({ MCP_DB_GREEN: {} }, "MCP_DB_GREEN")).toThrow(/not a D1 database binding/);
+  });
+});
+
+describe("parsePointer", () => {
+  it("reads an object pointer and a D1 pointer", () => {
+    expect(parsePointer(pointerText())).toEqual({ format: "demo/1", built_at: "2026-12-01T03:00:00Z", key: "demo/blue.bin", bytes: 5, sha256: SHA, source: { url: "https://example.com/data" } });
+    const d1 = parsePointer(JSON.stringify({ format: "demo/2", built_at: "2026-12-01T03:00:00.123Z", binding: "MCP_DB_BLUE", source: {} }));
+    expect(d1).toEqual({ format: "demo/2", built_at: "2026-12-01T03:00:00.123Z", binding: "MCP_DB_BLUE", source: {} });
+  });
+
+  it("refuses what is not a pointer, each field by name", () => {
+    expect(() => parsePointer("{")).toThrow(/not JSON/);
+    expect(() => parsePointer("[]")).toThrow(/not a JSON object/);
+    expect(() => parsePointer(pointerText({ format: "demo" }))).toThrow(/format/);
+    expect(() => parsePointer(pointerText({ built_at: "yesterday" }))).toThrow(/built_at/);
+    expect(() => parsePointer(pointerText({ source: "x" }))).toThrow(/source/);
+    expect(() => parsePointer(pointerText({ key: undefined }))).toThrow(/key/);
+    expect(() => parsePointer(pointerText({ key: "../x" }))).toThrow(/key/);
+    expect(() => parsePointer(pointerText({ key: "/demo/blue.bin" }))).toThrow(/key/);
+    expect(() => parsePointer(pointerText({ bytes: -1 }))).toThrow(/bytes/);
+    expect(() => parsePointer(pointerText({ bytes: 1.5 }))).toThrow(/bytes/);
+    expect(() => parsePointer(pointerText({ sha256: "ABC" }))).toThrow(/sha256/);
+    expect(() => parsePointer(pointerText({ binding: "MCP_DB_BLUE" }))).toThrow(/holds one of the two/);
+    expect(() => parsePointer(JSON.stringify({ format: "demo/1", built_at: "2026-12-01T03:00:00Z", binding: "not ok", source: {} }))).toThrow(/binding/);
+  });
+});
+
+describe("gunzipInto", () => {
+  const data = text("the quick brown fox jumps over the lazy dog".repeat(50));
+
+  it("fills one array of exactly the pointer's size, whatever the chunking", async () => {
+    const out = await gunzipInto(streamOf(gzipSync(data), 5), data.length);
+    expect(Buffer.from(out).equals(Buffer.from(data))).toBe(true);
+    expect(out.buffer.byteLength).toBe(data.length);
+  });
+
+  it("throws when the object is longer or shorter than said, or not gzip", async () => {
+    await expect(gunzipInto(streamOf(gzipSync(data)), data.length - 1)).rejects.toThrow(/longer than the/);
+    await expect(gunzipInto(streamOf(gzipSync(data)), data.length + 1)).rejects.toThrow(/is \d+ bytes, not the/);
+    await expect(gunzipInto(streamOf(text("plain")), 5)).rejects.toThrow();
+  });
+});
+
+/** A bucket of named objects that counts its reads, and a clock the test moves. */
+const fixture = () => {
+  const objects = new Map<string, Uint8Array>();
+  const reads: string[] = [];
+  const bucket: DataBucket = {
+    get: async (key) => {
+      reads.push(key);
+      const bytes = objects.get(key);
+      return bytes === undefined ? null : object(bytes);
+    },
+  };
+  const clock = { at: 1_000_000 };
+  const publish = (slot: string, built: string, format = "demo/1"): void => {
+    objects.set(`demo/${slot}.bin`, text(`data ${slot}`));
+    objects.set("demo/current.json", text(pointerText({ format, built_at: built, key: `demo/${slot}.bin`, bytes: 0, sha256: createHash("sha256").update(slot).digest("hex") })));
+  };
+  return { objects, reads, bucket, clock, publish };
+};
+
+describe("followPointer", () => {
+  const make = (f: ReturnType<typeof fixture>, load?: (b: DataBucket, p: DataPointer) => Promise<string>) => {
+    const loads: string[] = [];
+    const follower = followPointer<string>({
+      server: "demo",
+      formats: ["demo/1"],
+      ttlMs: 60_000,
+      now: () => f.clock.at,
+      load:
+        load ??
+        (async (bucket, pointer) => {
+          loads.push(pointer.key ?? "");
+          return new TextDecoder().decode(await new Response((await bucket.get(pointer.key ?? ""))?.body).arrayBuffer());
+        }),
+    });
+    follower.bind(f.bucket);
+    return { follower, loads };
+  };
+
+  it("reads the pointer once a minute, and loads only when the data changed", async () => {
+    const f = fixture();
+    f.publish("blue", "2026-12-01T03:00:00Z");
+    const { follower, loads } = make(f);
+    expect((await follower.current()).value).toBe("data blue");
+    f.clock.at += 30_000;
+    await follower.current();
+    expect(f.reads.filter((k) => k === "demo/current.json")).toHaveLength(1);
+    f.clock.at += 31_000;
+    expect((await follower.current()).value).toBe("data blue");
+    expect(f.reads.filter((k) => k === "demo/current.json")).toHaveLength(2);
+    expect(loads).toEqual(["demo/blue.bin"]);
+    f.publish("green", "2026-12-02T03:00:00Z");
+    f.clock.at += 61_000;
+    const answer = await follower.current();
+    expect(answer.value).toBe("data green");
+    expect(answer.pointer.built_at).toBe("2026-12-02T03:00:00Z");
+    expect(answer.stale).toBeUndefined();
+    expect(loads).toEqual(["demo/blue.bin", "demo/green.bin"]);
+    expect(follower.peek()?.value).toBe("data green");
+  });
+
+  it("answers from the old data while a load is in flight, and runs one load at a time", async () => {
+    const f = fixture();
+    f.publish("blue", "2026-12-01T03:00:00Z");
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let started = 0;
+    const { follower } = make(f, async (_bucket, pointer) => {
+      started += 1;
+      if (pointer.key === "demo/green.bin") await gate;
+      return pointer.key ?? "";
+    });
+    expect((await follower.current()).value).toBe("demo/blue.bin");
+    f.publish("green", "2026-12-02T03:00:00Z");
+    f.clock.at += 61_000;
+    const loading = follower.current();
+    await Promise.resolve();
+    expect((await follower.current()).value).toBe("demo/blue.bin");
+    expect((await follower.current()).value).toBe("demo/blue.bin");
+    release();
+    expect((await loading).value).toBe("demo/green.bin");
+    expect(started).toBe(2);
+  });
+
+  it("keeps the old data after a failed load or a format it does not know, and says why", async () => {
+    const f = fixture();
+    f.publish("blue", "2026-12-01T03:00:00Z");
+    const { follower } = make(f, async (bucket, pointer) => {
+      if (pointer.key === "demo/green.bin") throw new Error("the object is truncated");
+      return new TextDecoder().decode(await new Response((await bucket.get(pointer.key ?? ""))?.body).arrayBuffer());
+    });
+    await follower.current();
+    f.publish("green", "2026-12-02T03:00:00Z");
+    f.clock.at += 61_000;
+    const failed = await follower.current();
+    expect(failed.value).toBe("data blue");
+    expect(failed.stale).toBe("the data is from 2026-12-01T03:00:00Z, and newer data could not be loaded: the object is truncated");
+    // Not tried again within the ttl.
+    const reads = f.reads.length;
+    await follower.current();
+    expect(f.reads.length).toBe(reads);
+    f.publish("blue2", "2026-12-03T03:00:00Z", "demo/9");
+    f.clock.at += 61_000;
+    expect((await follower.current()).stale).toMatch(/format demo\/9, and this server reads demo\/1/);
+    // A good pointer again clears it.
+    f.publish("blue", "2026-12-04T03:00:00Z");
+    f.clock.at += 61_000;
+    const healed = await follower.current();
+    expect(healed.value).toBe("data blue");
+    expect(healed.stale).toBeUndefined();
+  });
+
+  it("throws a clear error while there has never been a value, and tries again at the next request", async () => {
+    const f = fixture();
+    const { follower } = make(f);
+    await expect(follower.current()).rejects.toThrow(/demo: there is no data to answer with: demo\/current.json is not in the bucket/);
+    expect(follower.peek()).toBeUndefined();
+    f.publish("blue", "2026-12-01T03:00:00Z");
+    expect((await follower.current()).value).toBe("data blue");
+    const loose = followPointer<string>({ server: "demo", formats: ["demo/1"], load: async () => "" });
+    await expect(loose.current()).rejects.toThrow(/never bound/);
+  });
+});
