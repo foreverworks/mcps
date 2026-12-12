@@ -21,6 +21,12 @@ import { integerText } from "../domain/indicators.js";
 export const ANAF_BASE = "https://webservicesp.anaf.ro";
 const PACE_MS = 1_100;
 
+/** Names the web services to the kit's shared pacer: on a Worker with the MCP_PACER binding, every isolate takes its turns from one place. */
+const PACE_KEY = "anaf-webservicesp";
+
+/** How long one request may take; a turn that would come later is refused rather than queued past it. */
+const TIMEOUT_MS = 30_000;
+
 type VatAnswer = {
   readonly found?: readonly RawVat[];
   readonly notFound?: readonly (number | string)[];
@@ -128,7 +134,7 @@ export const makeAnaf = ({ fetch: injected, base = ANAF_BASE, sleep }: AnafOptio
     service: "ANAF",
     isRetryable: (status: number) => status === 429 || status >= 500,
     attempts: 2,
-    timeoutMs: 30_000,
+    timeoutMs: TIMEOUT_MS,
     headers: { "user-agent": "mcps-romania-companies/1.0 (+https://github.com/foreverworks/mcps)" },
     fetch: injected ?? liveFetch,
     ...(sleep !== undefined ? { sleep } : {}),
@@ -143,7 +149,7 @@ export const makeAnaf = ({ fetch: injected, base = ANAF_BASE, sleep }: AnafOptio
       return failureFor(failure);
     },
   });
-  const paced = makePacer(PACE_MS, sleep !== undefined ? { sleep } : {});
+  const paced = makePacer(PACE_MS, { key: PACE_KEY, maxWaitMs: TIMEOUT_MS, ...(sleep !== undefined ? { sleep } : {}) });
   return {
     vat: async (cuis, day) => {
       const out: VatRecord[] = [];

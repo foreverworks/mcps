@@ -188,6 +188,37 @@ export const LIVE_STEPS: Readonly<Record<string, readonly LiveStep[]>> = {
       },
     },
   ],
+  "romania-companies": [
+    // Answered from the seeded D1 database (servers/romania-companies/scripts/worker-seed.ts): the test fixtures' invented companies.
+    {
+      tool: "search_companies",
+      sdk: true,
+      arguments: () => ({ name: "brutaria" }),
+      check: (result) => (JSON.stringify(result.data).toUpperCase().includes("BRUT") ? undefined : `no seeded bakery found: ${JSON.stringify(result.data).slice(0, 300)}`),
+      pauseMs: 0,
+    },
+    {
+      tool: "company",
+      sdk: true,
+      arguments: () => ({ company: "32601971", live: false }),
+      check: (result) => (JSON.stringify(result.data).includes("32601971") ? undefined : `the seeded company was not found: ${JSON.stringify(result.data).slice(0, 300)}`),
+      pauseMs: 0,
+    },
+    {
+      tool: "find_caen",
+      sdk: true,
+      arguments: () => ({ query: "6210" }),
+      check: (result) => (JSON.stringify(result.data).includes("6210") ? undefined : `CAEN 6210 was not found: ${JSON.stringify(result.data).slice(0, 300)}`),
+      pauseMs: 0,
+    },
+    // ANAF's live VAT registry, through the pacer, for a large public company.
+    {
+      tool: "vat_status",
+      sdk: true,
+      arguments: () => ({ cuis: ["14399840"] }),
+      check: (result) => (JSON.stringify(result.data).includes("14399840") ? undefined : `ANAF did not answer for 14399840: ${JSON.stringify(result.data).slice(0, 300)}`),
+    },
+  ],
 };
 
 /** Variables a server's Worker needs beyond the shared ones. */

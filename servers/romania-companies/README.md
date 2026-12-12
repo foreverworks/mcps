@@ -271,6 +271,21 @@ catalogue first and writes nothing when both fingerprints are unchanged. D1 has
 no ATTACH, so both sources live in one database and the two `meta` tables are
 `onrc_meta` and `mf_meta`.
 
+### On Cloudflare Workers
+
+To host it yourself for anyone, it also runs as a Cloudflare Worker: deploy
+`romania-companies.mjs` and its settings `romania-companies.json` from one of
+this repository's `workers-*` releases, pinned by the digest in its
+`SHA256SUMS`. It binds two D1 databases, `MCP_DB_BLUE` and `MCP_DB_GREEN`, an
+R2 bucket, `MCP_DATA`, and the pacer's Durable Object, `MCP_PACER`. A
+scheduled job imports the export above into the database not in use, checks
+its row counts and full-text probes, and then writes the pointer
+`romania-companies/current.json` to the bucket, the pointer.json with
+`binding` set to that database's name. The Worker follows the pointer; a
+database that does not answer keeps the Worker on the one it had. Under
+`MCP_EGRESS_ALLOW`, allow `webservicesp.anaf.ro`, where the VAT registry and
+the balance sheets are read live.
+
 ## Limitations
 
 - **No shareholders and no beneficial owners.** ONRC sells those as paid
