@@ -40,7 +40,7 @@ export type WrittenData = {
   readonly storedBytes: number;
 };
 
-/** The same bytes give the same gzip on every platform: level 9, no mtime, and the header's OS byte fixed (zlib writes the platform's). */
+/** The same bytes give the same gzip with the same Node and zlib: level 9, no mtime, and the header's OS byte fixed (zlib writes the platform's). A different zlib may compress differently, so a build's identity is the sha256 it records, not a rebuild's. */
 export const gzipDeterministic = (bytes: Uint8Array): Uint8Array => {
   const out = new Uint8Array(gzipSync(bytes, { level: 9 }));
   out.fill(0, 4, 8);
@@ -49,7 +49,7 @@ export const gzipDeterministic = (bytes: Uint8Array): Uint8Array => {
 };
 
 /**
- * Gzips the data (level 9, deterministic) into `<dir>/<server>.<ext>.gz` and
+ * Gzips the data (level 9, the same bytes for the same Node and zlib) into `<dir>/<server>.<ext>.gz` and
  * writes `<dir>/pointer.json` beside it: format, built_at, bytes (the
  * uncompressed length), sha256 (of the gzip file) and source, no key.
  */

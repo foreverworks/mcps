@@ -58,6 +58,13 @@ export type WorkerConfig = {
   readonly d1_databases?: readonly StorageBinding[];
 };
 
+/**
+ * Names the kit reads from `env` for itself: the Rate Limiting bindings a
+ * deployment adds (never declared here), the pacer's Durable Object namespace
+ * (a durable_objects binding only) and the data bucket (an r2_buckets binding only).
+ */
+const RESERVED: Readonly<Record<string, "durable_objects" | "r2_buckets" | undefined>> = { MCP_RATE_LIMITER: undefined, MCP_SHARED_RATE_LIMITER: undefined, MCP_PACER: "durable_objects", MCP_DATA: "r2_buckets" };
+
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** worker.json's `durable_objects`, checked: a list of bindings, each a name and a class, with no name twice. */
@@ -128,6 +135,13 @@ export const workerConfigOf = (server: string, raw: unknown, newest: string): Wo
   };
   // One namespace for every kind of binding: `env` holds them all by name.
   const names = [...(result.durable_objects ?? []), ...(result.r2_buckets ?? []), ...(result.d1_databases ?? [])].map((binding) => binding.name);
+  for (const [field, bindings] of [["durable_objects", result.durable_objects], ["r2_buckets", result.r2_buckets], ["d1_databases", result.d1_databases]] as const) {
+    const clash = (bindings ?? []).find((binding) => binding.name in RESERVED && RESERVED[binding.name] !== field);
+    if (clash !== undefined) {
+      const only = RESERVED[clash.name];
+      throw new Error(`servers/${server}/worker.json: ${field} binds ${clash.name}, a name the kit reads for itself${only === undefined ? " (a deployment's Rate Limiting binding, never declared here)" : `, only ever as a ${only} binding`}`);
+    }
+  }
   const twice = names.find((name, i) => names.indexOf(name) !== i);
   if (twice !== undefined) throw new Error(`servers/${server}/worker.json binds the name ${twice} twice`);
   return result;

@@ -264,6 +264,7 @@ describe("serveWorker, with Cloudflare's Rate Limiting bindings", () => {
 describe("serveWorker, handing its bindings to the server's own data", () => {
   it("calls bind with the request's env before answering, and answers 500 when bind throws", async () => {
     const seen: WorkerEnv[] = [];
+    const contexts: unknown[] = [];
     const worker = serveWorker({
       name: "rates",
       version: "0.0.0",
@@ -271,8 +272,9 @@ describe("serveWorker, handing its bindings to the server's own data", () => {
       policy,
       env: BASE_ENV,
       log: () => undefined,
-      bind: (env) => {
+      bind: (env, ctx) => {
         seen.push(env);
+        contexts.push(ctx);
         if (env["BREAK"] === true) throw new Error("MCP_DATA is not bound");
       },
     });
@@ -280,6 +282,10 @@ describe("serveWorker, handing its bindings to the server's own data", () => {
     const ok = await answerOf(await worker.fetch(workerRequest({ from: "192.0.2.91", body: JSON.stringify(INIT) }), env));
     expect(ok.status).toBe(200);
     expect(seen).toEqual([env]);
+    expect(contexts).toEqual([undefined]);
+    const context = { waitUntil: () => undefined };
+    await worker.fetch(workerRequest({ from: "192.0.2.93", body: JSON.stringify(INIT) }), env, context);
+    expect(contexts[1]).toBe(context);
     const broken = await answerOf(await worker.fetch(workerRequest({ from: "192.0.2.92", body: JSON.stringify(INIT) }), { BREAK: true }));
     expect(broken).toEqual({ status: 500, contentType: "text/plain; charset=utf-8", retryAfter: null, body: "internal error\n" });
   });

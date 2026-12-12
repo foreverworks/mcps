@@ -85,8 +85,11 @@ export const isFormat = (text: string): boolean => FORMAT.test(text);
 
 /**
  * A pointer as the job wrote it, checked: a format (`<server>/<n>`), a UTC
- * build time, a source object, and either `key`, `bytes` and `sha256` (a
- * bucket object) or `binding` (a D1 database), never both.
+ * build time, a source object, and either `key` (under the server's own
+ * folder, the format's name), `bytes` and `sha256` (a bucket object) or
+ * `binding` (a D1 database), never both. The sha256 is the object's identity:
+ * a new one means new data. The uploader checks the object against it; the
+ * Worker does not hash what it reads.
  */
 export const parsePointer = (text: string): DataPointer => {
   let raw: unknown;
@@ -108,23 +111,49 @@ export const parsePointer = (text: string): DataPointer => {
     return { ...common, binding };
   }
   if (typeof key !== "string" || !KEY.test(key) || key.includes("..") || key.includes("//") || key.endsWith("/")) throw new Error("the data pointer's key is not an object key");
+  if (!key.startsWith(`${format.slice(0, format.indexOf("/"))}/`)) throw new Error(`the data pointer's key ${key} is not under ${format.slice(0, format.indexOf("/"))}/`);
   if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) throw new Error("the data pointer's bytes is not a size");
   if (typeof sha256 !== "string" || !SHA256.test(sha256)) throw new Error("the data pointer's sha256 is not 64 lowercase hex digits");
   return { ...common, key, bytes, sha256 };
 };
+
+/** The most an object may decompress to: an isolate has 128 MB, so a pointer asking for more is wrong. */
+export const MAX_DATA_BYTES = 512 * 1024 * 1024;
 
 /**
  * Gunzips a stream into one preallocated array of exactly `bytes`, so the
  * heap holds the data once (never the compressed object, the chunks and the
  * joined result at the same time). A stream that decompresses to more or to
  * fewer bytes than `bytes` is a throw: the pointer and the object disagree.
+ * The source is pumped into the decompressor by hand, so that on any failure
+ * (a bad size, corrupt gzip, too much output) the source itself is cancelled
+ * and R2 stops sending.
  */
 export const gunzipInto = async (body: ReadableStream<Uint8Array>, bytes: number): Promise<Uint8Array> => {
-  if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error(`gunzipInto: ${bytes} is not a size`);
+  if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_DATA_BYTES) {
+    await body.cancel().catch(() => undefined);
+    throw new Error(`gunzipInto: ${bytes} is not a size from 0 to ${MAX_DATA_BYTES} bytes`);
+  }
   const out = new Uint8Array(bytes);
-  const reader = body.pipeThrough(new DecompressionStream("gzip")).getReader();
-  let at = 0;
+  const source = body.getReader();
+  const { readable, writable } = new DecompressionStream("gzip");
+  const writer = writable.getWriter();
+  const reader = readable.getReader();
+  const pumped = (async (): Promise<void> => {
+    try {
+      for (;;) {
+        const { done, value } = await source.read();
+        if (done) return await writer.close();
+        await writer.write(value);
+      }
+    } catch (error: unknown) {
+      await writer.abort(error).catch(() => undefined);
+      throw error;
+    }
+  })();
+  pumped.catch(() => undefined);
   try {
+    let at = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -132,12 +161,15 @@ export const gunzipInto = async (body: ReadableStream<Uint8Array>, bytes: number
       out.set(value, at);
       at += value.length;
     }
+    await pumped;
+    if (at !== bytes) throw new Error(`the object is ${at} bytes, not the ${bytes} its pointer says`);
+    return out;
   } catch (error: unknown) {
-    await reader.cancel().catch(() => undefined);
+    await source.cancel(error).catch(() => undefined);
+    await writer.abort(error).catch(() => undefined);
+    await reader.cancel(error).catch(() => undefined);
     throw error;
   }
-  if (at !== bytes) throw new Error(`the object is ${at} bytes, not the ${bytes} its pointer says`);
-  return out;
 };
 
 /** A pointer is small; one that is not is not a pointer. */
@@ -178,14 +210,28 @@ export type FollowOptions<T> = {
   readonly now?: () => number;
 };
 
+/** The part of a Worker's ExecutionContext that keeps a request's work alive after its answer. */
+export type WorkerContext = { readonly waitUntil: (promise: Promise<unknown>) => void };
+
 export type Follower<T> = {
-  /** Hands the follower the bucket (the Worker's binding reaches code only with a request). Called at every request; the latest wins. */
-  readonly bind: (bucket: DataBucket) => void;
-  /** The data to answer with now: from memory when the pointer was read within the ttl, else after reading it (and loading what it changed to). */
+  /**
+   * Hands the follower the bucket (the Worker's binding reaches code only with
+   * a request) and, when there is one, the request's context. Called at every
+   * request; the latest wins.
+   */
+  readonly bind: (bucket: DataBucket, ctx?: WorkerContext) => void;
+  /**
+   * The data to answer with now: from memory when the pointer was read within
+   * the ttl. When it was not, and data is held, the request answers from what
+   * is held and the read and the load run in the context's `waitUntil` (without
+   * a context, the request waits for them); with nothing held it waits.
+   */
   readonly current: () => Promise<Followed<T>>;
   /** What is held now, without reading anything. */
   readonly peek: () => Followed<T> | undefined;
 };
+
+const hasWaitUntil = (ctx: unknown): ctx is WorkerContext => typeof (ctx as Partial<WorkerContext> | undefined)?.waitUntil === "function";
 
 const sameData = (a: DataPointer, b: DataPointer): boolean => a.key === b.key && a.sha256 === b.sha256 && a.binding === b.binding;
 
@@ -194,23 +240,25 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
 /**
  * Follows `<server>/current.json`. The pointer is read at most once per ttl
  * (one small get), the object loaded only when the pointer's key, sha256 or
- * binding changed, and one load runs at a time: the request that finds the
- * data out of date reads and loads inside its own request, while others that
- * arrive meanwhile answer from what is held (a Worker's I/O belongs to the
- * request that started it, so nothing is loaded in the background). A load
+ * binding changed, and one load runs at a time. The request that finds the
+ * data out of date answers from what is held, and the read and the load run in
+ * its context's `waitUntil` (a Worker's I/O belongs to the request that
+ * started it, so it is never left to no request; with no context it waits for
+ * them instead). While one runs, others answer from what is held too. A load
  * that fails, or a pointer that cannot be read or is a format this code does
  * not know, leaves what is held in place and says why in `stale`; the next
  * attempt is a ttl later. With nothing ever loaded, the error is the answer,
  * and the next request tries again.
  */
 export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = Date.now }: FollowOptions<T>): Follower<T> => {
-  const state: { bucket?: DataBucket; held?: Followed<T>; checkedAt: number; inflight: Promise<void> | undefined } = { checkedAt: 0, inflight: undefined };
+  const state: { bucket?: DataBucket; ctx: WorkerContext | undefined; held?: Followed<T>; checkedAt: number; inflight: Promise<void> | undefined } = { checkedAt: 0, inflight: undefined, ctx: undefined };
 
   const refresh = async (bucket: DataBucket): Promise<void> => {
     try {
       const object = await bucket.get(`${server}/current.json`);
       if (object === null) throw new Error(`${server}/current.json is not in the bucket: no data has been published`);
       const pointer = parsePointer(await readText(object.body));
+      if (!pointer.format.startsWith(`${server}/`) || (pointer.key !== undefined && !pointer.key.startsWith(`${server}/`))) throw new Error(`the data pointer is not for ${server}: its format is ${pointer.format}${pointer.key === undefined ? "" : ` and its key ${pointer.key}`}`);
       if (!formats.includes(pointer.format)) throw new Error(`the data is in format ${pointer.format}, and this server reads ${formats.join(", ")}`);
       const held = state.held;
       if (held !== undefined && sameData(held.pointer, pointer)) {
@@ -228,8 +276,9 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
   };
 
   return {
-    bind: (bucket) => {
+    bind: (bucket, ctx) => {
       state.bucket = bucket;
+      state.ctx = hasWaitUntil(ctx) ? ctx : undefined;
     },
     peek: () => state.held,
     current: async () => {
@@ -242,7 +291,9 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
             if (state.inflight === run) state.inflight = undefined;
           });
           state.inflight = run;
-          await run;
+          // Data is held: answer with it, and let the request's context keep the read and the load alive. A refresh with data held never rejects.
+          if (state.held !== undefined && state.ctx !== undefined) state.ctx.waitUntil(run.catch(() => undefined));
+          else await run;
         } else if (state.held === undefined) {
           await state.inflight;
         }

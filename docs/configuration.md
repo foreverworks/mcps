@@ -401,26 +401,38 @@ into the idle one of two slots, `<server>/blue.<ext>` or
 ```
 
 `bytes` is the uncompressed size, `sha256` the digest of the stored (gzip)
-object, `source` what it was built from. A D1 pointer has `"binding":
+object, `source` what it was built from. The `key` is under the server's own
+folder, or the pointer is refused. The `sha256` is the object's identity (a new
+one means new data); the uploader checks the object against it, the Worker
+does not hash what it reads. A D1 pointer has `"binding":
 "MCP_DB_BLUE"` (or `GREEN`) in place of `key`, `bytes` and `sha256`. A build
 that fails never reaches the pointer, so the live slot is untouched, and the
 last good data keeps answering.
 
 **Following it.** `followPointer({ server, formats, load })` keeps the data in
-memory. It reads the pointer at most once a minute (one small `get`), calls
-`load(bucket, pointer)` only when the key, digest or binding changed, and runs
-one load at a time. While a load runs, other requests answer from the data
-they have; if the load fails, or the pointer names a `format` the code does not
-know, the old data stays and the answer carries a `stale` sentence saying why.
-With no data ever loaded, the request fails with a clear error. Objects are
-stored as gzip bytes, and `gunzipInto(body, bytes)` reads one into a single
-array of exactly the pointer's `bytes`, so the heap never holds the data twice;
-it throws when the object is longer or shorter. Check the heap after loading
-the real data: the isolate's limit is 128 MB.
+memory; the server's `bind(env, ctx)` hands it the bucket and the request's
+context (`follower.bind(bucketOf(env), ctx)`). It reads the pointer at most
+once a minute (one small `get`), calls `load(bucket, pointer)` only when the
+key, digest or binding changed, and runs one load at a time. The request that
+finds the data out of date answers from the data it has, and the read and the
+load run in the context's `waitUntil` (without a context the request waits for
+them); requests meanwhile answer from the old data too. If the load fails, or
+the pointer names a `format` the code does not know, the old data stays and the
+answer carries a `stale` sentence saying why. With no data ever loaded, the
+request fails with a clear error. So one request per minute, at most, re-reads
+the pointer.
+
+Objects are stored as gzip bytes, and `gunzipInto(body, bytes)` reads one into
+a single array of exactly the pointer's `bytes` (at most 512 MiB), so the heap
+never holds the data twice while loading; it throws when the object is longer
+or shorter, and cancels the source on any failure. **A reload holds the old
+data and the new for a moment, about twice the heap**, against the isolate's
+128 MB: check the heap after loading the real data, and size the dataset for
+two copies.
 
 **The builder.** `writeDataObject({ dir, server, format, ext, bytes, source })`,
 from the main entry of `@foreverworks/mcp-kit`, gzips the data (level 9, the
-same bytes every time) into `<dir>/<server>.<ext>.gz` and writes
+same bytes for the same Node and zlib) into `<dir>/<server>.<ext>.gz` and writes
 `<dir>/pointer.json` without its `key`, which the job adds when it uploads the
 object to the idle slot. A server's builder is a command the job runs
 (`npx tsx servers/<server>/scripts/build-data.ts --out <dir>`) that exits
@@ -428,7 +440,8 @@ non-zero on any failure.
 
 `npx tsx scripts/workers-smoke.ts` runs a server that declares `r2_buckets` or
 `d1_databases` under Miniflare, which provides the bindings in memory, with the
-same checks as any other server. It seeds them first from the optional
+same checks as any other server (the Durable Object pacer checks run only under
+workerd). It seeds them first from the optional
 `servers/<server>/scripts/worker-seed.ts`, which exports
 `seed(): Promise<{ r2?: Record<string, Uint8Array>; d1?: Record<string, string> }>`:
 object keys to bytes for the bucket, and for each D1 binding SQL with one

@@ -47,10 +47,18 @@ describe("the Worker build", () => {
 
   it("refuses a name used twice, in one list or across the bindings", () => {
     expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "MCP_DATA" }, { name: "MCP_DATA" }] }, "2026-12-10")).toThrow(/binds the name MCP_DATA twice/);
-    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "MCP_DATA" }], d1_databases: [{ name: "MCP_DATA" }] }, "2026-12-10")).toThrow(/binds the name MCP_DATA twice/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "BOOKS" }], d1_databases: [{ name: "BOOKS" }] }, "2026-12-10")).toThrow(/binds the name BOOKS twice/);
     expect(() =>
-      workerConfigOf("bnr", { ...CONFIG, durable_objects: [{ name: "MCP_DATA", class_name: "UpstreamPacer" }], r2_buckets: [{ name: "MCP_DATA" }] }, "2026-12-10"),
-    ).toThrow(/binds the name MCP_DATA twice/);
+      workerConfigOf("bnr", { ...CONFIG, durable_objects: [{ name: "LOCKS", class_name: "UpstreamPacer" }], r2_buckets: [{ name: "LOCKS" }] }, "2026-12-10"),
+    ).toThrow(/binds the name LOCKS twice/);
+  });
+
+  it("refuses a binding name the kit reads for itself, except where it is meant to be declared", () => {
+    expect(() => workerConfigOf("bnr", { ...CONFIG, d1_databases: [{ name: "MCP_PACER" }] }, "2026-12-10")).toThrow(/d1_databases binds MCP_PACER, a name the kit reads for itself, only ever as a durable_objects binding/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, durable_objects: [{ name: "MCP_DATA", class_name: "UpstreamPacer" }] }, "2026-12-10")).toThrow(/durable_objects binds MCP_DATA.*only ever as a r2_buckets binding/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, d1_databases: [{ name: "MCP_DATA" }] }, "2026-12-10")).toThrow(/binds MCP_DATA/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "MCP_RATE_LIMITER" }] }, "2026-12-10")).toThrow(/never declared here/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "MCP_SHARED_RATE_LIMITER" }] }, "2026-12-10")).toThrow(/never declared here/);
   });
 
   it("finds every server with a Worker entry, each with a worker.json that passes", () => {

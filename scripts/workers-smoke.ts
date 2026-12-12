@@ -625,7 +625,7 @@ const main = async (): Promise<void> => {
         const run = await startMiniflare(server, bundle, config);
         try {
           const result = await smoke(server, run.port);
-          const bindings = [...(config.r2_buckets ?? []).map((b) => `R2 ${b.name}`), ...(config.d1_databases ?? []).map((b) => `D1 ${b.name}`), ...(config.durable_objects ?? []).map((b) => `Durable Object ${b.name}`)].join(", ");
+          const bindings = [...(config.r2_buckets ?? []).map((b) => `R2 ${b.name}`), ...(config.d1_databases ?? []).map((b) => `D1 ${b.name}`)].join(", ");
           console.log(`${server} in Miniflare (${run.date}${run.date === config.compatibility_date ? "" : `, the date of Miniflare's workerd, older than worker.json's ${config.compatibility_date}`}, ${config.compatibility_flags.join(" ")}; ${bindings}): listening and seeded after ${run.startupMs.toFixed(0)} ms`);
           for (const line of result.lines) console.log(`  ${line}`);
           if (!result.ok) {

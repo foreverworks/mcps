@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { bucketOf, d1Of, DATA_BINDING, followPointer, gunzipInto, parsePointer, type DataBucket, type DataPointer } from "../src/worker.js";
+import { MAX_DATA_BYTES } from "../src/workerData.js";
 
 const SHA = "a".repeat(64);
 const pointerText = (over: Record<string, unknown> = {}): string =>
@@ -52,6 +53,7 @@ describe("parsePointer", () => {
     expect(() => parsePointer(pointerText({ key: undefined }))).toThrow(/key/);
     expect(() => parsePointer(pointerText({ key: "../x" }))).toThrow(/key/);
     expect(() => parsePointer(pointerText({ key: "/demo/blue.bin" }))).toThrow(/key/);
+    expect(() => parsePointer(pointerText({ key: "other/blue.bin" }))).toThrow(/key other\/blue.bin is not under demo\//);
     expect(() => parsePointer(pointerText({ bytes: -1 }))).toThrow(/bytes/);
     expect(() => parsePointer(pointerText({ bytes: 1.5 }))).toThrow(/bytes/);
     expect(() => parsePointer(pointerText({ sha256: "ABC" }))).toThrow(/sha256/);
@@ -73,6 +75,53 @@ describe("gunzipInto", () => {
     await expect(gunzipInto(streamOf(gzipSync(data)), data.length - 1)).rejects.toThrow(/longer than the/);
     await expect(gunzipInto(streamOf(gzipSync(data)), data.length + 1)).rejects.toThrow(/is \d+ bytes, not the/);
     await expect(gunzipInto(streamOf(text("plain")), 5)).rejects.toThrow();
+  });
+});
+
+describe("gunzipInto, stopping the source", () => {
+  // Bytes that do not compress, so the gzip is long enough that the source is still being read when a failure comes.
+  const data = ((): Uint8Array => {
+    let x = 123_456_789;
+    return Uint8Array.from({ length: 50_000 }, () => ((x ^= x << 13), (x ^= x >>> 17), (x ^= x << 5), x & 255));
+  })();
+  /** A stream of the gzip that says when it was cancelled. */
+  const watched = (bytes: Uint8Array, stallAfter?: number, chunk = 1024) => {
+    const seen = { cancelled: false, pulled: 0 };
+    let at = 0;
+    const body = new ReadableStream<Uint8Array>({
+      // A source that stalls after a few chunks, as a slow R2 read does, so a failure always comes while it has more to send.
+      pull: async (controller) => {
+        seen.pulled += 1;
+        if (stallAfter !== undefined && seen.pulled > stallAfter) return new Promise<void>(() => undefined);
+        if (at >= bytes.length) return controller.close();
+        controller.enqueue(bytes.slice(at, at + chunk));
+        at += chunk;
+      },
+      cancel: () => void (seen.cancelled = true),
+    });
+    return { body, seen };
+  };
+
+  it("cancels the source when the object is longer than said, corrupt, or the size is not one", async () => {
+    const gz = gzipSync(data);
+    const long = watched(gz, 8);
+    await expect(gunzipInto(long.body, 100)).rejects.toThrow(/longer than/);
+    expect(long.seen.cancelled).toBe(true);
+    const corrupt = watched(Uint8Array.from([...gz.slice(0, 10), ...new Uint8Array(60_000).fill(7)]), 8);
+    await expect(gunzipInto(corrupt.body, data.length)).rejects.toThrow();
+    expect(corrupt.seen.cancelled).toBe(true);
+    for (const size of [-1, 1.5, Number.NaN, MAX_DATA_BYTES + 1]) {
+      const bad = watched(gz);
+      await expect(gunzipInto(bad.body, size)).rejects.toThrow(/is not a size/);
+      expect(bad.seen.cancelled).toBe(true);
+      expect(bad.seen.pulled).toBe(0);
+    }
+  });
+
+  it("does not cancel a source it read to the end", async () => {
+    const whole = watched(gzipSync(data));
+    expect((await gunzipInto(whole.body, data.length)).length).toBe(data.length);
+    expect(whole.seen.cancelled).toBe(false);
   });
 });
 
@@ -157,6 +206,35 @@ describe("followPointer", () => {
     release();
     expect((await loading).value).toBe("demo/green.bin");
     expect(started).toBe(2);
+  });
+
+  it("answers from the held data at once when the request has a context, and loads in its waitUntil", async () => {
+    const f = fixture();
+    f.publish("blue", "2026-12-01T03:00:00Z");
+    const { follower } = make(f);
+    const waiting: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (promise: Promise<unknown>) => void waiting.push(promise) };
+    follower.bind(f.bucket, ctx);
+    expect((await follower.current()).value).toBe("data blue");
+    expect(waiting).toHaveLength(0);
+    f.publish("green", "2026-12-02T03:00:00Z");
+    f.clock.at += 61_000;
+    expect((await follower.current()).value).toBe("data blue");
+    expect(waiting).toHaveLength(1);
+    // A second request meanwhile neither waits nor starts another.
+    expect((await follower.current()).value).toBe("data blue");
+    expect(waiting).toHaveLength(1);
+    await Promise.all(waiting);
+    expect((await follower.current()).value).toBe("data green");
+  });
+
+  it("refuses a pointer whose key is in another server's folder", async () => {
+    const f = fixture();
+    f.objects.set("demo/current.json", text(pointerText({ key: "demo/../x" })));
+    const { follower } = make(f);
+    await expect(follower.current()).rejects.toThrow(/key/);
+    f.objects.set("demo/current.json", text(pointerText({ format: "demo/1", key: "demo2/blue.bin" })));
+    await expect(follower.current()).rejects.toThrow(/key demo2\/blue.bin is not under demo\//);
   });
 
   it("keeps the old data after a failed load or a format it does not know, and says why", async () => {
