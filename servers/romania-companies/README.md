@@ -271,6 +271,17 @@ catalogue first and writes nothing when both fingerprints are unchanged. D1 has
 no ATTACH, so both sources live in one database and the two `meta` tables are
 `onrc_meta` and `mf_meta`.
 
+D1 bills every row written, and a month of the register changes a small part of
+it, so only the first load writes every row. The build is also written to
+`<dir>/state` as the database holds it, with ids that stay from one build to the
+next (a company keeps its id by its register key; a person or a branch by what
+it holds). Keep that directory and give it as `--previous <dir>` to the next
+run: it then writes `diff-0001.sql` and on, which delete, update (only the
+columns that changed) and insert just the rows that differ, and triggers in the
+database keep the full-text tables in step. Give a second `--previous` when an
+update stopped halfway: the diff is computed against both, and brings the
+database to the new build from either.
+
 ### On Cloudflare Workers
 
 To host it yourself for anyone, it also runs as a Cloudflare Worker: deploy
@@ -278,10 +289,11 @@ To host it yourself for anyone, it also runs as a Cloudflare Worker: deploy
 this repository's `workers-*` releases, pinned by the digest in its
 `SHA256SUMS`. It binds two D1 databases, `MCP_DB_BLUE` and `MCP_DB_GREEN`, an
 R2 bucket, `MCP_DATA`, and the pacer's Durable Object, `MCP_PACER`. A
-scheduled job imports the export above into the database not in use, checks
+scheduled job imports the first load into the database not in use, checks
 its row counts and full-text probes, and then writes the pointer
 `romania-companies/current.json` to the bucket, the pointer.json with
-`binding` set to that database's name. The Worker follows the pointer; a
+`binding` set to that database's name; each later run writes its diff into
+the database in use and checks it the same way. The Worker follows the pointer; a
 database that does not answer keeps the Worker on the one it had. Under
 `MCP_EGRESS_ALLOW`, allow `webservicesp.anaf.ro`, where the VAT registry and
 the balance sheets are read live.
