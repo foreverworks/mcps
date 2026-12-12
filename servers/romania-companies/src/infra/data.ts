@@ -12,6 +12,8 @@ import { dataHeader, type MfSheet, specOf } from "./build/mf.js";
 import type { OnrcFiles } from "./build/onrc.js";
 import type { Catalogue, MfCatalogue, Resource } from "./catalogue.js";
 import { type Download, headOf, readTextGuessing } from "./files.js";
+import { ALIAS, nodeSql } from "./sql/node.js";
+import type { Source } from "./sql/port.js";
 
 /**
  * The two open-data sources, each kept as one SQLite file in the state
@@ -43,8 +45,6 @@ export type DataOptions = {
   readonly refresh?: boolean;
 };
 
-type Source = "onrc" | "mf";
-
 export const makeData = (options: DataOptions): DataPort => {
   const { stateDir, catalogue, download, runBuild, now } = options;
   const work = join(stateDir, "work");
@@ -52,7 +52,7 @@ export const makeData = (options: DataOptions): DataPort => {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA query_only = 1");
   const attached = new Set<Source>();
-  const alias = (source: Source): string => (source === "onrc" ? "o" : "mf");
+  const alias = (source: Source): string => ALIAS[source];
   const attach = (source: Source): void => {
     if (attached.has(source) || !existsSync(fileOf(source))) return;
     db.exec("PRAGMA query_only = 0");
@@ -192,9 +192,9 @@ export const makeData = (options: DataOptions): DataPort => {
       if (loop === undefined) run();
       await loop;
     },
-    db: () => db,
+    sql: nodeSql(() => db),
     has: (source) => attached.has(source),
-    status: () => ({ onrc: statusOf("onrc"), mf: statusOf("mf") }),
+    status: async () => ({ onrc: statusOf("onrc"), mf: statusOf("mf") }),
     stop: () => {
       if (stopped) return;
       stopped = true;

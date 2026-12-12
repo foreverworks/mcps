@@ -226,7 +226,7 @@ const companies = makeCompaniesClient({ stateDir: "/var/lib/companies" });
 companies.start(); // looks at data.gov.ro now and every six hours
 
 const company = await companies.company("RO14399840");
-const found = companies.searchCompanies({ name: "dante international", county: "Bucuresti" });
+const found = await companies.searchCompanies({ name: "dante international", county: "Bucuresti" });
 const vat = await companies.vatStatus(["14399840"], { date: "2026-12-01" });
 ```
 
@@ -246,9 +246,9 @@ Nothing starts by itself: `start` begins the schedule, `refreshNow` looks
 once and waits for a rebuild to finish, and `stop` ends the schedule and
 closes the database. Until the first build is done, searches fail with
 `not_ready`, and `company` and `vatStatus` still answer from ANAF.
-`searchCompanies`, `findPerson`, `findCaen` and `health` answer at once;
-`company`, `financials` and `vatStatus` return a promise, since they may call
-ANAF.
+Every method returns a promise: the queries run behind a port that is a
+database file here and a D1 database on Cloudflare, and `company`, `financials`
+and `vatStatus` may call ANAF.
 
 ANAF's VAT registry also stands alone. `lookupVat(cuis, day)` needs no state
 directory and no open data, and returns the records, the codes ANAF does not
@@ -259,6 +259,17 @@ lookups, build one with `makeVatLookup(options)` and call it again.
 
 A program that bundles its code cannot start the build process from this
 package's files: pass its own `runBuild` instead.
+
+### The data as SQL for Cloudflare D1
+
+`scripts/build-data.ts --out <dir>` builds the same two files with the
+server's own code and writes them as SQL a D1 database imports: `reset.sql`,
+`schema.sql`, `data-0001.sql` and on (statements under 90 KB, no transaction),
+`indexes.sql` and a `pointer.json` with the sources' fingerprints and the exact
+row count of every table. With `--current <pointer.json>` it reads the data.gov.ro
+catalogue first and writes nothing when both fingerprints are unchanged. D1 has
+no ATTACH, so both sources live in one database and the two `meta` tables are
+`onrc_meta` and `mf_meta`.
 
 ## Limitations
 

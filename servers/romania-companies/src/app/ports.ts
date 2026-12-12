@@ -1,3 +1,5 @@
+import type { SqlPort } from "../infra/sql/port.js";
+
 /**
  * What the use cases need from the world: the open data kept on disk (the
  * register snapshot and the financial statements) and ANAF's live services.
@@ -22,10 +24,10 @@ export type DataPort = {
   /** Looks for new data now and waits for any rebuild (tests, scripts). */
   readonly refreshNow: () => Promise<void>;
   readonly has: (source: "onrc" | "mf") => boolean;
-  readonly status: () => { readonly onrc: SourceStatus; readonly mf: SourceStatus };
+  readonly status: () => Promise<{ readonly onrc: SourceStatus; readonly mf: SourceStatus }>;
   readonly stop: () => void;
-  /** The query connection: `o.*` is the register, `mf.*` the statements, each attached only when built. */
-  readonly db: () => import("node:sqlite").DatabaseSync;
+  /** Where the queries run: the two files attached side by side, or one D1 database. */
+  readonly sql: SqlPort;
 };
 
 /** A company in ANAF's VAT registry, today or on the day asked. */

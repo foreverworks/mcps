@@ -88,13 +88,13 @@ export type CompanyView = Awaited<ReturnType<typeof company>>;
 /** A company's statements year by year, as the `financials` tool answers it. */
 export type FinancialsView = Awaited<ReturnType<typeof financials>>;
 /** A page of companies, as the `search_companies` tool answers it. */
-export type CompanySearch = ReturnType<typeof searchCompanies>;
+export type CompanySearch = Awaited<ReturnType<typeof searchCompanies>>;
 /** A page of people and the companies they run, as the `find_person` tool answers it. */
-export type PersonSearch = ReturnType<typeof findPeople>;
+export type PersonSearch = Awaited<ReturnType<typeof findPeople>>;
 /** CAEN classes, as the `find_caen` tool answers it. */
-export type CaenSearch = ReturnType<typeof findCaen>;
+export type CaenSearch = Awaited<ReturnType<typeof findCaen>>;
 /** What data is loaded and what is being built, as the `health` tool answers it. */
-export type DataHealth = ReturnType<typeof health>;
+export type DataHealth = Awaited<ReturnType<typeof health>>;
 
 export type SearchQuery = {
   /** Words of the name; every word must appear, diacritics ignored, the last may be a prefix. */
@@ -132,14 +132,14 @@ export type CompaniesClient = {
   readonly company: (ref: CompanyRef, options?: { readonly live?: boolean }) => Promise<CompanyView>;
   /** A company's statements since 2008 with the change against the year before. `detail` adds every indicator. */
   readonly financials: (ref: CompanyRef, options?: { readonly live?: boolean; readonly detail?: boolean }) => Promise<FinancialsView>;
-  readonly searchCompanies: (query: SearchQuery) => CompanySearch;
-  readonly findPerson: (query: PersonQuery) => PersonSearch;
+  readonly searchCompanies: (query: SearchQuery) => Promise<CompanySearch>;
+  readonly findPerson: (query: PersonQuery) => Promise<PersonSearch>;
   /** CAEN classes by words or by four digits, in Rev. 2 and Rev. 3. */
-  readonly findCaen: (query: string, options?: { readonly limit?: number }) => CaenSearch;
+  readonly findCaen: (query: string, options?: { readonly limit?: number }) => Promise<CaenSearch>;
   /** ANAF's VAT registry, live, on `date` (default today in Bucharest). */
   readonly vatStatus: (cuis: readonly (string | number)[], options?: { readonly date?: string }) => Promise<VatLookup>;
   /** What is loaded, its dates and licences, and a rebuild under way. Reads only; starts nothing. */
-  readonly health: () => DataHealth;
+  readonly health: () => Promise<DataHealth>;
   /** Starts the schedule: a look at data.gov.ro now, then every six hours unless `refresh` is false. Nothing starts by itself. */
   readonly start: () => void;
   /** Looks at data.gov.ro now and waits until any rebuild is done. */
@@ -179,7 +179,7 @@ export const makeCompaniesClient = (options: CompaniesOptions): CompaniesClient 
   return {
     company: (ref, o = {}) => company(deps, registry, { company: String(ref), live: o.live ?? true }),
     financials: (ref, o = {}) => financials(deps, registry, { company: String(ref), live: o.live ?? true, detail: o.detail ?? false }),
-    searchCompanies: (q) => {
+    searchCompanies: async (q) => {
       const limit = bounded("limit", q.limit, 20, 1, 100);
       const offset = bounded("offset", q.offset, 0, 0, 10_000);
       return searchCompanies(deps, registry, {
@@ -194,14 +194,14 @@ export const makeCompaniesClient = (options: CompaniesOptions): CompaniesClient 
         offset,
       });
     },
-    findPerson: (q) => {
+    findPerson: async (q) => {
       const limit = bounded("limit", q.limit, 30, 1, 100);
       const offset = bounded("offset", q.offset, 0, 0, 10_000);
       return findPeople(deps, registry, { name: q.name, ...(q.role !== undefined ? { role: q.role } : {}), ...(q.county !== undefined ? { county: q.county } : {}), limit, offset });
     },
-    findCaen: (query, o = {}) => findCaen(deps, registry, { query, limit: bounded("limit", o.limit, 15, 1, 50) }),
+    findCaen: async (query, o = {}) => findCaen(deps, registry, { query, limit: bounded("limit", o.limit, 15, 1, 50) }),
     vatStatus: async (cuis, o = {}) => vatLookup(deps, { cuis: codesOf(cuis), day: dayOf(o.date ?? today(deps)) }),
-    health: () => health(deps, registry),
+    health: async () => health(deps, registry),
     start: () => data.start(),
     refreshNow: () => data.refreshNow(),
     stop: () => data.stop(),

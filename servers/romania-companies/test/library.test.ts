@@ -71,9 +71,9 @@ const clientOptions = (stateDir: string, net: ReturnType<typeof network>, extra:
   ...extra,
 });
 
-const failure = (run: () => unknown) => {
+const failure = async (run: () => unknown) => {
   try {
-    run();
+    await run();
   } catch (thrown) {
     const error = asAppError(thrown);
     if (error !== undefined) return error;
@@ -166,14 +166,14 @@ describe("a client", () => {
     const net = network();
     const dir = freshDir();
     const client = makeCompaniesClient(clientOptions(dir, net));
-    expect(client.health().register.loaded).toBe(false);
+    expect((await client.health()).register.loaded).toBe(false);
     expect(existsSync(join(dir, "onrc.sqlite"))).toBe(false);
 
     await client.refreshNow();
     expect(existsSync(join(dir, "onrc.sqlite"))).toBe(true);
     expect(existsSync(elsewhere)).toBe(false);
 
-    const health = client.health();
+    const health = await client.health();
     expect(health.register).toMatchObject({ loaded: true, snapshot: "2026-11-04", catalogue_checked_at: "2026-12-10T10:00:00.000Z" });
     expect(health.financial_statements).toMatchObject({ loaded: true, years: "2012 to 2025" });
 
@@ -182,10 +182,10 @@ describe("a client", () => {
     const byRegistration = await client.company("J40/23578/1997", { live: false });
     expect(byRegistration.name).toBe("PIXEL MEDIA SRL");
 
-    const search = client.searchCompanies({ name: "pixel media", limit: 5 });
+    const search = await client.searchCompanies({ name: "pixel media", limit: 5 });
     expect(search.companies.map((c) => c.name)).toContain("PIXEL MEDIA SRL");
-    expect(client.findPerson({ name: "sablonescu mirela" }).people[0]).toMatchObject({ role: "administrator", company: { cui: 32601971 } });
-    expect(client.findCaen("6210").classes.map((c) => c.code)).toContain("6210");
+    expect((await client.findPerson({ name: "sablonescu mirela" })).people[0]).toMatchObject({ role: "administrator", company: { cui: 32601971 } });
+    expect((await client.findCaen("6210")).classes.map((c) => c.code)).toContain("6210");
 
     const statements = await client.financials(32601971, { live: false });
     expect(statements.years.map((y) => y.year)).toEqual([2012, 2013, 2014, 2015, 2023, 2024, 2025]);
@@ -214,16 +214,16 @@ describe("a client", () => {
     const empty = makeCompaniesClient(clientOptions(freshDir(), net));
     await built.refreshNow();
 
-    expect(built.health().register.loaded).toBe(true);
-    expect(empty.health().register.loaded).toBe(false);
-    expect(built.searchCompanies({ name: "pixel" }).companies.length).toBeGreaterThan(0);
-    const error = failure(() => empty.searchCompanies({ name: "pixel" }));
+    expect((await built.health()).register.loaded).toBe(true);
+    expect((await empty.health()).register.loaded).toBe(false);
+    expect((await built.searchCompanies({ name: "pixel" })).companies.length).toBeGreaterThan(0);
+    const error = await failure(() => empty.searchCompanies({ name: "pixel" }));
     expect(error.kind).toBe("not_ready");
     expect(remedyFor(error)).not.toBe("");
 
     built.stop();
     // Stopping one leaves the other answering.
-    expect(empty.health().register.loaded).toBe(false);
+    expect((await empty.health()).register.loaded).toBe(false);
     empty.stop();
   });
 
@@ -233,7 +233,7 @@ describe("a client", () => {
     const client = makeCompaniesClient(clientOptions(dir, net));
     client.start();
     await client.refreshNow();
-    expect(client.health().register.loaded).toBe(true);
+    expect((await client.health()).register.loaded).toBe(true);
     const before = net.all.length;
     client.stop();
     // A stopped client looks at nothing more.
@@ -242,12 +242,12 @@ describe("a client", () => {
     expect(net.all.length).toBe(before);
   });
 
-  it("refuses what it cannot work with, naming the option", () => {
+  it("refuses what it cannot work with, naming the option", async () => {
     const net = network();
-    expect(failure(() => makeCompaniesClient({ stateDir: " " })).message).toContain("stateDir");
+    expect((await failure(() => makeCompaniesClient({ stateDir: " " }))).message).toContain("stateDir");
     const client = makeCompaniesClient(clientOptions(freshDir(), net));
-    expect(failure(() => client.searchCompanies({ name: "pixel", limit: 0 })).kind).toBe("input");
-    expect(failure(() => client.searchCompanies({ name: "pixel", limit: 101 })).message).toContain("limit");
+    expect((await failure(() => client.searchCompanies({ name: "pixel", limit: 0 }))).kind).toBe("input");
+    expect((await failure(() => client.searchCompanies({ name: "pixel", limit: 101 }))).message).toContain("limit");
     client.stop();
   });
 });
