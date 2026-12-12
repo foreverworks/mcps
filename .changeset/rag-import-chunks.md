@@ -1,0 +1,5 @@
+---
+"@foreverworks/mcp-rag": minor
+---
+
+New `import_chunks` tool (write): store chunks whose embeddings were computed elsewhere, so a dataset published with its vectors is not embedded again by `index_path`. It reads a JSONL file (a path inside the server's roots, or `content_base64` with its `sha256` from a file-sending script), one document per line with its source and chunks, each chunk's vector as base64 float32 or an array of numbers. `model` must equal the collection's model exactly, every line is checked before anything is written (the dimension, finite values, a normalised vector, a source that does not start with `/` and appears once), and the reply names the first wrong line. Unchanged documents are passed over, a changed one keeps the stored vectors of its unchanged chunks, and `prune` with a `prefix` removes the documents under it that the file no longer holds. Imported documents are searched, read, compared and listed like indexed ones, and `index_path` never re-reads or prunes them. `remove_source` now also takes an imported document's source as written, not only an absolute path.

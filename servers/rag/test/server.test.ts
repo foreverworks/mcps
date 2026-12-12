@@ -2,6 +2,7 @@
  * The server as a client sees it, through the kit's guard: an in-memory store,
  * a bag-of-words embedder and a word-overlap reranker; no database, no models.
  */
+import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -322,7 +323,7 @@ describe("index, search, read", () => {
 
   it("leaves the index as it was when a write is repeated", async () => {
     const s = await connected();
-    expect(idempotentWrites(POLICY)).toEqual(["create_collection", "index_path", "remove_source"]);
+    expect(idempotentWrites(POLICY)).toEqual(["create_collection", "import_chunks", "index_path", "remove_source"]);
     for (let i = 0; i < 2; i += 1) {
       await s.call("create_collection", { name: "docs", description: "same" });
       await s.call("index_path", { collection: "docs", path: s.inbox });
@@ -965,5 +966,265 @@ describe("token-bounded remote indexing", () => {
     expect(indexed.chunks_embedded).toBe(0);
     expect(sent).toEqual([]);
     expect((await s.store.documents("docs", { limit: 20, offset: 0 })).total).toBe(0);
+  });
+});
+
+describe("import_chunks", () => {
+  const MODEL = "test/embed@r1";
+  const unit = (text: string): number[] => {
+    const v = fakeEmbed(text);
+    const norm = Math.hypot(...v);
+    return v.map((x) => x / norm);
+  };
+  const base64Of = (v: readonly number[]): string => Buffer.from(Float32Array.from(v).buffer).toString("base64");
+  type Spec = { location: string; body: string; as?: "vector" | "embedding" };
+  const chunk = ({ location, body, as = "vector" }: Spec) => (as === "vector" ? { location, body, vector: base64Of(unit(body)) } : { location, body, embedding: unit(body) });
+  const doc = (source: string, chunks: readonly Spec[], extra: Record<string, unknown> = {}) => JSON.stringify({ source, ...extra, chunks: chunks.map(chunk) });
+  const attach = (lines: readonly string[]) => {
+    const bytes = Buffer.from(`${lines.join("\n")}\n`, "utf8");
+    return { content_base64: bytes.toString("base64"), sha256: createHash("sha256").update(bytes).digest("hex"), filename: "chunks.jsonl" };
+  };
+  const SPEC = "https://example.org/spec";
+  const GUIDE = "https://example.org/guide";
+  const specChunks: Spec[] = [
+    { location: "Part 1", body: "The valve regulates the pressure of the boiler circuit." },
+    { location: "Part 2", body: "Mosquitoes do not survive the winter in the greenhouse.", as: "embedding" },
+  ];
+  const guideChunks: Spec[] = [{ location: "Intro", body: "Watering the greenhouse happens early in the morning." }];
+  const ready = async () => {
+    const s = await connected();
+    await s.call("create_collection", { name: "docs" });
+    return s;
+  };
+
+  it("stores documents with the vectors given, embeds nothing, and every reader finds them", async () => {
+    const s = await ready();
+    const before = s.embedded.length;
+    const out = await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(SPEC, specChunks), doc(GUIDE, guideChunks)]) });
+    expect(out).toMatchObject({ collection: "docs", model: MODEL, documents: 2, imported: 2, unchanged: 0, added: 3, kept: 0, removed: 0 });
+    expect(out.file).toMatchObject({ name: "chunks.jsonl" });
+    expect(out.imported_sources.map((x: { source: string }) => x.source)).toEqual([SPEC, GUIDE]);
+    expect(s.embedded.length).toBe(before);
+
+    // By vector: the question is embedded here, and meets the stored vector.
+    const byVector = await s.call("search", { query: "pressure of the boiler circuit valve", rerank: false, limit: 1 });
+    expect(byVector.results[0]).toMatchObject({ source: SPEC, location: "Part 1" });
+    // By full text: the word is only in the body.
+    const byText = await s.call("search", { query: "mosquitoes", rerank: false, limit: 1 });
+    expect(byText.results[0]).toMatchObject({ source: SPEC, location: "Part 2" });
+    expect((await s.call("search", { query: "pressure valve", limit: 1 })).results[0].source).toBe(SPEC);
+
+    const whole = await s.call("read_document", { collection: "docs", source: SPEC });
+    expect(whole.chunks.map((c: { location: string; text: string }) => [c.location, c.text])).toEqual(specChunks.map((c) => [c.location, c.body]));
+    const around = await s.call("expand", { collection: "docs", id: byText.results[0].id, before: 1, after: 0 });
+    expect(around.chunks.map((c: { location: string }) => c.location)).toEqual(["Part 1", "Part 2"]);
+    expect((await s.call("similar", { collection: "docs", source: GUIDE })).results.map((r: { source: string }) => r.source)).toContain(SPEC);
+
+    const listed = await s.call("list_sources", { collection: "docs" });
+    expect(listed.sources.map((x: { source: string; kind: string; chunks: number; extraction: string; pages?: number }) => [x.source, x.kind, x.chunks, x.extraction, x.pages])).toEqual([
+      [GUIDE, "import", 1, `import:${MODEL}`, undefined],
+      [SPEC, "import", 2, `import:${MODEL}`, undefined],
+    ]);
+    const stored = s.store.rows().find((r) => r.body.startsWith("The valve"));
+    expect(stored?.embedding.map((x) => Math.round(x * 1e5))).toEqual(unit(stored?.body ?? "").map((x) => Math.round(x * 1e5)));
+  });
+
+  it("reads the file from a path inside a root as well", async () => {
+    const s = await ready();
+    await writeFile(join(s.inbox, "chunks.jsonl"), `${doc(SPEC, specChunks)}\n`);
+    expect(await s.call("import_chunks", { collection: "docs", model: MODEL, file: { path: "chunks.jsonl" } })).toMatchObject({ documents: 1, added: 2 });
+    expect(await s.call("import_chunks", { collection: "docs", model: MODEL, file: { path: "../outside.jsonl" } })).toMatchObject({ error: { kind: "input" } });
+    expect(await s.call("import_chunks", { collection: "docs", model: MODEL, file: { path: "chunks.jsonl", content_base64: "AAAA", sha256: "0".repeat(64) } })).toMatchObject({ error: { kind: "input" } });
+  });
+
+  it("passes over an unchanged document, and a repeated call changes nothing", async () => {
+    const s = await ready();
+    const file = attach([doc(SPEC, specChunks), doc(GUIDE, guideChunks)]);
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file });
+    const rows = s.store.rows();
+    const again = await s.call("import_chunks", { collection: "docs", model: MODEL, file });
+    expect(again).toMatchObject({ documents: 2, imported: 0, unchanged: 2, added: 0, kept: 0, removed: 0 });
+    expect(again.unchanged_sources).toEqual([SPEC, GUIDE]);
+    expect(s.store.rows()).toEqual(rows);
+  });
+
+  it("changes a document: new chunks added, gone ones removed, unchanged ones keep the vector they have", async () => {
+    const s = await ready();
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(SPEC, specChunks)]) });
+    const first = s.store.rows().find((r) => r.location === "Part 1");
+    // The kept chunk arrives with another vector in the new file: the stored one stays.
+    const kept = { ...chunk(specChunks[0] as Spec), vector: base64Of(unit("something else entirely")) };
+    const changed = JSON.stringify({ source: SPEC, chunks: [kept, chunk({ location: "Part 3", body: "A third part about the flue pipe." })] });
+    const out = await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([changed]) });
+    expect(out).toMatchObject({ documents: 1, imported: 1, unchanged: 0, added: 1, kept: 1, removed: 1 });
+    expect(out.imported_sources[0]).toEqual({ source: SPEC, chunks: 2, added: 1, kept: 1, removed: 1 });
+    expect(s.store.rows().find((r) => r.location === "Part 1")?.embedding).toEqual(first?.embedding);
+    expect(s.store.rows().some((r) => r.location === "Part 2")).toBe(false);
+    expect((await s.call("read_document", { collection: "docs", source: SPEC })).chunks.map((c: { location: string }) => c.location)).toEqual(["Part 1", "Part 3"]);
+  });
+
+  it("takes the document's sha256 as given, and one it computes from the chunks otherwise", async () => {
+    const s = await ready();
+    const given = "ab".repeat(32);
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(SPEC, specChunks, { sha256: given.toUpperCase() }), doc(GUIDE, guideChunks)]) });
+    const listed = (await s.call("list_sources", { collection: "docs" })).sources as { source: string; sha256: string; size: number }[];
+    expect(listed.find((x) => x.source === SPEC)?.sha256).toBe(given);
+    expect(listed.find((x) => x.source === GUIDE)?.sha256).toBe(createHash("sha256").update(JSON.stringify(guideChunks.map((c) => [c.location, c.body]))).digest("hex"));
+    expect(listed.find((x) => x.source === GUIDE)?.size).toBe(Buffer.byteLength(doc(GUIDE, guideChunks)));
+    // The same given hash with changed chunks is the publisher's word that nothing changed.
+    const again = await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(SPEC, guideChunks, { sha256: given })]) });
+    expect(again).toMatchObject({ unchanged: 1, imported: 0 });
+  });
+
+  it("refuses another model, a snapshot, an unknown collection and a prefix without prune, writing nothing", async () => {
+    const s = await ready();
+    const file = attach([doc(SPEC, specChunks)]);
+    const wrong = await s.call("import_chunks", { collection: "docs", model: "test/embed@r2", file });
+    expect(wrong).toMatchObject({ error: { kind: "input" } });
+    expect(wrong.error.message).toContain("test/embed@r1");
+    expect(await s.call("import_chunks", { collection: "docs", model: "test/embed", file })).toMatchObject({ error: { kind: "input" } });
+    expect(await s.call("import_chunks", { collection: "nope", model: MODEL, file })).toMatchObject({ error: { kind: "not_found" } });
+    expect(await s.call("import_chunks", { collection: "docs", model: MODEL, file, prefix: "https://example.org/" })).toMatchObject({ error: { kind: "input" } });
+    await s.call("snapshot_collections", { copies: [{ from: "docs", name: "frozen" }] });
+    expect(await s.call("import_chunks", { collection: "frozen", model: MODEL, file })).toMatchObject({ error: { kind: "input" } });
+    expect(s.store.rows()).toEqual([]);
+  });
+
+  it("refuses a local-only collection that is embedded at a remote provider, as indexing does", async () => {
+    const s = await connected({ localOnly: new Set(["private"]) });
+    await s.call("create_collection", { name: "private" });
+    expect(await s.call("import_chunks", { collection: "private", model: MODEL, file: attach([doc(SPEC, specChunks)]) })).toMatchObject({ documents: 1, added: 2 });
+    await s.store.setProvider("private", { provider: "cloudflare", provider_model: "@cf/test/embed" });
+    expect(await s.call("import_chunks", { collection: "private", model: MODEL, file: attach([doc(GUIDE, guideChunks)]) })).toMatchObject({ error: { kind: "input" } });
+  });
+
+  describe("a file with a wrong line", () => {
+    const good = doc(GUIDE, guideChunks);
+    const withVector = (vector: unknown) => JSON.stringify({ source: SPEC, chunks: [{ location: "Part 1", body: "Some text.", vector }] });
+    const withEmbedding = (embedding: unknown) => JSON.stringify({ source: SPEC, chunks: [{ location: "Part 1", body: "Some text.", embedding }] });
+    const zeros = (n: number) => Array.from({ length: n }, () => 0);
+    const cases: readonly (readonly [string, string, RegExp])[] = [
+      ["a vector of the wrong dimension", withVector(base64Of(unit("garden path").slice(0, 63))), /line 2: chunk 1: "vector" holds 252 bytes/u],
+      ["an embedding of the wrong dimension", withEmbedding(unit("garden path").slice(0, 10)), /line 2: chunk 1: "embedding" holds 10 numbers/u],
+      ["a vector that is not normalised", withVector(base64Of(unit("garden path").map((v) => v * 3))), /line 2: chunk 1: the vector's L2 norm is 3/u],
+      ["a zero embedding", withEmbedding(zeros(64)), /L2 norm is 0,/u],
+      ["a non-finite vector", withVector(base64Of([Number.NaN, ...unit("garden path").slice(1)])), /line 2: chunk 1: the vector holds a value that is not a finite number/u],
+      ["an infinite vector", withVector(base64Of([Number.POSITIVE_INFINITY, ...zeros(63)])), /not a finite number/u],
+      ["an embedding with a string in it", withEmbedding(["1", ...zeros(63)]), /"embedding" must hold only numbers/u],
+      ["a vector that is not base64", withVector("not base64!"), /not standard base64/u],
+      ["both encodings", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "b", vector: "AAAA", embedding: [1] }] }), /exactly one of "vector"/u],
+      ["neither encoding", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "b" }] }), /exactly one of "vector"/u],
+      ["a source that is a path", doc("/srv/docs/a.md", guideChunks), /line 2: "source" "\/srv\/docs\/a.md" starts with \//u],
+      ["an empty source", doc("", guideChunks), /"source" must be a non-empty string/u],
+      ["a source with white space around it", doc(" https://example.org/a", guideChunks), /white space/u],
+      ["the same source twice", doc(GUIDE, guideChunks), /line 2: source "https:\/\/example.org\/guide" is the one on line 1/u],
+      ["no chunks", JSON.stringify({ source: SPEC, chunks: [] }), /at least one chunk/u],
+      ["an empty body", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "  ", embedding: unit("garden path") }] }), /"body" must be a string with some text/u],
+      ["a body with a NUL character", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "a\u0000b", embedding: unit("garden path") }] }), /NUL/u],
+      ["an unknown key", JSON.stringify({ source: SPEC, chunks: [], text: "x" }), /unknown key "text"/u],
+      ["an unknown chunk key", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "b", embedding: unit("garden path"), score: 1 }] }), /chunk 1: unknown key "score"/u],
+      ["a sha256 that is not one", doc(SPEC, specChunks, { sha256: "abc" }), /"sha256" must be 64 hex/u],
+      ["a line that is not JSON", "{ nope", /line 2: not valid JSON/u],
+      ["a line that is not an object", "[1]", /not a JSON object/u],
+    ];
+    it.each(cases)("refuses %s with its line number, and stores none of the file", async (_name, bad, message) => {
+      const s = await ready();
+      const out = await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([good, bad, doc(SPEC, specChunks)]) });
+      expect(out).toMatchObject({ error: { kind: "input" } });
+      expect(out.error.message).toMatch(message);
+      expect(s.store.rows()).toEqual([]);
+      expect((await s.call("list_sources", { collection: "docs" })).total).toBe(0);
+    });
+
+    it("refuses a file that is not UTF-8, and an empty one", async () => {
+      const s = await ready();
+      const raw = (bytes: Buffer) => ({ content_base64: bytes.toString("base64"), sha256: createHash("sha256").update(bytes).digest("hex") });
+      expect((await s.call("import_chunks", { collection: "docs", model: MODEL, file: raw(Buffer.from([0x7b, 0xff, 0xfe])) })).error.message).toContain("UTF-8");
+      expect((await s.call("import_chunks", { collection: "docs", model: MODEL, file: raw(Buffer.from("\n\n")) })).error.message).toContain("no document");
+    });
+
+    it("ignores blank lines and a final line without a newline, counting lines as the file has them", async () => {
+      const s = await ready();
+      const bytes = Buffer.from(`${doc(SPEC, specChunks)}\r\n\r\n${doc(GUIDE, guideChunks)}`, "utf8");
+      const file = { content_base64: bytes.toString("base64"), sha256: createHash("sha256").update(bytes).digest("hex") };
+      expect(await s.call("import_chunks", { collection: "docs", model: MODEL, file })).toMatchObject({ documents: 2 });
+      const broken = Buffer.from(`${doc(SPEC, specChunks)}\n\n{`, "utf8");
+      const out = await s.call("import_chunks", { collection: "docs", model: MODEL, file: { content_base64: broken.toString("base64"), sha256: createHash("sha256").update(broken).digest("hex") } });
+      expect(out.error.message).toContain("line 3:");
+    });
+  });
+
+  it("gives a repeated chunk an id of its own, as indexing does", async () => {
+    const s = await ready();
+    const twice: Spec[] = [{ location: "A", body: "Same footer text." }, { location: "A", body: "Same footer text." }];
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(SPEC, twice)]) });
+    expect(new Set(s.store.rows().map((r) => r.id)).size).toBe(2);
+    expect(await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(SPEC, twice)]) })).toMatchObject({ unchanged: 1 });
+  });
+
+  describe("prune", () => {
+    it("removes only the documents under the prefix that the file no longer holds", async () => {
+      const s = await ready();
+      const A = "https://example.org/docs/a";
+      const B = "https://example.org/docs/b";
+      const C = "https://example.org/docs/b/c";
+      await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc(B, guideChunks), doc(C, specChunks), doc("https://example.org/other/x", guideChunks)]) });
+      await s.call("index_path", { collection: "docs", path: s.inbox });
+      const files = (await s.call("list_sources", { collection: "docs" })).total;
+      expect(files).toBe(7);
+      // b goes, a stays; c, below b, is in the file and stays too.
+      const out = await s.call("import_chunks", { collection: "docs", model: MODEL, prune: true, prefix: "https://example.org/docs/", file: attach([doc(A, guideChunks), doc(C, specChunks)]) });
+      expect(out).toMatchObject({ documents: 2, unchanged: 2, imported: 0, pruned: 1, pruned_sources: [B] });
+      const left = (await s.call("list_sources", { collection: "docs" })).sources.map((x: { source: string }) => x.source);
+      expect(left).toContain(A);
+      expect(left).toContain(C);
+      expect(left).toContain("https://example.org/other/x");
+      expect(left).not.toContain(B);
+      expect(left.filter((x: string) => x.startsWith("/"))).toHaveLength(3);
+    });
+
+    it("does not run for a file with a wrong line, nor when the call is cancelled, and needs a long prefix that is not a path", async () => {
+      const s = await ready();
+      const A = "https://example.org/docs/a";
+      await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks)]) });
+      const bad = await s.call("import_chunks", { collection: "docs", model: MODEL, prune: true, prefix: "https://example.org/docs/", file: attach([doc(SPEC, specChunks), "{"]) });
+      expect(bad).toMatchObject({ error: { kind: "input" } });
+      expect((await s.call("list_sources", { collection: "docs" })).total).toBe(1);
+      const file = attach([doc(SPEC, specChunks)]);
+      const short = (await s.client.callTool({ name: "import_chunks", arguments: { collection: "docs", model: MODEL, prune: true, prefix: "short", file } })) as { isError?: boolean; content: { text: string }[] };
+      expect(short.isError).toBe(true);
+      expect(short.content[0]?.text).toContain("prefix");
+      for (const prefix of ["/srv/docs/files", undefined]) {
+        expect(await s.call("import_chunks", { collection: "docs", model: MODEL, prune: true, ...(prefix === undefined ? {} : { prefix }), file })).toMatchObject({ error: { kind: "input" } });
+      }
+      expect((await s.call("list_sources", { collection: "docs" })).total).toBe(1);
+    });
+  });
+
+  it("is never touched by index_path, with or without prune, and remove_source removes it by its source", async () => {
+    const s = await ready();
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(SPEC, specChunks), doc(GUIDE, guideChunks)]) });
+    const embedded = s.embedded.length;
+    const indexed = await s.call("index_path", { collection: "docs", path: s.inbox, prune: true, force: true });
+    expect(indexed).toMatchObject({ indexed: 3, sources_pruned: 0 });
+    const afterwards = await s.call("index_path", { collection: "docs", path: s.inbox, recursive: false, prune: true });
+    expect(afterwards).toMatchObject({ sources_pruned: 0 });
+    expect((await s.call("list_sources", { collection: "docs", prefix: "https://" })).total).toBe(2);
+    expect(s.embedded.length).toBeGreaterThan(embedded);
+    expect(s.embedded.join(" ")).not.toContain("valve regulates");
+
+    expect(await s.call("remove_source", { collection: "docs", path: SPEC })).toMatchObject({ path: SPEC, documents_removed: 1 });
+    expect(await s.call("remove_source", { collection: "docs", path: SPEC })).toMatchObject({ documents_removed: 0 });
+    expect((await s.call("list_sources", { collection: "docs", prefix: "https://" })).sources.map((x: { source: string }) => x.source)).toEqual([GUIDE]);
+    expect(s.store.rows().some((r) => r.source === SPEC)).toBe(false);
+  });
+
+  it("describes the file, the model check and the query model in the tool", async () => {
+    const s = await ready();
+    const tool = (await s.client.listTools()).tools.find((t) => t.name === "import_chunks");
+    expect(tool?.annotations).toMatchObject({ readOnlyHint: false, idempotentHint: true });
+    expect(tool?.description).toContain("JSONL");
+    expect(tool?.description).toContain("query model");
+    expect(JSON.stringify(tool?.inputSchema)).toContain("content_base64");
   });
 });

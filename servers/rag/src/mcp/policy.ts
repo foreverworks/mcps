@@ -16,6 +16,7 @@ export const POLICY: ToolPolicy = {
   snapshot_collections: { access: "write" },
   drop_collection: { access: "write", confirm: true, summary: dropLine },
   index_path: { access: "write", idempotent: true },
+  import_chunks: { access: "write", idempotent: true },
   remove_source: { access: "write", idempotent: true },
   list_sources: { access: "read" },
   search: { access: "read" },

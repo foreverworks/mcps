@@ -255,6 +255,8 @@ export type Store = {
   readonly saveDocument: (collection: string, document: DocumentToStore, chunks: readonly ChunkToStore[]) => Promise<SaveResult>;
   /** Removes the sources equal to the path or under it as a folder; how many documents went. */
   readonly removeSources: (collection: string, path: string) => Promise<number>;
+  /** Removes exactly these sources, nothing under them; how many documents went. */
+  readonly removeDocuments: (collection: string, sources: readonly string[]) => Promise<number>;
   /**
    * Removes the sources in a folder that are not among `present`: every level
    * below it, or only its own files when not recursive. Paths with a part that

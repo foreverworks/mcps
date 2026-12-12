@@ -512,6 +512,11 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       return r.rowCount ?? 0;
     },
 
+    removeDocuments: async (collection, sources) => {
+      const r = await query(await pool(), "DELETE FROM rag_document WHERE collection = $1 AND source = ANY($2::text[])", [collection, [...sources]]);
+      return r.rowCount ?? 0;
+    },
+
     prune: async (collection, folder, { present, recursive }) => {
       // The part of the path below the folder, from its leading slash: '/.' in it means a dot-named part.
       const r = await query(

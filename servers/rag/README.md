@@ -284,7 +284,8 @@ each call (see Confirmation in [docs/security.md](../../docs/security.md)).
 | `snapshot_collections` | write | Freeze copies of collections and their stored vectors in one local database snapshot. Excluded from default search; explicitly name copies to compare inference settings. |
 | `drop_collection` | write | Deletes a collection and everything indexed in it. The files are not touched. |
 | `index_path` | write | Indexes a file or a folder: text extracted (OCR for scanned pages and images), cut into chunks with stable ids and their page or heading, and only new chunks embedded; unchanged files are passed over and do not count toward `max_files`, so a second call goes on from the first. `prune` removes sources no longer in the folder. |
-| `remove_source` | write | Removes one indexed file, or every one under a folder. |
+| `import_chunks` | write | Stores chunks whose embeddings were computed elsewhere (a JSONL file, one document per line, vectors as base64 float32 or number arrays), so nothing is embedded here. The whole file is checked first and the first wrong line is named; `model` must equal the collection's model, and an unchanged document is passed over. `prune` with a `prefix` removes documents under it that the file no longer holds. |
+| `remove_source` | write | Removes one indexed file, or every one under a folder, or one imported document by its source. |
 | `list_sources` | read | The indexed files of a collection, with sha256, size, pages and chunks. |
 | `search` | read | Hybrid search (vectors and full text, fused by reciprocal rank) reranked, optionally over several phrasings of the question merged; passages with source, location and scores. |
 | `expand` | read | The chunks around a search result, in order. |
@@ -383,6 +384,37 @@ held the answer for 54 questions alone and for 64 with two or three
 rephrasings in `also` (10 won, none lost, McNemar p = 0.002), in the same 5 s.
 50 candidates instead of 20 gave 58 (not significant) and took 11 s; without
 the reranker, 38.
+
+### Importing chunks embedded elsewhere
+
+A dataset published with its vectors would be embedded again by `index_path`.
+`import_chunks` stores it as it is. The file is JSONL, UTF-8, one document per
+line, each chunk with either `vector`, the base64 of its float32 values
+(little-endian, `dimension * 4` bytes), or `embedding`, an array of numbers:
+
+```json
+{"source": "https://example.org/doc#part-2", "sha256": "<hex, optional>", "chunks": [{"location": "Part 2", "body": "The text.", "vector": "<base64>"}, {"location": "Part 3", "body": "More text.", "embedding": [0.01, 0.02]}]}
+```
+
+`model` must equal the collection's model exactly, as `list_collections` shows
+it (`name@revision`); the vectors must come from that model, with the pooling
+and normalisation its own endpoint uses, because a search embeds the question
+with the collection's own query model and compares it with these vectors. The
+whole file is checked before anything is written, and the reply names the
+first wrong line: a source that is empty, repeated in the file or starts with
+`/` (that is a file under a root, which `index_path` owns, so an imported
+document is never read again, re-embedded or pruned by it); a chunk with no
+text; a vector of another length, with a value that is not finite, or whose L2
+norm is outside 0.98 to 1.02. A file holds at most 50,000 documents and is
+read like any input file, so `RAG_MAX_FILE_BYTES` limits its size.
+
+A document whose `sha256` (else the hash of its chunks' locations and texts)
+is unchanged is passed over; a changed one keeps the stored vector of every
+chunk whose text and place did not change. `prune: true` with a `prefix` of at
+least 8 characters (never starting with `/`) also removes the collection's
+documents under it that the file does not hold, once the whole file is valid.
+Search, `expand`, `similar` and `read_document` treat imported chunks as
+indexed ones, and `remove_source` removes an imported document by its source.
 
 ### Query inference at Workers AI
 

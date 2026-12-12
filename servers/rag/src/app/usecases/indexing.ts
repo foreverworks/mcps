@@ -276,8 +276,8 @@ export const removeSource = async (deps: Deps, args: { readonly collection: stri
   const collection = await findCollection(deps, args.collection);
   if (collection.snapshot) return fail(inputError("a snapshot is frozen; drop the snapshot to remove it"));
   const given = args.path.trim();
-  if (!given.startsWith("/")) return fail(inputError("give the absolute path the source was indexed under, as list_sources shows it"));
-  const path = posix.normalize(given).replace(/\/+$/u, "");
+  // An imported document's source is a name, not a path (import_chunks): taken exactly as written, never normalised.
+  const path = (given.startsWith("/") ? posix.normalize(given) : given).replace(/\/+$/u, "");
   if (path === "") return fail(inputError("that is every source in the collection: drop_collection removes them all, and asks a person first"));
   const removed = await deps.store.removeSources(collection.name, path);
   return { collection: collection.name, path, documents_removed: removed };

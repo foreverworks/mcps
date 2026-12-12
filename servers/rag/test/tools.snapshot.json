@@ -150,6 +150,77 @@
     }
   },
   {
+    "name": "import_chunks",
+    "title": "Import chunks with their embeddings",
+    "description": "Store text chunks together with embeddings computed elsewhere, so nothing is embedded here: for a dataset published with its vectors, where index_path would embed every text again. The file is JSONL (UTF-8), one document per line: {\"source\": \"https://example.org/doc#part-2\", \"sha256\": \"<hex>\" (optional), \"chunks\": [{\"location\": \"Part 2\", \"body\": \"the text\", \"vector\": \"<base64 of the vector as little-endian float32>\"} or {\"location\", \"body\", \"embedding\": [numbers]}]}. A source is a name that never starts with / (a path under a folder is index_path's), once per file; a chunk has some text and a vector of exactly the collection's dimension, all finite and normalised (L2 norm 0.98 to 1.02). Every line is checked before anything is written, at most 50000 documents, and the first line that is wrong is named. model must equal the collection's model exactly, as list_collections shows it (the model's name and revision): a search embeds the question with the collection's own query model, so imported vectors must come from that same model, with the same pooling and normalisation, or they are never found. A document whose sha256 is unchanged is passed over (without one, it is the hash of its chunks' locations and texts), and a changed one keeps the vectors of the chunks whose text and place did not change. prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source as written. No embedding provider is used and nothing is spent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "collection": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "A collection's name, as list_collections shows it."
+        },
+        "file": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "description": "a file in /srv/rag/inbox (copy it there with cp; a bare name is taken from /srv/rag/inbox). Read byte for byte.",
+              "type": "string"
+            },
+            "content_base64": {
+              "description": "The file's bytes as standard base64, as a script that read the file wrote them. Needs sha256.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "Hex SHA-256 of the source file, as sha256sum prints it: required with content_base64, checked with path. A mismatch fails as checksum_mismatch and nothing is stored.",
+              "type": "string"
+            },
+            "filename": {
+              "type": "string"
+            }
+          },
+          "description": "The JSONL file of documents and their chunks: { path } or { content_base64, sha256 }. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/rag/inbox and give its path, or have a script that read the file send content_base64 with its sha256."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The embedding model the vectors came from, exactly as the collection records it (model@revision, as list_collections shows). A different one is refused and nothing is written."
+        },
+        "prune": {
+          "default": false,
+          "description": "After a fully valid import, also remove the collection's documents whose source starts with prefix and is not in the file. Needs prefix.",
+          "type": "boolean"
+        },
+        "prefix": {
+          "description": "For prune: the sources it may remove start with this (at least 8 characters, never starting with /, e.g. https://example.org/docs/). Sources outside it are never touched.",
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "collection",
+        "file",
+        "model"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Import chunks with their embeddings",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
     "name": "index_path",
     "title": "Index a file or folder",
     "description": "Index one file or every file of a folder (under /srv/rag/inbox) into a collection. Reads pdf, png, jpg, jpeg, tif, tiff, bmp, webp, docx, odt, rtf, epub, html, htm, md, markdown, txt, text, csv; PDF pages without a text layer and images are OCRed in the given language. Text is cut into chunks of about 1200 characters that never cross a page or a heading, each with a stable id and its location; only chunks not stored already are embedded, and a file whose sha256 is unchanged (and was read the same way) is passed over, so running it again only redoes what changed. Links are never followed. One file's failure is reported and the rest go on. Chunks are embedded where the collection says (create_collection's embedding_provider); the reply says how many requests and texts, and for a remote provider the tokens and neurons it reported. Slow when local: about 1-2 chunks of that size per second on a CPU, and OCR a few seconds per page.",
@@ -338,7 +409,7 @@
   {
     "name": "remove_source",
     "title": "Remove a source",
-    "description": "Remove one indexed file, or every indexed file under a folder, from a collection's index. The files themselves are not touched.",
+    "description": "Remove one indexed file, or every indexed file under a folder, from a collection's index; or one imported document (import_chunks) by its source as written. The files themselves are not touched.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -351,7 +422,7 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "The absolute path as list_sources shows it, or a folder above several. Not / itself: drop_collection removes everything."
+          "description": "The absolute path as list_sources shows it, or a folder above several; an imported document's source exactly as list_sources shows it. Not / itself: drop_collection removes everything."
         }
       },
       "required": [

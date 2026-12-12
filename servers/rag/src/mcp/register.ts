@@ -5,12 +5,15 @@ import type { Deps } from "../app/ports.js";
 import { createCollection, dropCollection, listCollections, snapshotCollections } from "../app/usecases/collections.js";
 import { checkHealth } from "../app/usecases/health.js";
 import { indexPath, listSources, removeSource } from "../app/usecases/indexing.js";
+import { importChunks, MIN_PREFIX_CHARS } from "../app/usecases/importing.js";
 import { expand, readDocument, search } from "../app/usecases/search.js";
 import { similar } from "../app/usecases/similar.js";
 import { SUPPORTED_EXTENSIONS } from "../domain/kinds.js";
 import { CLOUDFLARE_RERANK_MODELS, MIN_PROBE_COSINE, PROVIDERS } from "../domain/provider.js";
+import { MAX_IMPORT_DOCUMENTS, NORM_RANGE } from "../domain/importChunks.js";
 import { SAMPLE_CHUNKS } from "../domain/similar.js";
 import { handled } from "./envelope.js";
+import { fileArg, fileSourceOf } from "./fileArg.js";
 
 const collection = z.string().trim().min(1).max(63).describe("A collection's name, as list_collections shows it.");
 
@@ -137,11 +140,51 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
   );
 
   server.registerTool(
+    "import_chunks",
+    {
+      title: "Import chunks with their embeddings",
+      description:
+        "Store text chunks together with embeddings computed elsewhere, so nothing is embedded here: for a dataset published with its vectors, " +
+        "where index_path would embed every text again. The file is JSONL (UTF-8), one document per line: " +
+        '{"source": "https://example.org/doc#part-2", "sha256": "<hex>" (optional), "chunks": [{"location": "Part 2", "body": "the text", ' +
+        '"vector": "<base64 of the vector as little-endian float32>"} or {"location", "body", "embedding": [numbers]}]}. ' +
+        `A source is a name that never starts with / (a path under a folder is index_path's), once per file; a chunk has some text and a vector of exactly the collection's dimension, all finite and normalised (L2 norm ${NORM_RANGE.min} to ${NORM_RANGE.max}). ` +
+        `Every line is checked before anything is written, at most ${MAX_IMPORT_DOCUMENTS} documents, and the first line that is wrong is named. ` +
+        "model must equal the collection's model exactly, as list_collections shows it (the model's name and revision): a search embeds the question with the collection's own query model, " +
+        "so imported vectors must come from that same model, with the same pooling and normalisation, or they are never found. A document whose sha256 is unchanged is passed over " +
+        "(without one, it is the hash of its chunks' locations and texts), and a changed one keeps the vectors of the chunks whose text and place did not change. " +
+        "prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. " +
+        "search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source as written. No embedding provider is used and nothing is spent.",
+      inputSchema: {
+        collection,
+        file: fileArg("The JSONL file of documents and their chunks", deps.sources.read),
+        model: z.string().trim().min(1).max(200).describe("The embedding model the vectors came from, exactly as the collection records it (model@revision, as list_collections shows). A different one is refused and nothing is written."),
+        prune: z.boolean().default(false).describe("After a fully valid import, also remove the collection's documents whose source starts with prefix and is not in the file. Needs prefix."),
+        prefix: z
+          .string()
+          .trim()
+          .min(MIN_PREFIX_CHARS)
+          .max(500)
+          .optional()
+          .describe(`For prune: the sources it may remove start with this (at least ${MIN_PREFIX_CHARS} characters, never starting with /, e.g. https://example.org/docs/). Sources outside it are never touched.`),
+      },
+    },
+    handled((a) => importChunks(deps, { collection: a.collection, file: fileSourceOf(a.file), model: a.model, prune: a.prune, prefix: a.prefix })),
+  );
+
+  server.registerTool(
     "remove_source",
     {
       title: "Remove a source",
-      description: "Remove one indexed file, or every indexed file under a folder, from a collection's index. The files themselves are not touched.",
-      inputSchema: { collection, path: z.string().trim().min(1).describe("The absolute path as list_sources shows it, or a folder above several. Not / itself: drop_collection removes everything.") },
+      description: "Remove one indexed file, or every indexed file under a folder, from a collection's index; or one imported document (import_chunks) by its source as written. The files themselves are not touched.",
+      inputSchema: {
+        collection,
+        path: z
+          .string()
+          .trim()
+          .min(1)
+          .describe("The absolute path as list_sources shows it, or a folder above several; an imported document's source exactly as list_sources shows it. Not / itself: drop_collection removes everything."),
+      },
     },
     handled((a) => removeSource(deps, a)),
   );

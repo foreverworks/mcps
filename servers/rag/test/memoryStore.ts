@@ -121,6 +121,7 @@ export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } =
       return { saved: true, added, kept: keep.length, removed };
     },
     removeSources: async (collection, path) => forget(collection, [...documents.values()].filter((d) => d.collection === collection && under(d.source, path))),
+    removeDocuments: async (collection, sources) => forget(collection, [...documents.values()].filter((d) => d.collection === collection && sources.includes(d.source))),
     prune: async (collection, folder, { present, recursive }) =>
       forget(
         collection,

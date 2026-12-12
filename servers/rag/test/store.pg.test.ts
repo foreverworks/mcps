@@ -12,12 +12,14 @@ import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
+import type { Deps } from "../src/app/ports.js";
+import { importChunks } from "../src/app/usecases/importing.js";
 import { similar } from "../src/app/usecases/similar.js";
 import { asAppError, remedyFor } from "../src/domain/errors.js";
 import { makePool, poolConfigOf } from "../src/infra/database.js";
 import { makeStore, SIMILAR_SQL } from "../src/infra/store.js";
 import { memoryStore } from "./memoryStore.js";
-import { fillSimilar, similarCases, similarSources } from "./similarSuite.js";
+import { DIMENSION, fillSimilar, similarCases, similarSources } from "./similarSuite.js";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -109,5 +111,33 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
     } finally {
       client.release();
     }
+  });
+
+  it("imports documents with their vectors, keeps the stored vector of an unchanged chunk, and prunes exactly the sources it names", async () => {
+    const MODEL = "test/model@1";
+    await store().createCollection({ name: "imports", description: "", model: MODEL, dimension: DIMENSION, provider: "local", provider_model: MODEL });
+    const vector = (index: number) => Array.from({ length: DIMENSION }, (_, i) => (i === index ? 1 : 0));
+    const file = (docs: Record<string, { body: string; at: number }[]>) => {
+      const bytes = Buffer.from(Object.entries(docs).map(([source, chunks]) => JSON.stringify({ source, chunks: chunks.map((c) => ({ location: "Part", body: c.body, embedding: vector(c.at) })) })).join("\n"));
+      return { read: async () => ({ bytes, sha256: "0".repeat(64), size: bytes.length, name: "chunks.jsonl" }) };
+    };
+    const run = (docs: Record<string, { body: string; at: number }[]>, extra: { prune: boolean; prefix?: string }) => {
+      const deps = { store: store(), sources: file(docs), now: () => new Date(), localOnly: new Set<string>() } as unknown as Deps;
+      return importChunks(deps, { collection: "imports", file: { path: "x" }, model: MODEL, ...extra });
+    };
+    const A = "https://example.org/docs/a";
+    const B = "https://example.org/docs/b";
+    const C = "https://example.org/docs/b/c";
+    const first = await run({ [A]: [{ body: "alpha text", at: 0 }], [B]: [{ body: "beta text", at: 1 }], [C]: [{ body: "gamma text", at: 2 }] }, { prune: false });
+    expect(first).toMatchObject({ documents: 3, imported: 3, added: 3 });
+    expect((await store().nearest({ collections: ["imports"] }, vector(1), 1))[0]?.value).toBeCloseTo(1, 5);
+    expect((await store().matching({ collections: ["imports"] }, "gamma", 5)).length).toBe(1);
+    // B goes, though C sits below it and stays; A changes one chunk and keeps the other with the vector it has.
+    const second = await run({ [A]: [{ body: "alpha text", at: 3 }, { body: "alpha more", at: 3 }], [C]: [{ body: "gamma text", at: 2 }] }, { prune: true, prefix: "https://example.org/docs/" });
+    expect(second).toMatchObject({ documents: 2, imported: 1, unchanged: 1, added: 1, kept: 1, removed: 0, pruned: 1, pruned_sources: [B] });
+    const left = await store().documents("imports", { limit: 10, offset: 0 });
+    expect(left.rows.map((r) => [r.source, r.kind, r.chunks])).toEqual([[A, "import", 2], [C, "import", 1]]);
+    const [kept] = await store().nearest({ collections: ["imports"] }, vector(0), 1);
+    expect((await store().chunks([{ collection: "imports", id: kept?.id ?? "" }]))[0]?.body).toBe("alpha text");
   });
 });
