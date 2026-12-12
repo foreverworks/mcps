@@ -79,6 +79,26 @@ jobs:
       - run: npm run build
       - run: npx tsx scripts/bundle.ts --out bundles
 
+  workers:
+    # The Cloudflare Worker of every server that has one (src/worker.ts),
+    # bundled into one module each, twice, to prove the same commit gives the
+    # same bytes (scripts/workers.ts), then run in workerd and called over
+    # HTTP as a client would, a live call of the server's own tool included
+    # (scripts/workers-smoke.ts). Nothing is published here: workers.yml
+    # publishes from main once this workflow has passed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run kit
+      - run: npx tsx scripts/workers.ts --out workers
+      - run: npx tsx scripts/workers-smoke.ts --dir workers
+
   image:
     # Every stage the image workflow publishes, built from this commit and pushed
     # nowhere, then started the way that workflow starts it before a publish

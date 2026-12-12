@@ -1,0 +1,71 @@
+name: workers
+
+# Publishes the Cloudflare Worker bundles (scripts/workers.ts) as a GitHub
+# prerelease tagged `workers-<12-character commit>`: each server's module
+# `<server>.mjs`, its settings `<server>.json`, and `SHA256SUMS`, for a
+# deployment to pin by digest (docs/configuration.md, A public server on
+# Cloudflare Workers). It runs on main once ci has passed for the commit (ci's
+# `workers` job built and smoke-tested the same bytes), or when started by
+# hand. On main it publishes only when some asset differs from the newest
+# `workers-*` release, so the releases page holds one release per change;
+# started by hand it always publishes.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# One publish at a time, and never one cut short by the next.
+concurrency:
+  group: workers
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    # GitHub-hosted, as ci is: node and npm, and the gh CLI the runner has.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # The release and its tag.
+      contents: write
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run kit
+      - run: npx tsx scripts/workers.ts --out workers
+      - name: Publish the bundles, if they changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          tag="workers-${SHA:0:12}"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already published"
+            exit 0
+          fi
+          newest=$(gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("workers-"))] | sort_by(.createdAt) | last | .tagName // ""')
+          if [ -n "$newest" ] && [ "$BY_HAND" != "true" ]; then
+            mkdir -p previous
+            gh release download "$newest" --pattern SHA256SUMS --dir previous
+            if cmp -s previous/SHA256SUMS workers/SHA256SUMS; then
+              echo "the bundles are the bytes $newest holds: nothing to publish"
+              exit 0
+            fi
+          fi
+          gh release create "$tag" workers/* --prerelease --target "$SHA" --title "$tag" \
+            --notes "The Cloudflare Worker of each public server, built from ${SHA}: \`<server>.mjs\` is the module, \`<server>.json\` its main_module, compatibility_date and compatibility_flags. Pin each file by its digest in SHA256SUMS; docs/configuration.md (A public server on Cloudflare Workers) says how to deploy them."

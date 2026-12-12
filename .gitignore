@@ -24,3 +24,6 @@ dist/
 
 # Touched by a successful root build, for a deployment that watches it (docs/deploying.md).
 .built
+
+# Cloudflare Worker bundles, built by scripts/workers.ts.
+/workers/

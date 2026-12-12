@@ -52,6 +52,7 @@ Read by `@foreverworks/mcp-kit`, so by every server.
 | `MCP_HTTP_CLIENT_IP_HEADER` | unset: the connection's address | With `MCP_HTTP_PUBLIC_HOSTS`: the header your proxy puts each caller's address in (`cf-connecting-ip`, `x-forwarded-for`), so each address has its own rate limit. |
 | `MCP_HTTP_SHARED_EGRESS` | | With `MCP_HTTP_PUBLIC_HOSTS`: address ranges in CIDR form, separated by commas, that a platform calls from on behalf of all its users (Claude's: `160.79.104.0/21,153.61.208.0/20`). Each range has its own bucket. Every caller in one range counts under one limit, `MCP_HTTP_SHARED_RATE`, instead of one address's; [below](#a-public-server-with-no-sign-in). |
 | `MCP_HTTP_SHARED_RATE` | `MCP_HTTP_RATE`'s default, `20/2000` | `<per second>/<burst>` for each range in `MCP_HTTP_SHARED_EGRESS`, for all its callers together. |
+| `MCP_HTTP_UNMETERED_TOKEN_SHA256` | | With `MCP_HTTP_PUBLIC_HOSTS`: the SHA-256 digests (64 hex digits, as `sha256sum` prints them), separated by commas, of tokens whose holders skip the rate limit, for your own clients. A request with `Authorization: Bearer <token>` whose digest is listed is let past the rate limit and nothing else; [below](#a-public-server-with-no-sign-in). |
 | `MCP_HTTP_OAUTH_ISSUER` | | Instead of tokens: people sign in through this OAuth authorization server (`https://auth.example.com/realms/mcp`), written exactly as its metadata's `issuer`. For Claude's and ChatGPT's connectors and any client that speaks MCP authorization; [below](#sign-in-with-oauth-for-remote-connectors). |
 | `MCP_HTTP_OAUTH_RESOURCE` | | With `MCP_HTTP_OAUTH_ISSUER`, required: this server's public URL, exactly as clients connect to it (`https://mcp.example.com/mcp`). It is the `resource` of the metadata, the audience tokens must carry, and a `Host` the listener answers. |
 | `MCP_HTTP_OAUTH_AUDIENCE` | the resource | What a token's `aud` must contain, for an authorization server that cannot put the resource's URL there (an API identifier such as `api://rates`). |
@@ -152,9 +153,149 @@ MCP_HTTP_CLIENT_IP_HEADER=cf-connecting-ip npx -y @foreverworks/mcp-bnr
   ChatGPT's change more often than Claude's.
 - **Nothing identifies a caller in the log.** Every audit line names the
   client `public`, never an address.
+- **Your own clients can skip the rate limit.** A status page, a scheduled
+  job or anything else of yours that calls the server often would spend the
+  share meant for strangers. Give it a long random token, and list the
+  token's SHA-256 in `MCP_HTTP_UNMETERED_TOKEN_SHA256` (`printf %s "$TOKEN" |
+  sha256sum`); the server keeps only the digest. A request that sends
+  `Authorization: Bearer <token>` with a listed token skips the rate limit and
+  nothing else: the same host, path, body and time limits, and the same
+  tools. Its audit lines name the client `public-unmetered`, and the start is
+  refused if a `write` or `money` tool could run for that client, so a ceiling
+  in `MCP_CLIENT_MAX_ACCESS` for `public` alone does not do while tokens are
+  listed (`MCP_MAX_ACCESS=read` covers both). A token that is not listed is
+  no error: the request is a public one like any other. The token travels in
+  every request, so send it over HTTPS only, and change it by listing the new
+  digest beside the old one before you remove the old one.
 - **Not with tokens, and not with `MCP_FILE_ROOTS`**: with no sign-in, anyone
   could read the files in a root through a tool that takes a path. The server
   refuses to start with either.
+
+#### A public server on Cloudflare Workers
+
+A public server can also run as a Cloudflare Worker, with no machine or
+container of your own: the same tools, the same checks in the same order, the
+same answers (a 421 for another host, a 404 for another path, a 405 for
+anything but `POST`, a 429 with `Retry-After`, a 400 or 413 for the body, a
+504 out of time) and the same audit lines, from the same code. A server that
+has a Worker build has a `src/worker.ts`, which is
+`export default serveWorker({ ... })` from `@foreverworks/mcp-kit/worker`
+with the options its Node entry gives `serve`; bnr has one.
+
+Each server's Worker is one ES module, built by `scripts/workers.ts` with
+esbuild and published by this repository's CI as a GitHub prerelease tagged
+`workers-<commit>` whenever a bundle's bytes change. A release holds, per
+server:
+
+- `<server>.mjs`, the module, with everything it imports inside it except
+  Node's built-in modules, which the Workers runtime provides under
+  `nodejs_compat`. The version, title, home page and icon are in it, read
+  from the server's package when it was built.
+- `<server>.json`, the Worker's settings, which a deployment reads instead of
+  repeating them: `main_module` (the module's name),
+  `compatibility_date` and `compatibility_flags`.
+- `SHA256SUMS`, the digest of each, as `sha256sum` writes them.
+
+Build the same thing from a checkout with
+`npm ci && npm run build && npx tsx scripts/workers.ts` (into `workers/`):
+the same commit gives the same bytes. `npx tsx scripts/workers-smoke.ts`
+then runs each bundle in workerd, the runtime Workers run on, and calls it
+over HTTP as a client would.
+
+**Pin the module by its digest.** Download the two files of a release you
+have read, check them against its `SHA256SUMS`, and deploy those bytes; never
+"the latest". With OpenTofu's Cloudflare provider, for example:
+
+```hcl
+locals {
+  bnr = jsondecode(file("${path.module}/workers/bnr.json"))
+}
+
+resource "terraform_data" "bnr_pin" {
+  # Refuses a module whose bytes are not the ones reviewed.
+  lifecycle {
+    precondition {
+      condition     = filesha256("${path.module}/workers/bnr.mjs") == "<the digest from SHA256SUMS>"
+      error_message = "bnr.mjs is not the pinned build"
+    }
+  }
+}
+
+resource "cloudflare_worker_version" "bnr" {
+  account_id          = var.account_id
+  worker_id           = cloudflare_worker.bnr.id
+  deploy              = true # all traffic to this version
+  main_module         = local.bnr.main_module
+  compatibility_date  = local.bnr.compatibility_date
+  compatibility_flags = local.bnr.compatibility_flags
+  modules = [{
+    name         = local.bnr.main_module
+    content_type = "application/javascript+module"
+    content_file = "${path.module}/workers/bnr.mjs"
+  }]
+  bindings = [
+    { type = "plain_text", name = "MCP_HTTP_PUBLIC_HOSTS", text = "mcp.example.com" },
+    { type = "plain_text", name = "MCP_HTTP_PATH", text = "/bnr" },
+    { type = "ratelimit", name = "MCP_RATE_LIMITER", namespace_id = "1001", simple = { limit = 600, period = 60 } },
+    { type = "ratelimit", name = "MCP_SHARED_RATE_LIMITER", namespace_id = "1002", simple = { limit = 6000, period = 60 } },
+  ]
+}
+```
+
+With wrangler, the same three settings go in its configuration, and
+`wrangler deploy --no-bundle` uploads the module as it is.
+
+**The variables are the Node server's**, set as the Worker's variables (and
+`MCP_HTTP_UNMETERED_TOKEN_SHA256` as a secret, if you like): at least
+`MCP_HTTP_PUBLIC_HOSTS`, the names the Worker is reached by (its custom domain
+or route), and `MCP_HTTP_PATH` if the route has a path of its own. With
+`nodejs_compat` and a compatibility date of 2025-04-01 or later, Workers put
+them in `process.env` before the module runs, so they are read once, at
+startup, and server code that reads its own variables (a server's toolsets)
+sees them too. A configuration a Node server would refuse is refused here
+while the module loads, so the Worker is not deployed: a write tool with no
+ceiling, tokens, OAuth or file roots. `MCP_HTTP_PORT`, `MCP_HTTP_HOST` and
+`MCP_KEEPALIVE_MS` mean nothing on Workers and are not read;
+`MCP_HTTP_CLIENT_IP_HEADER` is refused unless it is `cf-connecting-ip`, the
+address Cloudflare gives every request and no client can set, which is how
+the Worker tells callers apart. `MCP_HTTP_ALLOWED_HOSTS`,
+`MCP_HTTP_SHARED_EGRESS`, `MCP_HTTP_SHARED_RATE`, `MCP_HTTP_RATE`,
+`MCP_HTTP_MAX_BODY`, `MCP_HTTP_TIMEOUT_MS`, `MCP_MAX_ACCESS`,
+`MCP_CLIENT_MAX_ACCESS` and `MCP_EGRESS_ALLOW` work as on Node.
+
+**Rate limits.** The Node server's limit is a token bucket in its one
+process. A Worker runs in many isolates at once, each with buckets of its
+own, so the same buckets on Workers limit a caller per isolate, not per
+Worker: use them only to try a Worker out. For a deployment, add Cloudflare's
+Rate Limiting bindings, which the Worker uses whenever they are there:
+
+| Binding | Keyed by | Takes the place of |
+|---|---|---|
+| `MCP_RATE_LIMITER` | the caller's address (an IPv6 caller's /64) | `MCP_HTTP_RATE` |
+| `MCP_SHARED_RATE_LIMITER` | the range, for a caller in `MCP_HTTP_SHARED_EGRESS` | `MCP_HTTP_SHARED_RATE` |
+
+A binding allows `limit` requests per `period`, and its period is 10 or 60
+seconds. From a Node rate of `<per second>/<burst>`, take `period = 60` and
+`limit = per second x 60` for the sustained rate (`10/600` becomes 600 per 60
+s), or `period = 10` and `limit = per second x 10` for one closer to a short
+burst; a binding has no separate burst, so the limit is also the most a caller
+gets at once. Set `MCP_HTTP_RATE_LIMIT_PERIOD` to the period the bindings are
+declared with (`10` or `60`, the default): a request a binding refuses gets a
+429 whose `Retry-After` is that period. Cloudflare counts per location and
+lets some requests over the limit while it counts, so treat a binding's limit
+as approximate. Without a binding of one kind, that kind falls back to the
+buckets in memory. An unmetered token skips both.
+
+What differs from Node, all of it the runtime's:
+
+- **Durations in the audit line are coarse.** Workers stop the clock while
+  code runs and advance it on I/O, so `ms` counts the time spent waiting on
+  the upstream, not the time the tool computed.
+- **Input that fails a tool's schema** is checked by the SDK's Workers
+  validator instead of Ajv: the call is refused the same way, and the
+  message that says why can be worded differently.
+- **Startup work happens once per isolate**, and Workers start isolates as
+  traffic needs them, so a cold request also pays for the module to load.
 
 #### Sign-in with OAuth, for remote connectors
 
@@ -385,6 +526,7 @@ On the relay (it also reads the listener variables above: `MCP_HTTP_PORT`,
 | `MCP_HTTP_MAX_BODY` | `4194304` (4 MiB) | The largest request body, in bytes; a larger one gets a 413. |
 | `MCP_HTTP_TIMEOUT_MS` | `900000` (15 min) | The longest a request may take before a 504. |
 | `MCP_HTTP_RATE` | `20/2000` | `<per second>/<burst>` per client, or per caller's address on a public server, as a token bucket; a request over it gets a 429 with `Retry-After`. The burst covers every session of one token reconnecting at once after a restart (about six requests each); set a public server's lower. |
+| `MCP_HTTP_RATE_LIMIT_PERIOD` | `60` | On Cloudflare Workers only: the period, `10` or `60` seconds, that the Rate Limiting bindings `MCP_RATE_LIMITER` and `MCP_SHARED_RATE_LIMITER` are declared with, which is the `Retry-After` of a request they refuse; [above](#a-public-server-on-cloudflare-workers). |
 
 ### Network
 

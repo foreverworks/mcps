@@ -1,0 +1,294 @@
+/**
+ * Runs each built Worker bundle (scripts/workers.ts) in workerd, the runtime
+ * Cloudflare runs Workers on, pinned in the root package.json, and drives it
+ * over HTTP as a client on the internet would, through the public host
+ * `mcp.example.com`:
+ *
+ * - initialize (protocol 2025-11-25), tools/list, and a live call of the
+ *   server's own tool (LIVE_CALLS: bnr reads today's EUR rate from BNR);
+ * - the same through an SDK client of protocol 2026-07-28;
+ * - a wrong host (421), a wrong path (404), a GET (405), an empty body (400),
+ *   a body over the limit (413);
+ * - a burst over the in-memory rate (429 with Retry-After), and the same
+ *   burst with an unmetered token, which passes.
+ *
+ * It also times how long workerd takes to load the bundle and listen, against
+ * an empty Worker, and how long the first initialize takes.
+ *
+ *   npx tsx scripts/workers-smoke.ts [--dir <dir>] [server ...]
+ *
+ * The live call reaches the server's upstream from this machine. Exits 1 on
+ * any check that fails.
+ */
+import { type ChildProcess, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { createServer, connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+
+import type { WorkerConfig } from "./workers.js";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const WORKERD = join(ROOT, "node_modules", ".bin", "workerd");
+
+const HOST = "mcp.example.com";
+const UNMETERED_TOKEN = "workers-smoke-unmetered-token";
+
+/** A call of each server's own tool that reads its live upstream, and what its answer must hold. */
+export const LIVE_CALLS: Readonly<Record<string, { readonly tool: string; readonly arguments: Readonly<Record<string, unknown>> }>> = {
+  bnr: { tool: "rate", arguments: { currency: "EUR" } },
+};
+
+/** The variables the smoke gives every Worker: a small rate and body limit, so the 429 and 413 are cheap to reach. */
+export const smokeEnv = (server: string): Readonly<Record<string, string>> => ({
+  MCP_HTTP_PUBLIC_HOSTS: HOST,
+  MCP_HTTP_PATH: `/${server}`,
+  MCP_MAX_ACCESS: "read",
+  MCP_HTTP_RATE: "0.5/12",
+  MCP_HTTP_MAX_BODY: "16384",
+  MCP_HTTP_UNMETERED_TOKEN_SHA256: createHash("sha256").update(UNMETERED_TOKEN).digest("hex"),
+});
+
+/** A Cap'n Proto string literal. */
+const capnpText = (value: string): string => JSON.stringify(value);
+
+/** workerd's configuration for one bundle on one loopback port, with its variables as text bindings. */
+export const workerdConfig = (module: string, config: Pick<WorkerConfig, "compatibility_date" | "compatibility_flags">, port: number, env: Readonly<Record<string, string>>): string =>
+  [
+    'using Workerd = import "/workerd/workerd.capnp";',
+    "const config :Workerd.Config = (",
+    "  services = [",
+    "    (name = \"main\", worker = .worker),",
+    '    (name = "internet", network = (allow = ["public"], tlsOptions = (trustBrowserCas = true))),',
+    "  ],",
+    `  sockets = [ (name = "http", address = ${capnpText(`127.0.0.1:${port}`)}, http = (), service = "main") ],`,
+    ");",
+    "const worker :Workerd.Worker = (",
+    `  modules = [ (name = ${capnpText(module)}, esModule = embed ${capnpText(module)}) ],`,
+    `  compatibilityDate = ${capnpText(config.compatibility_date)},`,
+    `  compatibilityFlags = [${config.compatibility_flags.map(capnpText).join(", ")}],`,
+    `  bindings = [${Object.entries(env)
+      .map(([name, text]) => `(name = ${capnpText(name)}, text = ${capnpText(text)})`)
+      .join(", ")}],`,
+    ");",
+    "",
+  ].join("\n");
+
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() => (typeof address === "object" && address !== null ? resolve(address.port) : reject(new Error("no port"))));
+    });
+  });
+
+const listening = (port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = connect(port, "127.0.0.1");
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+
+/** workerd serving one bundle; how long it took to listen; and how to stop it (by its own PID). */
+const startWorkerd = async (dir: string, port: number): Promise<{ readonly child: ChildProcess; readonly startupMs: number; readonly log: string[] }> => {
+  const log: string[] = [];
+  const started = performance.now();
+  const child = spawn(WORKERD, ["serve", join(dir, "config.capnp")], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
+  child.stdout?.on("data", (chunk: Buffer) => log.push(chunk.toString("utf8")));
+  child.stderr?.on("data", (chunk: Buffer) => log.push(chunk.toString("utf8")));
+  const exited = { code: null as number | null };
+  child.once("exit", (code) => (exited.code = code ?? -1));
+  for (;;) {
+    if (exited.code !== null) throw new Error(`workerd exited with ${exited.code} before it listened:\n${log.join("")}`);
+    if (await listening(port)) return { child, startupMs: performance.now() - started, log };
+    if (performance.now() - started > 30_000) {
+      child.kill();
+      throw new Error(`workerd did not listen within 30 s:\n${log.join("")}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+
+type Answer = { readonly status: number; readonly headers: Readonly<Record<string, string | string[] | undefined>>; readonly body: string };
+
+/** One request to workerd with the Host header a client on the internet sends, which fetch does not let a caller set. */
+const send = (port: number, options: { readonly path: string; readonly method?: string; readonly host?: string; readonly from?: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>> }): Promise<Answer> =>
+  new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        path: options.path,
+        method: options.method ?? "POST",
+        headers: {
+          host: options.host ?? HOST,
+          "cf-connecting-ip": options.from ?? "192.0.2.10",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          ...options.headers,
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+      },
+    );
+    req.on("error", reject);
+    req.end(options.body ?? "");
+  });
+
+/** fetch for the SDK's client, sent with the public Host header; the answer streams, so an SSE answer reads as one. */
+const fetchVia =
+  (port: number, from: string) =>
+  async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const body = request.body === null ? undefined : Buffer.from(await request.arrayBuffer());
+    return new Promise((resolve, reject) => {
+      const headers: Record<string, string> = { host: HOST, "cf-connecting-ip": from };
+      request.headers.forEach((value, key) => (headers[key] = value));
+      const req = httpRequest({ host: "127.0.0.1", port, path: `${url.pathname}${url.search}`, method: request.method, headers }, (res) => {
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(res.headers)) if (typeof value === "string") responseHeaders.set(key, value);
+        const status = res.statusCode ?? 0;
+        resolve(new Response(status === 202 || status === 204 ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), { status, headers: responseHeaders }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  };
+
+const rpc = (id: number, method: string, params: unknown): string => JSON.stringify({ jsonrpc: "2.0", id, method, params });
+const INITIALIZE = rpc(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "workers-smoke", version: "1.0.0" } });
+
+/** One server's checks against its running Worker; each line a check, and whether every one passed. */
+const smoke = async (server: string, port: number): Promise<{ readonly lines: readonly string[]; readonly ok: boolean; readonly initializeMs: number }> => {
+  const lines: string[] = [];
+  const state = { ok: true };
+  const check = (passed: boolean, line: string): void => {
+    lines.push(`${passed ? "ok  " : "FAIL"} ${line}`);
+    if (!passed) state.ok = false;
+  };
+  const path = `/${server}`;
+
+  const before = performance.now();
+  const init = await send(port, { path, body: INITIALIZE });
+  const initializeMs = performance.now() - before;
+  const info = (JSON.parse(init.body || "{}") as { result?: { protocolVersion?: string; serverInfo?: { name?: string; version?: string; icons?: unknown[] } } }).result;
+  check(init.status === 200 && info?.serverInfo?.name === server && info.protocolVersion === "2025-11-25" && (info.serverInfo.icons?.length ?? 0) > 0,
+    `initialize: ${init.status}, ${info?.serverInfo?.name} ${info?.serverInfo?.version}, protocol ${info?.protocolVersion}, ${info?.serverInfo?.icons?.length ?? 0} icon (${initializeMs.toFixed(0)} ms)`);
+  const initialized = await send(port, { path, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
+  check(initialized.status === 202, `notifications/initialized: ${initialized.status}`);
+
+  const list = await send(port, { path, body: rpc(2, "tools/list", {}) });
+  const tools = ((JSON.parse(list.body || "{}") as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((t) => t.name);
+  check(list.status === 200 && tools.length > 0, `tools/list: ${list.status}, ${tools.join(", ")}`);
+
+  const live = LIVE_CALLS[server];
+  if (live !== undefined) {
+    const call = await send(port, { path, body: rpc(3, "tools/call", { name: live.tool, arguments: live.arguments }) });
+    const result = (JSON.parse(call.body || "{}") as { result?: { isError?: boolean; structuredContent?: unknown } }).result;
+    check(call.status === 200 && result !== undefined && result.isError !== true, `tools/call ${live.tool} ${JSON.stringify(live.arguments)}: ${call.status}, ${JSON.stringify(result?.structuredContent ?? result)}`);
+  }
+
+  const client = new Client({ name: "workers-smoke", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(`https://${HOST}${path}`), { fetch: fetchVia(port, "192.0.2.11") }));
+    const modernTools = (await client.listTools()).tools.map((t) => t.name);
+    check(client.getNegotiatedProtocolVersion() === "2026-07-28" && modernTools.join() === tools.join(), `protocol ${client.getNegotiatedProtocolVersion()} through the SDK client: tools/list, ${modernTools.length} tools`);
+    if (live !== undefined) {
+      const result = await client.callTool({ name: live.tool, arguments: { ...live.arguments } });
+      check(result.isError !== true, `protocol 2026-07-28 tools/call ${live.tool}: ${result.isError === true ? "error" : "ok"}`);
+    }
+  } catch (error: unknown) {
+    check(false, `protocol 2026-07-28 through the SDK client: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+
+  const refusal = async (what: string, options: Parameters<typeof send>[1], status: number, body: string): Promise<void> => {
+    const answer = await send(port, options);
+    check(answer.status === status && answer.body === body && answer.headers["content-type"] === "text/plain; charset=utf-8", `${what}: ${answer.status} ${JSON.stringify(answer.body)}`);
+  };
+  await refusal("a wrong host", { path, host: "evil.example", body: INITIALIZE }, 421, "wrong host\n");
+  await refusal("a wrong path", { path: "/elsewhere", body: INITIALIZE }, 404, "not found\n");
+  await refusal("a GET", { path, method: "GET" }, 405, "stateless server: POST only\n");
+  await refusal("an empty body", { path, from: "192.0.2.12", body: "" }, 400, "not JSON\n");
+  await refusal("a body over MCP_HTTP_MAX_BODY", { path, from: "192.0.2.13", body: JSON.stringify({ pad: "x".repeat(20_000) }) }, 413, "body larger than 16384 bytes\n");
+
+  const burst = await Promise.all(Array.from({ length: 16 }, () => send(port, { path, from: "198.51.100.77", body: INITIALIZE })));
+  const refused = burst.filter((a) => a.status === 429);
+  check(refused.length > 0 && refused.every((a) => a.body === "too many requests\n" && Number(a.headers["retry-after"]) >= 1),
+    `a burst of 16 over a rate of 12: ${burst.length - refused.length} x 200, ${refused.length} x 429 (Retry-After ${refused[0]?.headers["retry-after"]})`);
+  const unmetered = await Promise.all(Array.from({ length: 16 }, () => send(port, { path, from: "198.51.100.78", body: INITIALIZE, headers: { authorization: `Bearer ${UNMETERED_TOKEN}` } })));
+  check(unmetered.every((a) => a.status === 200), `the same burst with an unmetered token: ${unmetered.filter((a) => a.status === 200).length} x 200`);
+  return { lines, ok: state.ok, initializeMs };
+};
+
+/** How long workerd takes to listen with this module, in a fresh folder. */
+const timed = async (module: string, source: string, config: Pick<WorkerConfig, "compatibility_date" | "compatibility_flags">, env: Readonly<Record<string, string>>) => {
+  const dir = mkdtempSync(join(tmpdir(), "workers-smoke-"));
+  copyFileSync(source, join(dir, module));
+  const port = await freePort();
+  writeFileSync(join(dir, "config.capnp"), workerdConfig(module, config, port, env));
+  const run = await startWorkerd(dir, port);
+  return { ...run, port, dir };
+};
+
+const main = async (): Promise<void> => {
+  const args = process.argv.slice(2);
+  const dirAt = args.indexOf("--dir");
+  const dir = dirAt >= 0 ? (args[dirAt + 1] ?? "workers") : "workers";
+  const named = args.filter((arg, i) => arg !== "--dir" && i !== dirAt + 1);
+  const servers = named.length > 0 ? named : readdirSync(dir).filter((name) => name.endsWith(".mjs")).map((name) => name.slice(0, -".mjs".length)).sort();
+  if (servers.length === 0) throw new Error(`no Worker bundle in ${dir}: run scripts/workers.ts first`);
+
+  const empty = mkdtempSync(join(tmpdir(), "workers-empty-"));
+  writeFileSync(join(empty, "empty.mjs"), "export default { fetch: () => new Response('') };\n");
+  const failed: string[] = [];
+  try {
+    for (const server of servers) {
+      const bundle = join(dir, `${server}.mjs`);
+      if (!existsSync(bundle)) throw new Error(`no ${bundle}`);
+      const config = JSON.parse(readFileSync(join(dir, `${server}.json`), "utf8")) as WorkerConfig;
+      const baseline = await timed("empty.mjs", join(empty, "empty.mjs"), config, {});
+      baseline.child.kill();
+      const run = await timed(config.main_module, bundle, config, smokeEnv(server));
+      try {
+        const result = await smoke(server, run.port);
+        console.log(`${server} in workerd (${config.compatibility_date}, ${config.compatibility_flags.join(" ")}): listening after ${run.startupMs.toFixed(0)} ms, an empty Worker after ${baseline.startupMs.toFixed(0)} ms`);
+        for (const line of result.lines) console.log(`  ${line}`);
+        if (!result.ok) {
+          failed.push(server);
+          console.log(run.log.join(""));
+        }
+      } finally {
+        run.child.kill();
+        rmSync(run.dir, { recursive: true, force: true });
+        rmSync(baseline.dir, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+  if (failed.length > 0) throw new Error(`the Worker smoke failed for ${failed.join(", ")}`);
+};
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}

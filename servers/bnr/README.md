@@ -94,6 +94,12 @@ None of its own. The variables every server shares are in
 `MCP_EGRESS_ALLOW` must allow `curs.bnr.ro`. Dates are Bucharest dates
 whatever the host's time zone, so "today" is today in Bucharest.
 
+To host it yourself for anyone, as the hosted copy above is, it also runs as a
+Cloudflare Worker: deploy `bnr.mjs` and its settings `bnr.json` from one of
+this repository's `workers-*` releases, pinned by the digest in its
+`SHA256SUMS`. [A public server on Cloudflare Workers](../../docs/configuration.md#a-public-server-on-cloudflare-workers)
+has the variables and the rate limits.
+
 ## Tools
 
 Every tool is **read**: it changes nothing.
