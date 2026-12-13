@@ -4,7 +4,7 @@
  * memory, looked at most once an hour, kept when the Hub is down). The Hub is
  * a fake behind an injected fetch; the Parquet file is the fixture's.
  */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { connectInMemory, guard, McpServer } from "@foreverworks/mcp-kit";
@@ -59,6 +59,16 @@ describe("the dataset's rows", () => {
     expect(current?.replacedAt).toBeUndefined();
     expect(rows[1]?.replacedAt).toBe("2026-12-10");
     expect(rows[1]?.fees).toEqual([]);
+  });
+
+  it("reads a zstd file, the compression the pipeline writes", async () => {
+    // test/fixtures/requirements-zstd.parquet was made with DuckDB (`uv run --with duckdb python`): the same four
+    // rows as proceduresParquet(), with observed_at and replaced_at as DATE, fees, legal_basis and notes as
+    // VARCHAR[], documents as a JSON VARCHAR, written by `COPY requirements TO '...' (FORMAT parquet, COMPRESSION zstd)`.
+    const rows = await readProcedures(readFileSync(join(import.meta.dirname, "fixtures", "requirements-zstd.parquet")));
+    expect(rows).toEqual(await readProcedures(proceduresParquet()));
+    expect(rows[0]).toMatchObject({ entity: "srl", observedAt: "2026-12-10", fees: ["Taxa de inregistrare a mentiunii: 100 lei"] });
+    expect(rows[1]?.replacedAt).toBe("2026-12-10");
   });
 
   it("fails as drift when a column the contract names is missing", async () => {

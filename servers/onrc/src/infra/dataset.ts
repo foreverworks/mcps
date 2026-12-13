@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { liveFetch, writeFileAtomic } from "@foreverworks/mcp-kit";
 import { parquetReadObjects } from "hyparquet";
+import { compressors } from "hyparquet-compressors";
 
 import type { Clock, ProceduresPort, ProceduresSnapshot } from "../app/ports.js";
 import { asAppError, type AppError, fail } from "../domain/errors.js";
@@ -61,9 +62,9 @@ export const readProcedures = async (bytes: Uint8Array): Promise<readonly Proced
   let rows: Record<string, unknown>[];
   try {
     const file = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    rows = await parquetReadObjects({ file });
+    rows = await parquetReadObjects({ file, compressors });
   } catch (thrown) {
-    return fail({ kind: "drift", message: `${FILE_PATH} could not be read as Parquet (${describe(thrown)}); it may use a compression this server does not read, snappy being the one it does` });
+    return fail({ kind: "drift", message: `${FILE_PATH} could not be read as Parquet (${describe(thrown)})` });
   }
   return rows.map(procedureFromRow);
 };

@@ -278,11 +278,11 @@ collects nothing itself, so there is one copy of the data and one refresh path.
   answering and the answer's `dataset.stale` says that the check failed and how
   long ago that revision was fetched. With no copy and no Hub, the tools answer
   `procedures_unavailable`.
-- **Parquet.** The file is read with [hyparquet](https://github.com/hyparam/hyparquet),
-  a maintained, MIT-licensed pure JavaScript reader with no dependencies of its
-  own, so there is nothing native to install. It reads files compressed with
-  snappy, which is what the dataset's writers use by default; a file in another
-  compression fails as `drift`, naming the file.
+- **Parquet.** The file is read with [hyparquet](https://github.com/hyparam/hyparquet)
+  and its `hyparquet-compressors`, maintained, MIT-licensed readers in JavaScript
+  and WebAssembly, so there is nothing native to install. Every compression
+  Parquet allows reads, zstd (what the dataset is written with) and snappy
+  included; a file that is not Parquet fails as `drift`, naming the file.
 
 ### Not legal advice
 

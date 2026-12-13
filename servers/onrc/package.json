@@ -61,6 +61,7 @@
   "dependencies": {
     "@foreverworks/mcp-kit": "^0.4.0",
     "hyparquet": "^1.35.1",
+    "hyparquet-compressors": "^1.1.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
