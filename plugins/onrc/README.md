@@ -11,7 +11,6 @@ Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/)
 - "Which form is the neighbours' consent for a workplace in a block of flats,
   and when is it asked for?"
 - "What does ONRC list for registering a PFA, and what does it cost?"
-
 - "Which of my ONRC filings are still being worked on?"
 - "What is the status of the mențiune I filed for Client SRL in September, and
   when will its documents be released?"

@@ -282,11 +282,13 @@
         "entity": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 100,
           "description": "The entity type: srl, pfa or ii (see operations for what the dataset holds)."
         },
         "operation": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 100,
           "description": "The operation's name or title from operations, such as sedii-secundare; case, spacing and diacritics do not matter."
         }
       },

@@ -33,8 +33,8 @@ export const registerProcedures: Registrar = (server, deps, handled) => {
         "It reads published pages, not your case: the registrar decides what a filing needs, so treat the answer as a checklist to confirm, not as legal advice. " +
         "Needs no sign-in.",
       inputSchema: {
-        entity: z.string().trim().min(1).describe("The entity type: srl, pfa or ii (see operations for what the dataset holds)."),
-        operation: z.string().trim().min(1).describe("The operation's name or title from operations, such as sedii-secundare; case, spacing and diacritics do not matter."),
+        entity: z.string().trim().min(1).max(100).describe("The entity type: srl, pfa or ii (see operations for what the dataset holds)."),
+        operation: z.string().trim().min(1).max(100).describe("The operation's name or title from operations, such as sedii-secundare; case, spacing and diacritics do not matter."),
       },
     },
     handled((args) => requirements(deps, { entity: args.entity, operation: args.operation })),

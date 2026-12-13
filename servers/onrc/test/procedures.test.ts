@@ -8,11 +8,11 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { connectInMemory, guard, McpServer } from "@foreverworks/mcp-kit";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { buildDeps } from "../src/composition.js";
 import { lookup, operationsOf, slug } from "../src/domain/procedures.js";
-import { CHECK_EVERY_SECONDS, FILE_PATH, makeProcedures, readProcedures } from "../src/infra/dataset.js";
+import { CHECK_EVERY_SECONDS, FILE_PATH, makeProcedures, MAX_BYTES, readProcedures, REMEMBER_FAILURE_SECONDS, START_TIMEOUT_MS } from "../src/infra/dataset.js";
 import { policy } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
 import { errorOf, parse, stateDir } from "./helpers.js";
@@ -128,15 +128,17 @@ describe("the dataset on the Hub", () => {
     c.t.now += CHECK_EVERY_SECONDS - 1;
     await source.load();
     await source.load();
+    await source.idle();
     expect(hub.requests).toHaveLength(2);
     c.t.now += 2;
-    const again = await source.load();
+    await source.load();
+    await source.idle();
     expect(hub.checks()).toHaveLength(2);
     expect(hub.downloads()).toHaveLength(1);
-    expect(again.checkedAt).toBe(c.t.now);
+    expect((await source.load()).checkedAt).toBe(c.t.now);
   });
 
-  it("follows a new revision: downloads it, serves it, and drops the old file", async () => {
+  it("follows a new revision: answers with the held one at once, downloads the new one behind it, and drops the old file", async () => {
     const hub = fakeHub({ [REV_1]: proceduresParquet(), [REV_2]: proceduresParquet([NEWER]) }, REV_1);
     const dir = stateDir();
     const c = clock();
@@ -145,6 +147,8 @@ describe("the dataset on the Hub", () => {
     hub.state.main = REV_2;
     expect((await source.load()).revision).toBe(REV_1);
     c.t.now += CHECK_EVERY_SECONDS;
+    expect((await source.load()).revision).toBe(REV_1);
+    await source.idle();
     const next = await source.load();
     expect(next).toMatchObject({ revision: REV_2 });
     expect(next.procedures).toHaveLength(5);
@@ -159,6 +163,8 @@ describe("the dataset on the Hub", () => {
     const first = await source.load();
     hub.state.down = true;
     c.t.now += 5 * 3600;
+    expect((await source.load()).stale).toBeUndefined();
+    await source.idle();
     const kept = await source.load();
     expect(kept.revision).toBe(REV_1);
     expect(kept.procedures).toHaveLength(first.procedures.length);
@@ -167,10 +173,13 @@ describe("the dataset on the Hub", () => {
     // The failed look counts as a look: the next one is an hour later, not at once.
     const before = hub.requests.length;
     await source.load();
+    await source.idle();
     expect(hub.requests).toHaveLength(before);
     // And the Hub coming back clears it.
     hub.state.down = false;
     c.t.now += CHECK_EVERY_SECONDS;
+    await source.load();
+    await source.idle();
     expect((await source.load()).stale).toBeUndefined();
   });
 
@@ -182,6 +191,8 @@ describe("the dataset on the Hub", () => {
     await source.load();
     hub.state.main = REV_2;
     c.t.now += CHECK_EVERY_SECONDS;
+    await source.load();
+    await source.idle();
     const kept = await source.load();
     expect(kept).toMatchObject({ revision: REV_1 });
     expect(kept.stale).toContain("Parquet");
@@ -189,32 +200,128 @@ describe("the dataset on the Hub", () => {
     expect(existsSync(join(dir, `requirements-${REV_2}.parquet`))).toBe(false);
   });
 
-  it("starts from the copy on disk: no request within the hour, and the disk copy when the Hub is down after it", async () => {
+  it("refuses a file with no current row as drift and keeps the good copy", async () => {
+    const replaced = fixtureRows.filter((r) => r.replaced_at !== null);
+    const hub = fakeHub({ [REV_1]: proceduresParquet(), [REV_2]: proceduresParquet([], replaced) }, REV_1);
+    const c = clock();
+    const source = make(hub, c);
+    await source.load();
+    hub.state.main = REV_2;
+    c.t.now += CHECK_EVERY_SECONDS;
+    await source.load();
+    await source.idle();
+    const kept = await source.load();
+    expect(kept.revision).toBe(REV_1);
+    expect(kept.stale).toContain("no current operation");
+    expect(await errorOf(() => readProcedures(proceduresParquet([], replaced)))).toMatchObject({ kind: "drift" });
+  });
+
+  it("refuses a download over 20 MB, by its Content-Length or by what arrives", async () => {
+    const big = new Uint8Array(MAX_BYTES + 1);
+    const serve = (headers: Record<string, string>) =>
+      (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes("/revision/")) return Response.json({ sha: REV_1 });
+        return new Response(big, { headers });
+      }) as typeof fetch;
+    for (const headers of [{ "content-length": String(big.length) }, {}]) {
+      const source = makeProcedures({ dataset: DATASET, hub: HUB, stateDir: stateDir(), now: clock().now, fetch: serve(headers) });
+      expect(await errorOf(() => source.load())).toMatchObject({ kind: "drift", message: expect.stringContaining("20 MB") });
+    }
+  });
+
+  it("starts from the copy on disk at once: no request within the hour, a background check after it", async () => {
     const hub = fakeHub({ [REV_1]: proceduresParquet() }, REV_1);
     const dir = stateDir();
     const c = clock();
     await make(hub, c, dir).load();
     const used = hub.requests.length;
     c.t.now += 600;
-    expect((await make(hub, c, dir).load()).revision).toBe(REV_1);
+    const soon = make(hub, c, dir);
+    expect((await soon.load()).revision).toBe(REV_1);
+    await soon.idle();
     expect(hub.requests).toHaveLength(used);
     hub.state.down = true;
     c.t.now += 3 * 3600;
-    const restarted = await make(hub, c, dir).load();
-    expect(restarted).toMatchObject({ revision: REV_1 });
-    expect(restarted.stale).toContain("on disk");
+    const restarted = make(hub, c, dir);
+    expect((await restarted.load()).revision).toBe(REV_1);
+    await restarted.idle();
+    expect(await restarted.load()).toMatchObject({ revision: REV_1, stale: expect.stringContaining("failed") });
   });
 
-  it("with nothing kept and the Hub down, fails as procedures_unavailable", async () => {
+  it("with nothing kept and the Hub down, fails as procedures_unavailable, and does not ask again for a few minutes", async () => {
     const hub = fakeHub({}, REV_1);
     hub.state.down = true;
-    expect(await errorOf(() => make(hub, clock()).load())).toMatchObject({ kind: "procedures_unavailable" });
+    const c = clock();
+    const source = make(hub, c);
+    expect(await errorOf(() => source.load())).toMatchObject({ kind: "procedures_unavailable" });
+    const asked = hub.requests.length;
+    expect(await errorOf(() => source.load())).toMatchObject({ kind: "procedures_unavailable" });
+    expect(hub.requests).toHaveLength(asked);
+    c.t.now += REMEMBER_FAILURE_SECONDS;
+    hub.state.down = false;
+    hub.state.files = { [REV_1]: proceduresParquet() };
+    expect((await source.load()).revision).toBe(REV_1);
   });
 
   it("refuses an answer from the Hub that names no commit", async () => {
     const fetcher = (async () => Response.json({ id: DATASET })) as typeof fetch;
     const source = makeProcedures({ dataset: DATASET, hub: HUB, stateDir: stateDir(), now: clock().now, fetch: fetcher });
     expect(await errorOf(() => source.load())).toMatchObject({ kind: "drift" });
+  });
+
+  describe("a Hub that never answers", () => {
+    /** A fetch that hangs for ever, except that it ends when it is aborted, as a real one does. */
+    const asked = { n: 0 };
+    const hanging = (() => {
+      asked.n += 1;
+      return new Promise<Response>(() => undefined);
+    }) as unknown as typeof fetch;
+    /** Real I/O (reading the state directory) comes before the first request, so let it happen before the clock moves. */
+    const untilAsked = async (): Promise<void> => {
+      while (asked.n === 0) await new Promise((resolve) => setImmediate(resolve));
+    };
+    const hangingUntilFlipped = (hub: ReturnType<typeof fakeHub>, state: { hang: boolean }) =>
+      ((input: string | URL | Request, init?: RequestInit) => (state.hang ? new Promise<Response>(() => undefined) : hub.fetcher(input, init))) as typeof fetch;
+
+    it("gives up a first read after 10 seconds and remembers the failure", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const c = clock();
+        const source = makeProcedures({ dataset: DATASET, hub: HUB, stateDir: stateDir(), now: c.now, fetch: hanging });
+        const first = errorOf(() => source.load());
+        await untilAsked();
+        await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS);
+        expect(await first).toMatchObject({ kind: "procedures_unavailable", message: expect.stringContaining("10 seconds") });
+        // Remembered: the next call fails at once, with no clock moving.
+        expect(await errorOf(() => source.load())).toMatchObject({ kind: "procedures_unavailable" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("answers from the held copy at once while a check hangs, and says so after it gives up", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const hub = fakeHub({ [REV_1]: proceduresParquet() }, REV_1);
+        const state = { hang: false };
+        const c = clock();
+        const source = makeProcedures({ dataset: DATASET, hub: HUB, stateDir: stateDir(), now: c.now, fetch: hangingUntilFlipped(hub, state) });
+        await source.load();
+        state.hang = true;
+        c.t.now += CHECK_EVERY_SECONDS;
+        // Resolves with no timer advanced: the answer does not wait for the Hub.
+        const answer = await source.load();
+        expect(answer).toMatchObject({ revision: REV_1 });
+        expect(answer.stale).toBeUndefined();
+        const idle = source.idle();
+        await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS);
+        await idle;
+        expect(await source.load()).toMatchObject({ revision: REV_1, stale: expect.stringContaining("10 seconds") });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
 
@@ -292,10 +399,13 @@ describe("the tools", () => {
   it("says how stale it is when the Hub is down after a first read", async () => {
     const hub = fakeHub({ [REV_1]: proceduresParquet() }, REV_1);
     const c = clock();
-    const { call } = await served(hub, c.now);
+    const { call, deps } = await served(hub, c.now);
     await call("operations");
     hub.state.down = true;
     c.t.now += 30 * 3600;
+    // The first call after the hour answers at once and checks behind the answer; the next says what the check found.
+    await call("requirements", { entity: "srl", operation: "sedii-secundare" });
+    await deps.procedures.idle();
     const out = await call("requirements", { entity: "srl", operation: "sedii-secundare" });
     expect(out.dataset.stale).toMatch(/failed.*fetched 30 hours ago/);
     expect(out.dataset.revision).toBe(REV_1);

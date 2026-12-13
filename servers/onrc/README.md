@@ -36,7 +36,6 @@ tools. The one thing it writes is the session it holds for you.
 - "Which form is the neighbours' consent for a workplace in a block of flats,
   and when is it asked for?"
 - "What does ONRC list for registering a PFA, and what does it cost?"
-
 - "Which of my ONRC filings are still being worked on?"
 - "What is the status of the mențiune I filed for Client SRL in September, and
   when will its documents be released?"
@@ -274,15 +273,22 @@ collects nothing itself, so there is one copy of the data and one refresh path.
   once an hour, and downloads the file at that exact commit only when it is new
   (a file of a few hundred kilobytes). The copy is kept in memory and in the
   state directory under `procedures/`, named by its revision, so a restart does
-  not download it again. When the Hub cannot be reached, the copy in use keeps
-  answering and the answer's `dataset.stale` says that the check failed and how
-  long ago that revision was fetched. With no copy and no Hub, the tools answer
-  `procedures_unavailable`.
+  not download it again. A tool never waits for the Hub while a copy is held:
+  it answers from the copy at once and the check for a newer revision runs in
+  the background, so the next answer after it is the new one. A request to the
+  Hub that does not start answering within 10 seconds is given up. When the Hub
+  cannot be reached, the copy in use keeps answering and the answer's
+  `dataset.stale` says that the check failed and how long ago that revision was
+  fetched. Only the very first read, with no copy yet, waits for the Hub; if it
+  fails, the tools answer `procedures_unavailable` and do not ask the Hub again
+  for a few minutes.
 - **Parquet.** The file is read with [hyparquet](https://github.com/hyparam/hyparquet)
   and its `hyparquet-compressors`, maintained, MIT-licensed readers in JavaScript
-  and WebAssembly, so there is nothing native to install. Every compression
-  Parquet allows reads, zstd (what the dataset is written with) and snappy
-  included; a file that is not Parquet fails as `drift`, naming the file.
+  and WebAssembly, so there is nothing native to install. It reads
+  zstd (what the dataset is written with), snappy, gzip and brotli; a file that
+  is not Parquet, or has no current row, fails as `drift` and the copy in use
+  stays. Only the columns the tools answer with are read, and a download over
+  20 MB is refused.
 
 ### Not legal advice
 
