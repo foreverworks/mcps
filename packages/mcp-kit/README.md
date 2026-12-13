@@ -72,7 +72,9 @@ their icons. `servers/oblio` is a complete example.
   `MCP_HTTP_ALLOWED_HOSTS`), with a bearer token and a rate limit per client and
   limits on a request's size and time. A server whose tools only read public
   data can instead be open to anyone behind a reverse proxy
-  (`MCP_HTTP_PUBLIC_HOSTS`), with a rate limit per caller's address. For
+  (`MCP_HTTP_PUBLIC_HOSTS`), with a rate limit per caller's address, and, as a
+  Worker with an `MCP_USAGE` Analytics Engine binding, a count of which tool
+  ran, how it ended and which client (never an address or an argument). For
   Claude's and ChatGPT's connectors, which sign people in with OAuth, a
   server can be an OAuth resource server (`MCP_HTTP_OAUTH_ISSUER`): an
   authorization server you run or rent signs people in, each request's token

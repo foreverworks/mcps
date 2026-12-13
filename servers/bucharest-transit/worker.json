@@ -2,5 +2,6 @@
   "main_module": "bucharest-transit.mjs",
   "compatibility_date": "2026-12-10",
   "compatibility_flags": ["nodejs_compat"],
-  "r2_buckets": [{ "name": "MCP_DATA" }]
+  "r2_buckets": [{ "name": "MCP_DATA" }],
+  "analytics_engine_datasets": [{ "name": "MCP_USAGE", "dataset": "mcp_usage" }]
 }

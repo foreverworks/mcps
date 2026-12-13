@@ -14,6 +14,7 @@ import { askApproval } from "./approvals.js";
 import { answering, answerTo, canOpenLink, canShowForm, clientCapabilities, digestOf, stateFor } from "./asking.js";
 import { answeredResult } from "./link.js";
 import type { CallerIdentity } from "./oauthResource.js";
+import type { UsageRequest } from "./usage.js";
 
 /**
  * Every tool call passes through here, on every transport: the policy says what
@@ -27,7 +28,10 @@ import type { CallerIdentity } from "./oauthResource.js";
  */
 
 /** Who is calling: the client label of the bearer token, or with OAuth the token's subject and the identity behind it, set by the HTTP layer. */
-export const requestContext = new AsyncLocalStorage<{ readonly client: string; readonly identity?: CallerIdentity }>();
+export type RequestFacts = { readonly client: string; readonly identity?: CallerIdentity; readonly usage?: UsageRequest };
+
+/** The request in progress, for the guard and the tools it runs. */
+export const requestContext = new AsyncLocalStorage<RequestFacts>();
 
 /**
  * The signed-in caller of the call in progress, as the authorization server
@@ -220,6 +224,12 @@ export type GuardOptions = {
   /** The ceiling and who confirms money calls; everything enabled and the client confirming, by default. */
   readonly settings?: GuardSettings;
   readonly log: (line: string) => void;
+  /**
+   * Handed the same line `log` writes, at the same moment, with the facts of
+   * the request it was made in: the one place a call's outcome is measured
+   * (serve/usage.ts builds a Worker's usage data point from it).
+   */
+  readonly onAudit?: (line: AuditLine, request: RequestFacts | undefined) => void;
   /**
    * The server's own failures, for what fails before a tool's envelope can
    * catch it: a money rule's `resolve` (a lookup that finds nothing, an
@@ -491,20 +501,20 @@ const wrapCallback = (
     if (options.handedBack !== undefined && saved.size > 0 && (outcome.asked === "link" || (outcome.asked === undefined && outcomeOf(outcome.result) === "ok"))) {
       options.handedBack(client, saved);
     }
-    options.log(
-      auditText({
-        svc: options.service,
-        tool: name,
-        client,
-        account: accountOf(args),
-        access: rule.access,
-        outcome: outcome.asked === undefined ? outcomeOf(outcome.result) : "asked",
-        ms: Math.round(performance.now() - started),
-        ...(outcome.confirmed !== undefined ? { confirmed: outcome.confirmed } : {}),
-        ...(outcome.link !== undefined ? { link: outcome.link } : {}),
-        ...(outcome.asked !== undefined ? { asked: outcome.asked } : {}),
-      }),
-    );
+    const line: AuditLine = {
+      svc: options.service,
+      tool: name,
+      client,
+      account: accountOf(args),
+      access: rule.access,
+      outcome: outcome.asked === undefined ? outcomeOf(outcome.result) : "asked",
+      ms: Math.round(performance.now() - started),
+      ...(outcome.confirmed !== undefined ? { confirmed: outcome.confirmed } : {}),
+      ...(outcome.link !== undefined ? { link: outcome.link } : {}),
+      ...(outcome.asked !== undefined ? { asked: outcome.asked } : {}),
+    };
+    options.log(auditText(line));
+    options.onAudit?.(line, requestContext.getStore());
     return outcome.result;
   };
 

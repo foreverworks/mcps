@@ -4,5 +4,6 @@
   "compatibility_flags": ["nodejs_compat"],
   "durable_objects": [{ "name": "MCP_PACER", "class_name": "UpstreamPacer" }],
   "r2_buckets": [{ "name": "MCP_DATA" }],
-  "d1_databases": [{ "name": "MCP_DB_BLUE" }, { "name": "MCP_DB_GREEN" }]
+  "d1_databases": [{ "name": "MCP_DB_BLUE" }, { "name": "MCP_DB_GREEN" }],
+  "analytics_engine_datasets": [{ "name": "MCP_USAGE", "dataset": "mcp_usage" }]
 }

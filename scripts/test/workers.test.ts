@@ -45,6 +45,17 @@ describe("the Worker build", () => {
     expect(() => workerConfigOf("bnr", { ...CONFIG, d1_databases: [{ name: "MCP DB" }] }, "2026-12-10")).toThrow(/d1_databases\[0\]: name is an identifier/);
   });
 
+  it("takes the Analytics Engine datasets a Worker declares, each exactly a name and a dataset", () => {
+    const usage = { ...CONFIG, analytics_engine_datasets: [{ name: "MCP_USAGE", dataset: "mcp_usage" }] };
+    expect(workerConfigOf("bnr", usage, "2026-12-10")).toEqual(usage);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, analytics_engine_datasets: [] }, "2026-12-10")).toThrow(/analytics_engine_datasets is not a list of bindings/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, analytics_engine_datasets: [{ name: "MCP_USAGE" }] }, "2026-12-10")).toThrow(/each holds exactly name and dataset/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, analytics_engine_datasets: [{ name: "MCP USAGE", dataset: "mcp_usage" }] }, "2026-12-10")).toThrow(/name is an identifier/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, analytics_engine_datasets: [{ name: "MCP_USAGE", dataset: "Mcp-Usage" }] }, "2026-12-10")).toThrow(/dataset is a name of lower case letters/);
+    expect(() => workerConfigOf("bnr", { ...CONFIG, d1_databases: [{ name: "MCP_USAGE" }] }, "2026-12-10")).toThrow(/d1_databases binds MCP_USAGE.*only ever as a analytics_engine_datasets binding/);
+    expect(() => workerConfigOf("bnr", { ...usage, r2_buckets: [{ name: "MCP_USAGE" }] }, "2026-12-10")).toThrow(/r2_buckets binds MCP_USAGE/);
+  });
+
   it("refuses a name used twice, in one list or across the bindings", () => {
     expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "MCP_DATA" }, { name: "MCP_DATA" }] }, "2026-12-10")).toThrow(/binds the name MCP_DATA twice/);
     expect(() => workerConfigOf("bnr", { ...CONFIG, r2_buckets: [{ name: "BOOKS" }], d1_databases: [{ name: "BOOKS" }] }, "2026-12-10")).toThrow(/binds the name BOOKS twice/);

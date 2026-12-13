@@ -26,7 +26,11 @@
  * outside the Worker and read from Cloudflare storage (mcp-kit's workerData.ts),
  * `r2_buckets` and `d1_databases`: each a list of `{ "name": <identifier> }`,
  * the binding's name in `env`, no ids (a deployment maps names to resources).
- * No name may be used twice across all the bindings. The date may be no later than
+ * No name may be used twice across all the bindings. Every public server declares
+ * `analytics_engine_datasets`: `[{ "name": "MCP_USAGE", "dataset": "mcp_usage" }]`,
+ * the Analytics Engine dataset its usage points go to (mcp-kit's serve/usage.ts),
+ * by its binding name and the dataset's own name, which a deployment binds as
+ * it is. The date may be no later than
  * the pinned workerd supports, which is the date the smoke runs at
  * (scripts/workers-smoke.ts).
  */
@@ -48,6 +52,9 @@ export type DurableObjectBinding = { readonly name: string; readonly class_name:
 /** An R2 bucket or a D1 database binding the Worker takes: its name in `env`. */
 export type StorageBinding = { readonly name: string };
 
+/** An Analytics Engine dataset binding the Worker takes: its name in `env`, and the name of the dataset it writes to. */
+export type AnalyticsBinding = { readonly name: string; readonly dataset: string };
+
 /** What a server's worker.json holds: the settings a deployment of the bundle needs. */
 export type WorkerConfig = {
   readonly main_module: string;
@@ -56,14 +63,22 @@ export type WorkerConfig = {
   readonly durable_objects?: readonly DurableObjectBinding[];
   readonly r2_buckets?: readonly StorageBinding[];
   readonly d1_databases?: readonly StorageBinding[];
+  readonly analytics_engine_datasets?: readonly AnalyticsBinding[];
 };
 
 /**
  * Names the kit reads from `env` for itself: the Rate Limiting bindings a
  * deployment adds (never declared here), the pacer's Durable Object namespace
- * (a durable_objects binding only) and the data bucket (an r2_buckets binding only).
+ * (a durable_objects binding only), the data bucket (an r2_buckets binding only)
+ * and the usage dataset (an analytics_engine_datasets binding only).
  */
-const RESERVED: Readonly<Record<string, "durable_objects" | "r2_buckets" | undefined>> = { MCP_RATE_LIMITER: undefined, MCP_SHARED_RATE_LIMITER: undefined, MCP_PACER: "durable_objects", MCP_DATA: "r2_buckets" };
+const RESERVED: Readonly<Record<string, "durable_objects" | "r2_buckets" | "analytics_engine_datasets" | undefined>> = {
+  MCP_RATE_LIMITER: undefined,
+  MCP_SHARED_RATE_LIMITER: undefined,
+  MCP_PACER: "durable_objects",
+  MCP_DATA: "r2_buckets",
+  MCP_USAGE: "analytics_engine_datasets",
+};
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -96,6 +111,20 @@ const storageOf = (server: string, field: "r2_buckets" | "d1_databases", raw: un
   });
 };
 
+/** worker.json's `analytics_engine_datasets`, checked: a list of bindings, each a name and a dataset name (a table name in SQL, so lower case, digits and underscores). */
+const datasetsOf = (server: string, raw: unknown): readonly AnalyticsBinding[] => {
+  const at = `servers/${server}/worker.json: analytics_engine_datasets`;
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error(`${at} is not a list of bindings`);
+  return raw.map((entry: unknown, i): AnalyticsBinding => {
+    const binding = entry as Partial<Record<keyof AnalyticsBinding, unknown>> | null;
+    const keys = Object.keys(binding ?? {}).sort();
+    if (keys.join() !== "dataset,name") throw new Error(`${at}[${i}] has ${keys.join(", ") || "nothing"}: each holds exactly name and dataset`);
+    if (typeof binding?.name !== "string" || !IDENTIFIER.test(binding.name)) throw new Error(`${at}[${i}]: name is an identifier`);
+    if (typeof binding.dataset !== "string" || !/^[a-z][a-z0-9_]*$/.test(binding.dataset)) throw new Error(`${at}[${i}]: dataset is a name of lower case letters, digits and underscores`);
+    return { name: binding.name, dataset: binding.dataset };
+  });
+};
+
 /** Node's modules a public server's bundle must not import: nothing it runs listens, spawns or opens a raw socket pool of its own. */
 export const FORBIDDEN_IMPORTS: readonly string[] = ["http", "https", "http2", "child_process", "worker_threads", "cluster"].flatMap((name) => [name, `node:${name}`]);
 
@@ -114,7 +143,7 @@ export const workerConfigOf = (server: string, raw: unknown, newest: string): Wo
   const config = raw as Partial<Record<keyof WorkerConfig, unknown>> | null;
   const keys = Object.keys(config ?? {}).sort();
   const wanted = ["compatibility_date", "compatibility_flags", "main_module"];
-  const optional = ["durable_objects", "r2_buckets", "d1_databases"];
+  const optional = ["durable_objects", "r2_buckets", "d1_databases", "analytics_engine_datasets"];
   if (keys.filter((key) => !optional.includes(key)).join() !== wanted.join()) {
     throw new Error(`servers/${server}/worker.json has ${keys.join(", ") || "nothing"}: it holds exactly ${wanted.join(", ")}, and ${optional.join(", ")} if the Worker takes any`);
   }
@@ -132,10 +161,16 @@ export const workerConfigOf = (server: string, raw: unknown, newest: string): Wo
     ...(config.durable_objects === undefined ? {} : { durable_objects: durableObjectsOf(server, config.durable_objects) }),
     ...(config.r2_buckets === undefined ? {} : { r2_buckets: storageOf(server, "r2_buckets", config.r2_buckets) }),
     ...(config.d1_databases === undefined ? {} : { d1_databases: storageOf(server, "d1_databases", config.d1_databases) }),
+    ...(config.analytics_engine_datasets === undefined ? {} : { analytics_engine_datasets: datasetsOf(server, config.analytics_engine_datasets) }),
   };
   // One namespace for every kind of binding: `env` holds them all by name.
-  const names = [...(result.durable_objects ?? []), ...(result.r2_buckets ?? []), ...(result.d1_databases ?? [])].map((binding) => binding.name);
-  for (const [field, bindings] of [["durable_objects", result.durable_objects], ["r2_buckets", result.r2_buckets], ["d1_databases", result.d1_databases]] as const) {
+  const names = [...(result.durable_objects ?? []), ...(result.r2_buckets ?? []), ...(result.d1_databases ?? []), ...(result.analytics_engine_datasets ?? [])].map((binding) => binding.name);
+  for (const [field, bindings] of [
+    ["durable_objects", result.durable_objects],
+    ["r2_buckets", result.r2_buckets],
+    ["d1_databases", result.d1_databases],
+    ["analytics_engine_datasets", result.analytics_engine_datasets],
+  ] as const) {
     const clash = (bindings ?? []).find((binding) => binding.name in RESERVED && RESERVED[binding.name] !== field);
     if (clash !== undefined) {
       const only = RESERVED[clash.name];

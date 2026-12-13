@@ -87,6 +87,12 @@ export {
  * before the answer, with the request's execution context when it has one,
  * and hands the bindings to the server's own data adapters (bucketOf, d1Of,
  * followPointer's bind). A `bind` that throws is a 500 for that request.
+ *
+ * Usage is counted when the Worker binds an Analytics Engine dataset as
+ * MCP_USAGE (serve/usage.ts): each tool call and each `initialize` is one data
+ * point, written from the guard's audit line with the client's User-Agent label
+ * and nothing about the caller. The binding is read at each request, and with
+ * none nothing is written.
  */
 
 /** The header Cloudflare sets to the address a request came from; the client cannot set it. */
@@ -101,6 +107,8 @@ export type WorkerEnv = Readonly<Record<string, unknown>> & {
   readonly MCP_SHARED_RATE_LIMITER?: RateLimit;
   /** The shared pacer's Durable Object namespace (sharedPacer.ts). */
   readonly MCP_PACER?: unknown;
+  /** An Analytics Engine dataset (serve/usage.ts): each tool call and `initialize` is written to it when it is bound. */
+  readonly MCP_USAGE?: unknown;
 };
 
 /** What `export default` gives the Workers runtime. */
@@ -253,7 +261,7 @@ export const serveWorker = (options: ServeOptions & { readonly bind?: (env: Work
   checkPublicServer(options, settings, (config.door.unmetered ?? []).length > 0);
   checkApprovalsTime(options.name, settings, config.limits.timeoutMs);
   guardEgress(env);
-  const runtime = runtimeOf(options, settings);
+  const runtime = runtimeOf(options, settings, true);
   const onerror = (error: Error): void => console.error(`${options.name}: request failed:`, error);
   const modern = modernHandler(runtime, config.limits.maxBodyBytes, onerror);
   const inMemory = makeAdmission(config.limits, config.sharedLimits);
@@ -284,6 +292,8 @@ export const serveWorker = (options: ServeOptions & { readonly bind?: (env: Work
     if (!parsed.ok) return plain(bodyRefusal(parsed.status, limits.maxBodyBytes));
 
     const { body } = parsed;
+    const usage = runtime.usage?.requestOf(workerEnv, request.headers.get("user-agent"));
+    runtime.usage?.initialize(body, usage);
     const dispatch = await dispatchOf(request, body);
     const server: McpServer | undefined = dispatch.era === "legacy" ? fresh(runtime, "legacy", "http") : undefined;
     const close = (): void => void server?.close();
@@ -300,7 +310,7 @@ export const serveWorker = (options: ServeOptions & { readonly bind?: (env: Work
         resolve(plain(noAnswerWithin(limits.timeoutMs)));
       }, limits.timeoutMs);
     });
-    const served = requestContext.run({ client: caller.client }, async (): Promise<Response> => {
+    const served = requestContext.run({ client: caller.client, ...(usage === undefined ? {} : { usage }) }, async (): Promise<Response> => {
       if (dispatch.era === "modern" || server === undefined) return endingWith(await modern.fetch(request, { parsedBody: body }), done);
       // No session id generator is what makes the transport stateless.
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: dispatch.json });

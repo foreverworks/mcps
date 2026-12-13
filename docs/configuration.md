@@ -152,7 +152,9 @@ MCP_HTTP_CLIENT_IP_HEADER=cf-connecting-ip npx -y @foreverworks/mcp-bnr
   `::/0` would take every caller. Check the platform's documentation for its current ranges;
   ChatGPT's change more often than Claude's.
 - **Nothing identifies a caller in the log.** Every audit line names the
-  client `public`, never an address.
+  client `public`, never an address. On Node the audit lines are the only
+  record of use; a Worker can also count it
+  ([below](#usage-counts-on-workers)).
 - **Your own clients can skip the rate limit.** A status page, a scheduled
   job or anything else of yours that calls the server often would spend the
   share meant for strangers. Give it a long random token, and list the
@@ -203,6 +205,11 @@ server:
   else, so the deployment maps the names to its own buckets and databases
   ([below](#public-data-from-r2-and-d1)). No name is used twice across all
   the bindings.
+  Every public server also declares `analytics_engine_datasets`:
+  `[{ "name": "MCP_USAGE", "dataset": "mcp_usage" }]`, the Analytics Engine
+  dataset its usage counts go to ([below](#usage-counts-on-workers)), by its
+  binding name and the dataset's own name, which the deployment binds as it
+  is.
 - `SHA256SUMS`, the digest of each, as `sha256sum` writes them.
 
 Build the same thing from a checkout with
@@ -271,6 +278,60 @@ the Worker tells callers apart. `MCP_HTTP_ALLOWED_HOSTS`,
 `MCP_HTTP_SHARED_EGRESS`, `MCP_HTTP_SHARED_RATE`, `MCP_HTTP_RATE`,
 `MCP_HTTP_MAX_BODY`, `MCP_HTTP_TIMEOUT_MS`, `MCP_MAX_ACCESS`,
 `MCP_CLIENT_MAX_ACCESS` and `MCP_EGRESS_ALLOW` work as on Node.
+
+#### Usage counts on Workers
+
+A server with no sign-in cannot tell you whether anyone uses it. A Worker can
+count, in a [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/)
+dataset of your own, **when you bind one as `MCP_USAGE`**. Without that
+binding, nothing is counted and nothing is written. The release's
+`<server>.json` declares it (`analytics_engine_datasets`), so a deployment
+that binds what the file lists gets the counts; leave the binding out to turn
+them off. The binding is read at each request. On Node there is no such sink:
+the audit lines in the log are the record.
+
+Each `initialize` request and each tool call writes one data point, from the
+same audit line the log gets, with a fixed layout (a new column would only ever
+go at the end). A call the server refuses after it reached the tool (a policy
+refusal) is counted with that outcome; a call that answered with a question
+for the person (`asked`) is counted again when the client calls back with the
+answer; a request refused before any tool runs (rate limit, unknown host or
+path, a malformed body) writes nothing.
+
+| Column | Holds | For |
+|---|---|---|
+| `index1` | the server's name | both |
+| `blob1` | the event: `tool_call` or `initialize` | both |
+| `blob2` | the tool | `tool_call` |
+| `blob3` | its access class | `tool_call` |
+| `blob4` | how it ended (`ok`, a failure's kind, `asked`) | `tool_call` |
+| `blob5` | the client label: the first product token of the request's `User-Agent` (`claude-user` of `claude-user/1.0 (...)`) | both |
+| `blob6` | the client's name, as its `initialize` says | `initialize` |
+| `blob7` | the client's version | `initialize` |
+| `blob8` | the protocol version | `initialize` |
+| `blob9` | the server's version | both |
+| `double1` | the call's duration in ms (0 for `initialize`) | both |
+
+A column an event has no value for is empty. Labels and names are lower case,
+limited to `a-z`, `0-9`, `.`, `_` and `-` (anything else becomes `-`), and cut
+to 40 or 60 characters; a client writes them itself, so do not take them as
+proof of who called. **Never written**: the caller's address or any id of the
+caller, a tool's arguments or results, bodies, any header but that
+`User-Agent` label, or the `account` an audit line may name. A write that
+fails is dropped and the first failure writes one line to the log; it never
+changes an answer. Durations are as coarse as the audit line's.
+
+Which clients called which tools in the last week, through Cloudflare's SQL
+API (the dataset's name is the table's; `_sample_interval` makes a sampled
+sum right):
+
+```sql
+SELECT blob2 AS tool, blob5 AS client, SUM(_sample_interval) AS calls
+FROM mcp_usage
+WHERE blob1 = 'tool_call' AND timestamp > NOW() - INTERVAL '7' DAY
+GROUP BY tool, client
+ORDER BY calls DESC
+```
 
 **Rate limits.** The Node server's limit is a token bucket in its one
 process. A Worker runs in many isolates at once, each with buckets of its

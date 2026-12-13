@@ -7,6 +7,7 @@ import { guard, registeredNames, type ServerVocabulary } from "./guard.js";
 import { toolIconsOf, type Product } from "./icons.js";
 import type { OwnFiles } from "./ownFiles.js";
 import { checkPublic, PUBLIC_CLIENT, PUBLIC_UNMETERED_CLIENT } from "./public.js";
+import { makeUsage, type Usage } from "./usage.js";
 
 /**
  * What a server is, whatever runs it: the options it is served with, the
@@ -61,6 +62,8 @@ export type Runtime = {
   readonly toolIcons: ReadonlyMap<string, readonly Icon[]>;
   readonly settings: GuardSettings;
   readonly log: (line: string) => void;
+  /** Usage data points (serve/usage.ts), on a Worker. */
+  readonly usage?: Usage;
 };
 
 /** What a call approved at the last moment still has to run in, beyond the approval wait. */
@@ -94,13 +97,20 @@ export const checkApprovalsTime = (name: string, settings: GuardSettings, timeou
   }
 };
 
-/** The runtime a server's requests share: its options, its tools' product icons, the guard's settings and where audit lines go. */
-export const runtimeOf = (options: ServeOptions, settings: GuardSettings): Runtime => ({
-  options,
-  toolIcons: toolIconsOf(options.name, options.policy, options.products ?? []),
-  settings,
-  log: options.log ?? ((line: string) => console.error(line)),
-});
+/**
+ * The runtime a server's requests share: its options, its tools' product icons, the guard's settings and where audit lines go.
+ * `reportUsage` (a Worker's) adds the usage data points of serve/usage.ts, which are written only for a request whose Worker binds a dataset.
+ */
+export const runtimeOf = (options: ServeOptions, settings: GuardSettings, reportUsage = false): Runtime => {
+  const log = options.log ?? ((line: string) => console.error(line));
+  return {
+    options,
+    toolIcons: toolIconsOf(options.name, options.policy, options.products ?? []),
+    settings,
+    log,
+    ...(reportUsage ? { usage: makeUsage({ service: options.name, version: options.version, log }) } : {}),
+  };
+};
 
 /**
  * A server for one protocol generation (`era`: 2025-11-25 and before is
@@ -112,7 +122,7 @@ export const runtimeOf = (options: ServeOptions, settings: GuardSettings): Runti
  * question is the call's own result and the client retries with the answer;
  * the stateless HTTP transport cannot carry a 2025 request back.
  */
-export const fresh = ({ options, toolIcons, settings, log }: Runtime, era: ProtocolEra, transport: "stdio" | "http", ownFiles?: OwnFiles): McpServer => {
+export const fresh = ({ options, toolIcons, settings, log, usage }: Runtime, era: ProtocolEra, transport: "stdio" | "http", ownFiles?: OwnFiles): McpServer => {
   const info = {
     name: options.name,
     version: options.version,
@@ -128,6 +138,7 @@ export const fresh = ({ options, toolIcons, settings, log }: Runtime, era: Proto
       policy: options.policy,
       settings,
       log,
+      ...(usage === undefined ? {} : { onAudit: usage.toolCall }),
       midCall,
       icons: toolIcons,
       ...(options.vocabulary === undefined ? {} : { vocabulary: options.vocabulary }),
