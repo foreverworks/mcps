@@ -1,13 +1,13 @@
 {
   "name": "@foreverworks/mcp-onrc",
   "version": "0.2.0",
-  "description": "MCP server for Romania's trade register portal (myportal.onrc.ro): the filings made there and their status, the documents listed on each filing, fee notes and invoices",
+  "description": "MCP server for Romania's trade register (ONRC): the documents it asks for each operation before you file, and the filings made on myportal.onrc.ro with their status, documents, fee notes and invoices",
   "mcpName": "com.foreverworks/onrc",
   "mcp": {
     "title": "ONRC trade register",
     "audience": "romania",
     "maturity": "beta",
-    "tagline": "Follow your filings at Romania's trade register, with their documents, fee notes and invoices.",
+    "tagline": "Know what Romania's trade register asks for before you file, then follow your filings.",
     "inputs": {}
   },
   "keywords": [
@@ -60,6 +60,10 @@
   },
   "dependencies": {
     "@foreverworks/mcp-kit": "^0.4.0",
+    "hyparquet": "^1.35.1",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "hyparquet-writer": "^0.18.9"
   }
 }

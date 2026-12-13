@@ -4,6 +4,7 @@
  */
 import type { Claims } from "../domain/claims.js";
 import type { PendingLogin } from "../domain/login.js";
+import type { Procedure } from "../domain/procedures.js";
 import type { CalculationNoteWire, DocumentWire, InvoiceWire, RequestRowWire, RequestSummaryWire } from "../domain/schema.js";
 import type { Issued, Session } from "../domain/session.js";
 
@@ -51,8 +52,31 @@ export type PendingPort = {
   readonly clear: () => Promise<void>;
 };
 
+/**
+ * The published procedures, as the dataset's latest revision holds them.
+ * Times are seconds since the epoch, as `Clock` gives them.
+ */
+export type ProceduresSnapshot = {
+  /** The dataset, `owner/name`. */
+  readonly dataset: string;
+  /** The Hub's commit the rows were read at. */
+  readonly revision: string;
+  /** Every row of the file, replaced versions included. */
+  readonly procedures: readonly Procedure[];
+  /** When this revision was downloaded. */
+  readonly fetchedAt: number;
+  /** When the Hub was last asked whether there is a newer one. */
+  readonly checkedAt: number;
+  /** Why the copy in use may be behind: the last check for a newer revision failed. Absent when the check succeeded. */
+  readonly stale?: string;
+};
+
+/** Needs no session and no login: the data is public. */
+export type ProceduresPort = { readonly load: () => Promise<ProceduresSnapshot> };
+
 export type Deps = {
   readonly portal: PortalPort;
+  readonly procedures: ProceduresPort;
   readonly session: SessionPort;
   readonly login: LoginPort;
   readonly pending: PendingPort;

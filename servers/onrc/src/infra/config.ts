@@ -20,6 +20,10 @@ import { stateDirOf } from "@foreverworks/mcp-kit";
  * - ONRC_LOGIN_SCRIPT: a command this deployment has that runs a login end to
  *   end (begins it, brings the user the link, completes it), named in the
  *   remedy when set
+ * - ONRC_DATASET: the Hugging Face dataset the procedures are read from,
+ *   `owner/name`, default `foreverworks/surse-oficiale-ro`
+ * - ONRC_DATASET_HUB: the Hub's origin, default `https://huggingface.co`; a
+ *   mirror is a variable away
  * - ONRC_KEEPALIVE_MIN: refresh the session every N minutes while one exists,
  *   so an idle SSO session does not lapse between the user's tasks; 0 (off)
  *   by default
@@ -33,6 +37,9 @@ export type AppConfig = {
   readonly scopes: readonly string[];
   readonly loginScript: string | undefined;
   readonly keepaliveMin: number;
+  /** The dataset of published procedures, `owner/name`, and the Hub that serves it. */
+  readonly dataset: string;
+  readonly datasetHub: string;
 };
 
 const trimmed = (env: NodeJS.ProcessEnv, name: string): string | undefined => {
@@ -61,6 +68,17 @@ export const portalSettings = (given: Partial<{ [K in keyof PortalSettings]: Por
   };
 };
 
+const DATASET_NAME = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/;
+
+/** The dataset's name and the Hub's origin. A setting that cannot be read stops the start, naming the variable. */
+const datasetFrom = (env: NodeJS.ProcessEnv): Pick<AppConfig, "dataset" | "datasetHub"> => {
+  const dataset = trimmed(env, "ONRC_DATASET") ?? "foreverworks/surse-oficiale-ro";
+  if (!DATASET_NAME.test(dataset)) throw new Error(`ONRC_DATASET "${dataset}" is not a dataset name: write it as owner/name`);
+  const hub = noSlash(trimmed(env, "ONRC_DATASET_HUB") ?? "https://huggingface.co");
+  if (!/^https?:\/\/[^\s/]+$/.test(hub)) throw new Error(`ONRC_DATASET_HUB "${hub}" is not an origin: write it as https://host`);
+  return { dataset, datasetHub: hub };
+};
+
 export const configFrom = (env: NodeJS.ProcessEnv): AppConfig => {
   const stateDir = stateDirOf(env, "onrc", "ONRC_STATE_DIR");
   const keepalive = Number(trimmed(env, "ONRC_KEEPALIVE_MIN") ?? "0");
@@ -70,6 +88,7 @@ export const configFrom = (env: NodeJS.ProcessEnv): AppConfig => {
     ...portalSettings({ issuer: trimmed(env, "ONRC_ISSUER"), clientId: trimmed(env, "ONRC_CLIENT_ID"), portal: trimmed(env, "ONRC_PORTAL"), redirectUri: trimmed(env, "ONRC_REDIRECT_URI"), scopes }),
     loginScript: trimmed(env, "ONRC_LOGIN_SCRIPT"),
     keepaliveMin: Number.isFinite(keepalive) && keepalive > 0 ? keepalive : 0,
+    ...datasetFrom(env),
   };
 };
 

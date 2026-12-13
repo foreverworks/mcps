@@ -2,7 +2,7 @@
   "name": "foreverworks-onrc",
   "displayName": "ONRC trade register",
   "version": "0.2.0",
-  "description": "Follow your filings at Romania's trade register, with their documents, fee notes and invoices.",
+  "description": "Know what Romania's trade register asks for before you file, then follow your filings.",
   "author": {
     "name": "Forever Works",
     "url": "https://foreverworks.github.io/mcps/"

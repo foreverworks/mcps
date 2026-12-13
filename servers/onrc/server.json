@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.foreverworks/onrc",
   "title": "ONRC trade register",
-  "description": "Follow your filings at Romania's trade register, with their documents, fee notes and invoices.",
+  "description": "Know what Romania's trade register asks for before you file, then follow your filings.",
   "version": "0.2.0",
   "websiteUrl": "https://foreverworks.github.io/mcps/servers/onrc/",
   "repository": {

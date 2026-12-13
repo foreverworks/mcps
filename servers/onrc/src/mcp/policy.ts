@@ -4,6 +4,8 @@ import type { ToolPolicy } from "@foreverworks/mcp-kit";
  * Every tool, classified (packages/mcp-kit, policy.ts).
  *
  * - read: the listings, a filing's file, the status, health. They change nothing.
+ * - operations and requirements read a public dataset, not the portal: they
+ *   need no session and change nothing.
  * - write: the login tools change what the service holds (a begun login, the
  *   session, or none); no money, no document. The filings themselves
  *   (a mențiune, a capital increase) are not offered yet: when they are, their
@@ -20,4 +22,6 @@ export const policy: ToolPolicy = {
   get_request: { access: "read" },
   list_calculation_notes: { access: "read" },
   list_invoices: { access: "read" },
+  operations: { access: "read" },
+  requirements: { access: "read" },
 };

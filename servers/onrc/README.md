@@ -2,20 +2,40 @@
 
 [![Verificat în Registrul MCP](https://www.registrulmcp.ro/insigna/fw-onrc-mic.svg)](https://www.registrulmcp.ro/tools/fw-onrc)
 
-Follow your filings at Romania's trade register from your AI assistant. The
-register is ONRC (Oficiul Național al Registrului Comerțului), and its customer
-portal is [myportal.onrc.ro](https://myportal.onrc.ro). You get each filing's
-status in the office's own words, the documents in its file, the fee notes, and
-the invoices with what is still outstanding. It only reads: it files, pays and
-changes nothing at ONRC, and has no `money` tools. The one thing it writes is
-the session it holds for you.
+Plan a filing at Romania's trade register, and follow it afterwards, from your
+AI assistant. The register is ONRC (Oficiul Național al Registrului
+Comerțului), and its customer portal is
+[myportal.onrc.ro](https://myportal.onrc.ro).
 
-**You need** a myportal.onrc.ro account you can sign in to in a browser. There
-is no API key, because the portal has no public API: you hand the server your
-own session once, from the browser where you are signed in, and again whenever
-the portal ends it. You type nothing into the assistant but an address.
+**Before you file**, two tools answer the question that comes first: what does
+ONRC ask for this operation? Opening a branch or workplace, changing the
+registered office, changing activities, appointing an administrator: each has
+its list of documents, its forms and its conditions on onrc.ro, and the lists
+say "if applicable" in places a filer cannot judge alone. The assistant gets
+every document with the condition the office states for it, the forms to fill
+with their codes and download links, the fees, the legal basis, the page each
+line was read from and the day it was read. It needs no account and no
+sign-in. It is a checklist read from the office's pages, not legal advice: the
+registrar decides ([more](#not-legal-advice)).
+
+**After you file**, you get each filing's status in the office's own words, the
+documents in its file, the fee notes, and the invoices with what is still
+outstanding. That part needs a myportal.onrc.ro account you can sign in to in a
+browser. There is no API key, because the portal has no public API: you hand
+the server your own session once, from the browser where you are signed in, and
+again whenever the portal ends it. You type nothing into the assistant but an
+address.
+
+It only reads: it files, pays and changes nothing at ONRC, and has no `money`
+tools. The one thing it writes is the session it holds for you.
 
 ## What you can ask
+
+- "What documents does an SRL need to open a branch (sediu secundar), and which
+  of them only apply in some cases?"
+- "Which form is the neighbours' consent for a workplace in a block of flats,
+  and when is it asked for?"
+- "What does ONRC list for registering a PFA, and what does it cost?"
 
 - "Which of my ONRC filings are still being worked on?"
 - "What is the status of the mențiune I filed for Client SRL in September, and
@@ -66,8 +86,10 @@ Over HTTP, one running copy holds one session for every client, and
 
 ## Configuration
 
-Every variable is optional. Only a test realm or a mirror needs the last five;
-their defaults are the public portal's.
+Every variable is optional. Only a test realm or a mirror needs the portal
+ones from `ONRC_ISSUER` down to `ONRC_SCOPES`; their defaults are the public
+portal's. The two `ONRC_DATASET` variables name where the requirements are read
+from and need no credential.
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -79,12 +101,17 @@ their defaults are the public portal's.
 | `ONRC_PORTAL` | no | The portal. Default `https://myportal.onrc.ro`. |
 | `ONRC_REDIRECT_URI` | no | Where the sign-in server sends the browser back; it must be one the client registers. Default `<ONRC_PORTAL>/static-pages/silent-check-sso.html`. |
 | `ONRC_SCOPES` | no | Space-separated. Default `openid`. |
+| `ONRC_DATASET` | no | The Hugging Face dataset the requirements are read from, as `owner/name`. Default `foreverworks/surse-oficiale-ro`. A name that is not `owner/name` stops the start. |
+| `ONRC_DATASET_HUB` | no | The Hub's origin, for a mirror. Default `https://huggingface.co`. |
 
 There is no credential to configure: the server never sees the account's
 password or second factor. The variables every server shares are in
 [docs/configuration.md](../../docs/configuration.md).
 
 ## First run
+
+The tools that read your filings need this once; `operations` and `requirements`
+do not.
 
 1. Sign in to [myportal.onrc.ro](https://myportal.onrc.ro) in your browser, as
    you always do.
@@ -112,6 +139,8 @@ begun login or the session), never anything at ONRC.
 
 | Tool | Access | What it does |
 |---|---|---|
+| `operations` | read | What the published requirements cover, by entity type (`srl`, `pfa`, `ii`): each operation's name, its title as the office words it, and the day its page was read. Only versions in force. No sign-in. |
+| `requirements` | read | One operation of one entity type: its documents, each with its condition (`always`, `dupa-caz` with the case, `daca-este-cazul`) and its forms (code, label, URL), the detail pages and models they point to, the fees, legal basis and notes, the source page (and the page it was read from when that differs), the day it was read, and the dataset revision. An operation it does not know answers with the known ones for that entity type. No sign-in. |
 | `health` | read | Whether a session is stored (none, present or expired), and the redirect address. No network. |
 | `session_status` | read | Who is signed in, when the access and refresh tokens expire, and what to do if nobody is; `probe` refreshes once to prove the session works. Never shows a token. |
 | `begin_login` | write | The link you open in the browser where you are signed in, and its 15-minute deadline. |
@@ -122,11 +151,19 @@ begun login or the session), never anything at ONRC.
 | `list_calculation_notes` | read | "Notele mele de calcul": the fee notes, with amount, status and the date to pay by. |
 | `list_invoices` | read | "Facturile mele": the invoices, with total, paid and outstanding. |
 
-The three lists take a window, `from` and `to` (calendar dates in Bucharest,
+The three lists of your filings take a window, `from` and `to` (calendar dates in Bucharest,
 `YYYY-MM-DD`; by default the last 365 days up to today), and a page: `page`
 from 0, `size` from 1 to 100 (default 20).
 
 ## Troubleshooting
+
+**`unknown_procedure`.** The entity type or the operation is not in the
+dataset. The message lists the ones that are; `operations` lists them all, and
+a name, a title, any case and no diacritics all match.
+
+**`procedures_unavailable`.** The dataset could not be downloaded and no copy is
+kept yet, because this server has never reached the Hub. Try again later; once
+one download has worked, a copy is kept and served while the Hub is down.
 
 **`needs_login`.** The server holds no session, or the portal no longer honours
 it (`reason`: `never_connected`, `expired`, `revoked` or `refused`). Sign in
@@ -157,8 +194,9 @@ try again.
 status: the portal failed. Try again later, and if it persists, read the
 banner on the portal's home page.
 
-**`drift`.** The portal's API changed under this server: an answer lacks a
-field the server depends on. It needs updating; please report the message.
+**`drift`.** The portal's API, or the dataset's file, changed under this
+server: an answer or a column lacks a field the server depends on. It needs
+updating; please report the message.
 
 ## How it works
 
@@ -212,6 +250,50 @@ its place fails before anything is sent.
 `scripts/smoke.ts` drives the built server read-only. Without a session it
 checks that every read answers `needs_login` with a usable remedy; it never
 begins or completes a login itself.
+
+### Where the requirements come from
+
+`operations` and `requirements` read the `onrc` config of the Hugging Face
+dataset [`foreverworks/surse-oficiale-ro`](https://huggingface.co/datasets/foreverworks/surse-oficiale-ro),
+one file, `onrc/requirements.parquet`. The
+[surse-oficiale-ro](https://github.com/foreverworks/surse-oficiale-ro) project
+reads onrc.ro's own pages and form files every night, keeps each operation's
+page as text with its history, and publishes the result there. This server
+collects nothing itself, so there is one copy of the data and one refresh path.
+
+- **One row is one version of one operation for one entity type.** A version
+  that a newer page replaced stays in the file with its `replaced_at`; the tools
+  answer only with the version in force.
+- **How fresh it is.** The pages are read nightly, so an answer is at most about a
+  day behind onrc.ro, and sooner when a page changed earlier in the day and the
+  nightly run has not come yet. Every answer carries `observed_at`, the day that
+  operation's page was read, and a `dataset` block with the Hub revision it came
+  from. If a page cannot be read on some night, its `observed_at` stays where it
+  was, so a date that is weeks old is itself a finding.
+- **How it is kept.** The server asks the Hub which commit `main` is at, at most
+  once an hour, and downloads the file at that exact commit only when it is new
+  (a file of a few hundred kilobytes). The copy is kept in memory and in the
+  state directory under `procedures/`, named by its revision, so a restart does
+  not download it again. When the Hub cannot be reached, the copy in use keeps
+  answering and the answer's `dataset.stale` says that the check failed and how
+  long ago that revision was fetched. With no copy and no Hub, the tools answer
+  `procedures_unavailable`.
+- **Parquet.** The file is read with [hyparquet](https://github.com/hyparam/hyparquet),
+  a maintained, MIT-licensed pure JavaScript reader with no dependencies of its
+  own, so there is nothing native to install. It reads files compressed with
+  snappy, which is what the dataset's writers use by default; a file in another
+  compression fails as `drift`, naming the file.
+
+### Not legal advice
+
+These tools list what ONRC's pages say. They do not know your case: whether the
+premises belong to an owners' association, whether the neighbours' consent
+applies, which of several forms fits, and what else the registrar may ask for
+are the registrar's to decide, and the office's own page and forms govern. Use
+the answer as a checklist to confirm with the office or a professional, never as
+a decision. A line marked `daca-este-cazul` ("if applicable") is exactly where
+that judgment is needed: the tools report the condition as the office words it
+and never decide it for you.
 
 ### Use it as a library
 
@@ -271,6 +353,9 @@ it out of logs. The library never prints one.
 
 ## Limitations
 
+- **The requirements are only as complete as the dataset.** An operation the
+  nightly run does not read yet is not in `operations`; the tools never fill it
+  in from memory.
 - **Nothing files anything.** A filing (a mențiune, which is a change to a
   company's registered details, or a capital increase) is a legal act with a
   fee; when it comes, it will be a `money` tool your client confirms with you,

@@ -29,7 +29,11 @@ export type AppError =
   /** The portal or Keycloak was unreachable or unwell (status 0 is no connection). */
   | { readonly kind: "api"; readonly status: number; readonly message: string }
   /** The portal answered, but not in the shape this server was written against. */
-  | { readonly kind: "drift"; readonly message: string };
+  | { readonly kind: "drift"; readonly message: string }
+  /** The procedures dataset could not be read and no copy of it is kept: the Hub was unreachable on a first read. */
+  | { readonly kind: "procedures_unavailable"; readonly message: string }
+  /** The entity type or operation asked about is not in the dataset; the message lists the ones that are. */
+  | { readonly kind: "unknown_procedure"; readonly message: string };
 
 export type Kind = AppError["kind"];
 
@@ -60,8 +64,12 @@ export const remedyFor = (error: AppError, loginHelp: string): string => {
       return "the portal is throttling this session; wait a minute and retry";
     case "api":
       return error.status === 0 ? "the portal or its sign-in server was unreachable; retry later" : "the portal failed; retry later, and read its home page banner if it persists";
+    case "procedures_unavailable":
+      return "the published procedures could not be fetched and none are kept yet; retry later (once one download succeeds, a copy is kept and served when the source is down)";
+    case "unknown_procedure":
+      return "pick one of the operations the message lists, or call operations for everything the dataset knows";
     case "drift":
-      return "the portal's API changed under this server (an answer no longer has the fields it had); the server needs updating, report it with the message";
+      return "the portal's API or the procedures dataset changed under this server (an answer no longer has the fields it had); the server needs updating, report it with the message";
   }
 };
 

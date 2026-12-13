@@ -1,10 +1,16 @@
 # ONRC trade register
 
-Follow your filings at Romania's trade register, with their documents, fee notes and invoices.
+Know what Romania's trade register asks for before you file, then follow your filings.
 
 Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/). It runs on your own computer, in Claude Code or Cursor, and [its documentation](https://foreverworks.github.io/mcps/servers/onrc/) walks you through setup, every tool, and what to do when something goes wrong.
 
 ## What you can ask
+
+- "What documents does an SRL need to open a branch (sediu secundar), and which
+  of them only apply in some cases?"
+- "Which form is the neighbours' consent for a workplace in a block of flats,
+  and when is it asked for?"
+- "What does ONRC list for registering a PFA, and what does it cost?"
 
 - "Which of my ONRC filings are still being worked on?"
 - "What is the status of the mențiune I filed for Client SRL in September, and
@@ -15,7 +21,7 @@ Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/)
 
 ## What it can change
 
-It has 9 tools. Some of them write, and its documentation says what each one changes; none moves money.
+It has 11 tools. Some of them write, and its documentation says what each one changes; none moves money.
 
 ## Install
 

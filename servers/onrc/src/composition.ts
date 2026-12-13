@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 
 import { bearer, epochNow, pendingPkceAuthorizationFile } from "@foreverworks/mcp-kit";
 
 import type { Deps } from "./app/ports.js";
 import { claimsOf } from "./domain/claims.js";
 import { type AppConfig, configFrom } from "./infra/config.js";
+import { makeProcedures } from "./infra/dataset.js";
 import { makeGrant } from "./infra/grant.js";
 import { makeFileSessionStore } from "./infra/grant/fileStore.js";
 import { makePortalHttp, type PortalHttpOptions } from "./infra/http.js";
@@ -30,10 +32,18 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: PortalH
   const { session, access } = makeGrant({ store: makeFileSessionStore(config.stateDir), client, now });
   const portal = makePortalApi(makePortalHttp(bearer(access), options), config.portal);
   const login = makeLogin({ config, client, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  const procedures = makeProcedures({
+    dataset: config.dataset,
+    hub: config.datasetHub,
+    stateDir: join(config.stateDir, "procedures"),
+    now,
+    userAgent: "foreverworks-mcps/onrc",
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
   const stop = config.keepaliveMin > 0 ? startKeepalive(session, config.keepaliveMin, now) : () => undefined;
   return {
     config,
     stop,
-    deps: { portal, session, login, pending: pendingPkceAuthorizationFile(config.stateDir, "login"), claimsOf, now, random: (n) => randomBytes(n), loginScript: config.loginScript },
+    deps: { portal, procedures, session, login, pending: pendingPkceAuthorizationFile(config.stateDir, "login"), claimsOf, now, random: (n) => randomBytes(n), loginScript: config.loginScript },
   };
 };
