@@ -38,7 +38,9 @@ const SUPERSCRIPTS: Readonly<Record<string, string>> = { "⁰": "0", "¹": "1", 
 const PREFIX = /^art(?:icolul|icol)?\.?\s*/i;
 /** Digits, or digits grouped by dots as the Civil Code writes them ("1.385"). */
 const DIGITS = "(\\d{1,3}(?:\\.\\d{3})+|\\d+)";
-const ARABIC = new RegExp(`^${DIGITS}\\.?(?:\\s*\\^\\s*(\\d+)|([⁰¹²³⁴⁵⁶⁷⁸⁹]+))?\\.?$`);
+/** An inserted article's index ("^2" or "²"), and the letter of one inserted after it ("270^2 a)"). */
+const INSERTED = "(?:\\s*\\^\\s*(\\d+)|([⁰¹²³⁴⁵⁶⁷⁸⁹]+))(?:\\s*([a-z])\\)?)?";
+const ARABIC = new RegExp(`^${DIGITS}\\.?(?:${INSERTED})?\\.?$`);
 const ROMAN = /^([IVXLCDM]+)(?:\s*\^\s*(\d+))?$/;
 const UNIC = /^unic$/i;
 const FOOTNOTE = /\s*\*+\)?$/;
@@ -47,6 +49,7 @@ const plainDigits = (digits: string): string => digits.replace(/\./g, "").replac
 
 /**
  * The canonical number in any way people write one ("6^1", "6¹", "art. 6 ^ 1", "Articolul 6^1"); undefined when it is not one.
+ * An inserted article can carry a letter ("Articolul 270^2 a)" is "270^2a"). A letter on a plain number ("17 a)") is not read: it cites a letter of the article.
  * Besides digits: the roman numerals amending acts number their articles with ("I", "IV^1", capitals only) and the single article of a short act, "UNIC".
  */
 export const articleNumber = (raw: string): string | undefined => {
@@ -59,7 +62,7 @@ export const articleNumber = (raw: string): string | undefined => {
   if (arabic !== null) {
     const base = plainDigits(arabic[1] ?? "");
     const inserted = arabic[2] ?? (arabic[3] === undefined ? undefined : [...arabic[3]].map((char) => SUPERSCRIPTS[char] ?? "").join(""));
-    return inserted === undefined ? base : `${base}^${plainDigits(inserted)}`;
+    return inserted === undefined ? base : `${base}^${plainDigits(inserted)}${arabic[4] ?? ""}`;
   }
   const roman = ROMAN.exec(rest);
   if (roman !== null) return roman[2] === undefined ? (roman[1] ?? "") : `${roman[1]}^${plainDigits(roman[2])}`;

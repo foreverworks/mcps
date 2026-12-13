@@ -23,7 +23,9 @@ import type { Annex, Article, Division, DivisionKind, LegalDocument, Point, Vers
  *   and written as the first paragraph of the body. S_PRE is a table of contents the Penal Code carries inside a
  *   Part; a Part that holds only that is left out.
  * - Articles: S_ART with S_ART_TTL ("Articolul 6^1", "Articolul 1.385", "Articolul UNIC", "Articolul I"), an always
- *   empty S_ART_DEN (the heading is the first paragraph of the body: body.ts) and S_ART_BDY.
+ *   empty S_ART_DEN (the heading is the first paragraph of the body: body.ts) and S_ART_BDY. A label whose number
+ *   cannot be read does not fail the act: its label and text stay with the article before it (after it, for the
+ *   first). A page where no label can be read is drift.
  * - Inside: S_ALN, S_LIT, S_PCT, S_LIN (marker in _TTL, text in _BDY), S_PAR, S_BLC (a table), S_LGI (a reference,
  *   inline), S_NTA (a note), S_CIT (a quotation), S_SMN (signatures). Inserted numbers are written "6^1" in the text.
  * - Annexes: S_ANX, which holds paragraphs, tables and even divisions of its own: all of it is the annex's text.
@@ -89,6 +91,15 @@ const kindOfDivision = (name: string, label: string, element: Element): Division
 const SKIPPED = new Set(["S_DEN", "S_HDR", "S_EMT", "S_PUB", "S_NTA", "S_PRE", "S_SMN"]);
 
 type Builder = { readonly kind: DivisionKind; readonly label: string; readonly name: string; readonly depth: number; first: string | undefined; last: string | undefined };
+
+/** An article of the page whose label gives no number: its text starts with that label. */
+type Unnumbered = { readonly label: string; readonly text: string; readonly notes: readonly string[] };
+
+const withUnnumbered = (article: Article, before: readonly Unnumbered[], after: readonly Unnumbered[]): Article => ({
+  ...article,
+  text: [...before.map((odd) => odd.text), article.text, ...after.map((odd) => odd.text)].filter((text) => text !== "").join("\n"),
+  notes: [...before.flatMap((odd) => odd.notes), ...article.notes, ...after.flatMap((odd) => odd.notes)],
+});
 
 const versionLinkPattern = /^Consolidarea din (\d{2})\.(\d{2})\.(\d{4})$/;
 
@@ -163,6 +174,8 @@ export const parseDocument = (html: string, docId: number): LegalDocument => {
   const annexes: Annex[] = [];
   const preamble: string[] = [];
   const points: PointDraft[] = [];
+  // Articles whose number cannot be read, met before the first one that can: they join it.
+  let unnumbered: Unnumbered[] = [];
 
   const walk = (nodes: readonly ChildNode[], open: readonly Builder[]): void => {
     // Blocks outside articles, divisions and annexes, read into points when something else interrupts them.
@@ -245,17 +258,24 @@ export const parseDocument = (html: string, docId: number): LegalDocument => {
   const addArticle = (node: Element, open: readonly Builder[]): void => {
     const label = textOf(childWithClass(node, "S_ART_TTL") ?? node);
     const number = articleNumber(label);
-    if (number === undefined) return fail(drift(`an article of the page is labelled "${label}", which is not an article number`));
     const den = childWithClass(node, "S_ART_DEN");
     const body = childWithClass(node, "S_ART_BDY");
     const children = body?.children ?? [];
+    if (number === undefined) {
+      const { lines, notes } = linesOf(children);
+      const odd = { label, text: renderLines([label, den === undefined ? "" : textOf(den)].filter((line) => line !== "").map((text) => ({ level: 0, text })).concat(lines)), notes };
+      const before = articles.pop();
+      if (before === undefined) unnumbered.push(odd);
+      else articles.push(withUnnumbered(before, [], [odd]));
+      return;
+    }
     const found = den !== undefined && textOf(den) !== "" ? { heading: textOf(den), notes: [] as string[], rest: children } : takeHeading(children, true);
     const { lines, notes } = linesOf(found?.rest ?? children);
     for (const builder of open) {
       builder.first ??= number;
       builder.last = number;
     }
-    articles.push({
+    const article: Article = {
       number,
       label,
       heading: found?.heading ?? "",
@@ -263,10 +283,15 @@ export const parseDocument = (html: string, docId: number): LegalDocument => {
       notes: [...(found?.notes ?? []), ...notes],
       path: open.map((builder) => builder.label),
       ordinal: articles.length,
-    });
+    };
+    articles.push(withUnnumbered(article, unnumbered, []));
+    unnumbered = [];
   };
 
   walk(following, []);
+  // Not one label could be read: the portal writes its articles differently now.
+  const [unread] = unnumbered;
+  if (unread !== undefined) fail(drift(`an article of the page is labelled "${unread.label}", which is not an article number, and no other article has one`));
 
   const outline: Division[] = builders.map((builder) => ({
     kind: builder.kind,

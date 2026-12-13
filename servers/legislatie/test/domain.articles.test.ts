@@ -21,6 +21,9 @@ describe("articleNumber", () => {
     ["Articolul 5**)", "5"],
     ["Articolul 5 *", "5"],
     ["Articolul 6^1", "6^1"],
+    ["Articolul 270^2 a)", "270^2a"],
+    ["270^2a", "270^2a"],
+    ["270² b)", "270^2b"],
     ["articolul 6¹", "6^1"],
     ["Articol 38", "38"],
     ["  Articolul   38  ", "38"],
@@ -37,7 +40,7 @@ describe("articleNumber", () => {
     expect(articleNumber(written)).toBe(canonical);
   });
 
-  it.each(["", "   ", "art.", "articolul", "abc", "6^", "^1", "6^a", "6 1", "1.38", "12.3456", "6^1^2", "iv", "6-7", "6,7", "Articolul bis", `${"9".repeat(60)}`, "art. 6 alin. (1)"])("does not read %j", (written) => {
+  it.each(["", "   ", "art.", "articolul", "abc", "6^", "^1", "6^a", "6 1", "17 a)", "270^2 ab", "270^2 1", "1.38", "12.3456", "6^1^2", "iv", "6-7", "6,7", "Articolul bis", `${"9".repeat(60)}`, "art. 6 alin. (1)"])("does not read %j", (written) => {
     expect(articleNumber(written)).toBeUndefined();
   });
 

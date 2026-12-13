@@ -5,8 +5,8 @@
  *
  * Dates are ISO calendar dates (YYYY-MM-DD). Article numbers are canonical
  * text: the digits, then `^` and the insertion index for an inserted article
- * ("6", "6^1", "292^3"), exactly as `articleNumber` (domain/articles.ts)
- * writes them.
+ * ("6", "6^1", "292^3"), then the letter of one that has it ("270^2a"),
+ * exactly as `articleNumber` (domain/articles.ts) writes them.
  */
 
 /** An act as the portal's search lists it. */

@@ -146,7 +146,7 @@ answer's `consolidated_on` says what the text is current to. `fresh: true`
 fetches the page again, which helps only if the portal has published since.
 
 **`not_found` for an article number.** Numbers are written as the act writes
-them, with `^` for an inserted article (`6^1`). `act_outline` lists the first
+them, with `^` for an inserted article (`6^1`) and its letter when it has one (`270^2a`). `act_outline` lists the first
 and last article and the ranges of each division. An act with no articles (the
 Normele metodologice of the Codul fiscal) says so and what it is written in
 instead: read its points with `read_points`.

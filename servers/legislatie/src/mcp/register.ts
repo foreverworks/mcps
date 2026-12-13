@@ -106,7 +106,7 @@ export const registerAll = (server: McpServer, deps: Deps, documents: Documents)
     {
       title: "Read articles",
       description:
-        "The text of articles of an act, as plain text, each with its heading, the divisions it sits in and the notes on its amendments. `articles` is a list of numbers and ranges: \"38-39, 582, 6^1\" (an inserted article is written 6^1; a range runs by position in the act). " +
+        "The text of articles of an act, as plain text, each with its heading, the divisions it sits in and the notes on its amendments. `articles` is a list of numbers and ranges: \"38-39, 582, 6^1\" (an inserted article is written 6^1, a lettered one 270^2a; a range runs by position in the act). " +
         `With \`neighbours\`, the article before and after each one asked for come too, marked requested: false. A call carries at most ${MAX_ARTICLES} articles and ${MAX_CHARS} characters of article text and notes; when that stops it, the answer says truncated and what to ask for next. ` +
         `Numbers the act does not have are listed in missing. \`notes\` false leaves out the amendment notes. With \`as_of\` it reads the act as it stood on that day. ${AUTHENTIC}`,
       inputSchema: {

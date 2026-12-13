@@ -365,6 +365,26 @@ describe("an unreadable page", () => {
     expect(error.message).toContain("Articolul bis");
   });
 
+  const block = (label: string, text: string): string => articleBlock(label, `<span class="S_PAR">${text}</span>`);
+
+  it("reads the lettered articles inserted after an inserted one, as Legea 31/1990 has them", () => {
+    const doc = parseDocument(pageOf(block("Articolul 270^2", "unu") + block("Articolul 270^2 a)", "doi") + block("Articolul 270^2 b)", "trei") + block("Articolul 270^3", "patru")), 798);
+    expect(doc.articles.map((article) => article.number)).toEqual(["270^2", "270^2a", "270^2b", "270^3"]);
+    expect(articleOf(doc, "270^2a")).toMatchObject({ label: "Articolul 270^2 a)", text: "doi" });
+  });
+
+  it("keeps the text of an article whose number cannot be read with the article before it", () => {
+    const note = '<span class="S_PAR">(la 01-01-2020, Articolul bis a fost introdus de LEGEA nr. 1)</span>';
+    const doc = parseDocument(pageOf(block("Articolul 1", "unu") + articleBlock("Articolul bis", `<span class="S_PAR">doi</span>${note}`) + block("Articolul 2", "trei")), 1);
+    expect(doc.articles.map((article) => [article.number, article.text, article.ordinal])).toEqual([["1", "unu\nArticolul bis\ndoi", 0], ["2", "trei", 1]]);
+    expect(articleOf(doc, "1").notes).toEqual(["(la 01-01-2020, Articolul bis a fost introdus de LEGEA nr. 1)"]);
+  });
+
+  it("gives an unreadable first article's text to the one after it", () => {
+    const doc = parseDocument(pageOf(block("Articolul bis", "unu") + block("Articolul 2", "doi")), 1);
+    expect(doc.articles.map((article) => [article.number, article.text])).toEqual([["2", "Articolul bis\nunu\ndoi"]]);
+  });
+
   it("fails with drift when a consolidation link names no document", () => {
     const link = "<a title=\"Consolidarea din 01.02.2020\" href=\"~/../../../Public/Altceva\">01.02.2020</a>";
     expect(failureOf(() => parseDocument(`${link}${pageOf("")}`, 1))).toMatchObject({ kind: "drift" });
