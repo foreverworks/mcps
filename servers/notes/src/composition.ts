@@ -1,6 +1,7 @@
 import { once, requestContext } from "@foreverworks/mcp-kit";
 
 import type { Deps } from "./app/ports.js";
+import { makeCatchUp } from "./app/usecases/indexes.js";
 import { makePool } from "./infra/database.js";
 import { loadConfig } from "./infra/config.js";
 import { makeStore } from "./infra/store.js";
@@ -14,9 +15,14 @@ import { makeStore } from "./infra/store.js";
  * The caller is the client of the request's bearer token; over stdio there is
  * no token and the client is `stdio`.
  */
-export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => ({
-  config: once(() => loadConfig(env["NOTES_CONFIG"]?.trim() || undefined)),
-  store: makeStore(makePool(env)),
-  client: () => requestContext.getStore()?.client ?? "stdio",
-  now: () => new Date(),
-});
+export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => {
+  const config = once(() => loadConfig(env["NOTES_CONFIG"]?.trim() || undefined));
+  const store = makeStore(makePool(env));
+  return {
+    config,
+    store,
+    client: () => requestContext.getStore()?.client ?? "stdio",
+    now: () => new Date(),
+    caughtUp: makeCatchUp(config, store),
+  };
+};

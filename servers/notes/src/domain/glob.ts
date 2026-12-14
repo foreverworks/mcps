@@ -24,7 +24,17 @@ export const globProblem = (glob: string): string | undefined => {
 
 const escape = (text: string): string => text.replace(/[.+^${}()|[\]\\]/gu, "\\$&");
 
+const compiled = new Map<string, RegExp>();
+
 const compile = (glob: string): RegExp => {
+  const known = compiled.get(glob);
+  if (known !== undefined) return known;
+  const made = build(glob);
+  compiled.set(glob, made);
+  return made;
+};
+
+const build = (glob: string): RegExp => {
   const segments = glob.split("/");
   const parts = segments.map((segment, i) => {
     const last = i === segments.length - 1;

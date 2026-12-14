@@ -172,6 +172,15 @@ const writeTx = (client: pg.PoolClient): WriteTx => ({
     };
   },
 
+  indexEntries: async (layer, path) => {
+    const rows = await query<{ section: string; position: number; title: string; target: string; href: string; hook: string | null; line: string }>(
+      client,
+      "SELECT section, position, title, target, href, hook, line FROM index_entries WHERE layer = $1 AND index_path = $2 ORDER BY position",
+      [layer, path],
+    );
+    return rows.rows;
+  },
+
   setIndexEntries: (layer, path, entries) => replaceIndexEntries(client, layer, path, entries),
 
   reresolve: async (layer, texts) => {
@@ -338,8 +347,9 @@ export const makeStore = (pool: () => Promise<Pool>): Store => {
           db,
           `SELECT index_path, section, position, title, target, href, hook, line FROM index_entries
            WHERE layer = $1 AND ($2::text IS NULL OR index_path = $2) AND ($3::text IS NULL OR target = $3) AND ($4::text IS NULL OR section = $4)
+             AND ($6::text IS NULL OR index_path COLLATE "C" > $6::text COLLATE "C" OR (index_path = $6::text AND position > $7::int))
            ORDER BY index_path COLLATE "C", position LIMIT $5`,
-          [q.layer, q.indexPath ?? null, q.target ?? null, q.section ?? null, q.limit + 1],
+          [q.layer, q.indexPath ?? null, q.target ?? null, q.section ?? null, q.limit + 1, q.after?.indexPath ?? null, q.after?.position ?? 0],
         );
         const entries = rows.rows.slice(0, q.limit).map((r): IndexRow => ({ indexPath: r.index_path, section: r.section, position: r.position, title: r.title, target: r.target, href: r.href, hook: r.hook, line: r.line }));
         return { entries, hasMore: rows.rows.length > q.limit };

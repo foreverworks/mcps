@@ -64,6 +64,34 @@ describe("parsing an index note", () => {
     expect(brief(text)).toEqual([["", 1, "real", "docs/real.md", "`[x](y.md)` kept"]]);
   });
 
+  it("keeps a code span in the link text as written, and still ignores a link inside a code span", () => {
+    const text = ["- [`MEMORY.md`](MEMORY.md): top", "- [Foo `x`](foo.md)", "- [`a]b`](c.md) - brackets in code", "- `[nope](nope.md)` and [`real`](real.md)"].join("\n");
+    expect(brief(text, "index.md")).toEqual([
+      ["", 1, "`MEMORY.md`", "MEMORY.md", "top"],
+      ["", 2, "Foo `x`", "foo.md", null],
+      ["", 3, "`a]b`", "c.md", "brackets in code"],
+      ["", 4, "`real`", "real.md", null],
+    ]);
+  });
+
+  it("does not read HTML comments, on one line or over several", () => {
+    const text = ["<!-- - [gone](gone.md) -->", "- [A](a.md) <!-- note --> kept", "<!--", "## Hidden", "- [B](b.md)", "-->", "- [C](c.md): after", "- [D](d.md): hook <!-- trailing", "- [E](e.md)", "-->", "- [F](f.md)", "- `<!--` [G](g.md)", "- [H](h.md)"].join("\n");
+    expect(brief(text, "index.md")).toEqual([
+      ["", 1, "A", "a.md", "kept"],
+      ["", 2, "C", "c.md", "after"],
+      ["", 3, "D", "d.md", "hook"],
+      ["", 4, "F", "f.md", null],
+      ["", 5, "G", "g.md", null],
+      ["", 6, "H", "h.md", null],
+    ]);
+    expect(parse("- [A](a.md) <!-- never closed\n- [B](b.md)").map((e) => e.title)).toEqual(["A"]);
+  });
+
+  it("does not read an indented code block, but reads nested list items at the same indentation, and not a line that continues a paragraph", () => {
+    const text = ["Intro", "", "    - [code](code.md)", "    - [more](more.md)", "", "## List", "- [A](a.md)", "", "    - [B](b.md)", "\t- [C](c.md)", "", "paragraph", "    - [continued](cont.md)", "", "    - [code2](code2.md)", "", "- [D](d.md)"].join("\n");
+    expect(brief(text, "index.md").map((r) => r[2])).toEqual(["A", "B", "C", "D"]);
+  });
+
   it("a fence needs a closing fence of its own kind, and one left open hides the rest", () => {
     expect(parse("````\n```\n- [a](a.md)\n````\n- [b](b.md)").map((e) => e.title)).toEqual(["b"]);
     expect(parse("```\n- [a](a.md)\n~~~\n- [b](b.md)")).toEqual([]);

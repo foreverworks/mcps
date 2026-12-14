@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import type { Deps } from "../app/ports.js";
 import { archiveNote, getNote, listNotes, noteHistory, putNote, renameNote, searchNotes, MAX_LIST } from "../app/usecases/notes.js";
-import { indexEntries, MAX_INDEX } from "../app/usecases/indexes.js";
+import { DEFAULT_INDEX, indexEntries, MAX_INDEX } from "../app/usecases/indexes.js";
 import { exportLayer, importFiles, MAX_EXPORT } from "../app/usecases/sync.js";
 import { MAX_PATH } from "../domain/path.js";
 import { handled } from "./envelope.js";
@@ -82,16 +82,20 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "title (the link text), target (the note's path in the layer, resolved against the index note's folder), href (the link as written), hook (the text after the link, " +
         "without a leading : or dash; null when none) and line (the whole line as written). Narrow by index_path, section or target. With only target: every line, in any index note, " +
         "that points at that note; none means no index lists it, two or more mean it is listed twice. A note that is renamed is not rewritten in the index text, so its old target " +
-        `stays until the index note is edited. Returns at most ${MAX_INDEX} entries and has_more.`,
+        `stays until the index note is edited. Returns at most ${MAX_INDEX} entries, has_more and, when there are more, next to pass as after.`,
       inputSchema: {
         layer,
         index_path: path.optional().describe("Only the entries of this index note."),
         target: path.optional().describe("Only the entries that point at this note (its path in the layer)."),
         section: z.string().optional().describe("Only the entries under this ## heading, by its text; an empty string means before the first ## heading."),
-        limit: z.number().int().min(1).max(MAX_INDEX).optional().describe("How many entries at most. Default 500."),
+        limit: z.number().int().min(1).max(MAX_INDEX).optional().describe(`How many entries at most. Default ${DEFAULT_INDEX}.`),
+        after: z
+          .object({ index_path: path, position: z.number().int().min(0) })
+          .optional()
+          .describe("Where the previous page stopped: pass its next back to read on, in the order of index_path and position."),
       },
     },
-    handled((a) => indexEntries(deps, { layer: a.layer, ...(a.index_path === undefined ? {} : { indexPath: a.index_path }), ...(a.target === undefined ? {} : { target: a.target }), ...(a.section === undefined ? {} : { section: a.section }), ...(a.limit === undefined ? {} : { limit: a.limit }) })),
+    handled((a) => indexEntries(deps, { layer: a.layer, ...(a.index_path === undefined ? {} : { indexPath: a.index_path }), ...(a.target === undefined ? {} : { target: a.target }), ...(a.section === undefined ? {} : { section: a.section }), ...(a.limit === undefined ? {} : { limit: a.limit }), ...(a.after === undefined ? {} : { after: { indexPath: a.after.index_path, position: a.after.position } }) })),
   );
 
   server.registerTool(

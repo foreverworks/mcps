@@ -192,17 +192,24 @@ for what a line is:
   with `---`) are not read.
 - `hook` is the rest of the line after the link, without leading spaces, `:`, `-`, en
   dashes and em dashes, or null when nothing is left. It is plain text as written, markup included.
-- Fenced code blocks, code spans and frontmatter are not read. Only the line of the item
-  is read, not lines that continue it.
+- Fenced code blocks, indented code blocks (four columns or more, after a blank line and
+  outside a list; inside a list the same indentation is a nested item), code spans, HTML
+  comments and frontmatter are not read. A code span in the link text stays in the title
+  as written. Only the line of the item is read, not lines that continue it.
 - `position` counts the entries of the index note from 1, and `line` is the whole line as
   written, so a table of contents can be rebuilt and compared with the note.
 - Archiving an index note removes its entries; renaming it moves them, read again against
   the new folder. Renaming a note that an index points at does not rewrite the index: the
   line keeps its old target until someone edits the index note, which is how a dead
   line is found.
-- After `indexes` changes in the config, the first call of `index` per layer after the
-  restart parses the layer's index notes again and drops the entries of notes that are no
-  longer index notes, so no note needs a new version.
+- After `indexes` changes in the config, the server parses the index notes again at
+  startup (in the background; an `index` call waits for it), and drops the entries of notes
+  that are no longer index notes, so no note needs a new version. It does this for every
+  layer, as the server and not under a caller's rights, and leaves a note alone when its
+  entries already match its text. `index` itself never writes.
+- `index` returns at most 2000 entries per call. When `has_more` is true, `next` is a
+  cursor (`index_path` and `position` of the last entry): pass it back as `after` to read
+  on, in the order of the index notes' paths and positions, whatever the size.
 
 **Archiving.** An archived note keeps its path and its history. It is left out
 of search and listings, appears in `export` marked archived so a mirror deletes

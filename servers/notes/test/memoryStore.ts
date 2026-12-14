@@ -54,6 +54,7 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
       setEntries(c.layer, c.path, c.indexEntries);
       return note;
     },
+    indexEntries: async (layer, path) => entries.get(`${layer}\u0000${path}`) ?? [],
     setIndexEntries: async (layer, path, list) => setEntries(layer, path, list),
     reresolve: async (layer, texts) => {
       const candidates = candidatesIn(layer, texts);
@@ -122,7 +123,8 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
         .filter(({ k }) => k.startsWith(`${q.layer}\u0000`))
         .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
         .flatMap(({ k, list }) => list.map((e) => ({ ...e, indexPath: k.slice(k.indexOf("\u0000") + 1) })))
-        .filter((e) => (q.indexPath === undefined || e.indexPath === q.indexPath) && (q.target === undefined || e.target === q.target) && (q.section === undefined || e.section === q.section));
+        .filter((e) => (q.indexPath === undefined || e.indexPath === q.indexPath) && (q.target === undefined || e.target === q.target) && (q.section === undefined || e.section === q.section))
+        .filter((e) => q.after === undefined || e.indexPath > q.after.indexPath || (e.indexPath === q.after.indexPath && e.position > q.after.position));
       return { entries: rows.slice(0, q.limit), hasMore: rows.length > q.limit };
     },
     indexedPaths: async (layer) => [...entries.keys()].filter((k) => k.startsWith(`${layer}\u0000`)).map((k) => k.slice(k.indexOf("\u0000") + 1)).sort(),

@@ -24,12 +24,12 @@ const HEADING = /^ {0,3}##(?!#)[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/u;
 const EMPTY_HEADING = /^ {0,3}##[ \t]*$/u;
 const FENCE = /^[ \t]*(`{3,}|~{3,})/u;
 /** [title](href "optional title"): the title may hold escapes and one level of brackets; the href is <...> or a run with balanced parentheses. */
-const LINK = /(?<!!)\[((?:[^[\]\\]|\\.|\[[^[\]]*\])+)\]\(\s*(<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/gu;
+const LINK = /(?<!!)\[((?:[^[\]\\]|\\.|\[[^[\]]*\])+)\]\(\s*(<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/gdu;
 const CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/gu;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/u;
 
-/** The text with every code span blanked to spaces, so a link inside one is not found and indexes stay the same. */
-const withoutCode = (text: string): string => text.replace(CODE_SPAN, (span) => " ".repeat(span.length));
+/** The text with every code span replaced by filler of the same length, so a link inside one is not found and indexes stay the same. */
+const withoutCode = (text: string): string => text.replace(CODE_SPAN, (span) => "\u0001".repeat(span.length));
 
 const decode = (text: string): string => {
   try {
@@ -70,15 +70,52 @@ const hookOf = (rest: string): string | null => {
   return hook === "" ? null : hook;
 };
 
+/** The width of a line's leading whitespace, a tab counting as four columns. */
+const indentOf = (line: string): number => {
+  let width = 0;
+  for (const c of line) {
+    if (c === " ") width += 1;
+    else if (c === "\t") width += 4;
+    else break;
+  }
+  return width;
+};
+
+/** The line with each HTML comment on it blanked to spaces; `open` says whether one is still open at the line's end. */
+const withoutComments = (line: string, open: boolean): { readonly text: string; readonly open: boolean } => {
+  let text = line;
+  let blankFrom = open ? 0 : -1;
+  let searchFrom = 0;
+  for (;;) {
+    if (blankFrom === -1) {
+      const start = withoutCode(text).indexOf("<!--", searchFrom);
+      if (start === -1) return { text, open: false };
+      blankFrom = start;
+      searchFrom = start + 4;
+    }
+    const end = text.indexOf("-->", searchFrom);
+    const stop = end === -1 ? text.length : end + 3;
+    text = text.slice(0, blankFrom) + " ".repeat(stop - blankFrom) + text.slice(stop);
+    if (end === -1) return { text, open: true };
+    searchFrom = stop;
+    blankFrom = -1;
+  }
+};
+
 /**
  * The entries of an index note: each list item (at any depth) whose first link
  * points at a .md note of the layer. A pure function of the note's path and text.
  *
  * - Only `##` headings set the section; `#` and `###` or deeper do not.
- * - Fenced code blocks and code spans are not read, and a frontmatter block is skipped.
+ * - Fenced code blocks, indented code blocks, code spans, HTML comments and a
+ *   frontmatter block are not read. An indented code block is a run of lines
+ *   indented four columns or more, after a blank line and outside a list: inside
+ *   a list the same indentation is a nested item, and right after a paragraph line
+ *   it is part of the paragraph.
  * - A list item with several links is one entry, for its first link to a note; the
  *   rest of its line is the hook. Items whose links are all URLs, anchors, images
  *   or non-.md files give no entry, and neither does a link with no text.
+ * - The title is the link text as written, a code span in it included.
  * - A `#fragment` or `?query` on the destination is dropped, `%20` and the like are decoded.
  * - Only the item's own line is read: continuation lines are not part of the hook.
  */
@@ -86,34 +123,67 @@ export const parseIndex = (indexPath: string, content: string): readonly IndexEn
   const entries: IndexEntry[] = [];
   let section = "";
   let fence: string | undefined;
-  for (const line of splitFrontmatter(content).body.split(/\r?\n/u)) {
-    const marker = FENCE.exec(line)?.[1];
+  let comment = false;
+  let indentedCode = false;
+  let listOpen = false;
+  let previousBlank = true;
+  for (const raw of splitFrontmatter(content).body.split(/\r?\n/u)) {
     if (fence !== undefined) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
+      const marker = FENCE.exec(raw)?.[1];
+      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && raw.trim() === marker) fence = undefined;
       continue;
     }
-    if (marker !== undefined) {
-      fence = marker;
+    const stripped = withoutComments(raw, comment);
+    const line = comment ? stripped.text.trimStart() : stripped.text;
+    comment = stripped.open;
+    if (line.trim() === "") {
+      previousBlank = true;
       continue;
     }
-    const heading = HEADING.exec(line);
-    if (heading !== null) {
-      section = (heading[1] ?? "").trim();
+    const indent = indentOf(line);
+    if (indentedCode && indent >= 4) continue;
+    indentedCode = false;
+    if (indent >= 4 && !listOpen) {
+      // After a blank line this opens an indented code block; right after a paragraph line it only continues the paragraph.
+      indentedCode = previousBlank;
+      previousBlank = false;
       continue;
     }
-    if (EMPTY_HEADING.test(line)) {
-      section = "";
-      continue;
+    previousBlank = false;
+    if (indent < 4) {
+      const marker = FENCE.exec(line)?.[1];
+      if (marker !== undefined) {
+        fence = marker;
+        listOpen = false;
+        continue;
+      }
+      const heading = HEADING.exec(line);
+      if (heading !== null) {
+        section = (heading[1] ?? "").trim();
+        listOpen = false;
+        continue;
+      }
+      if (EMPTY_HEADING.test(line)) {
+        section = "";
+        listOpen = false;
+        continue;
+      }
     }
     const item = ITEM.exec(line)?.[1];
-    if (item === undefined) continue;
+    if (item === undefined) {
+      if (indent < 2) listOpen = false;
+      continue;
+    }
+    listOpen = true;
     const text = withoutCode(item);
     for (const match of text.matchAll(LINK)) {
-      const href = match[2] ?? "";
+      const [titleStart, titleEnd] = match.indices?.[1] ?? [0, 0];
+      const [hrefStart, hrefEnd] = match.indices?.[2] ?? [0, 0];
+      const href = item.slice(hrefStart, hrefEnd);
       const target = resolveHref(indexPath, href);
-      const title = unescape((match[1] ?? "").trim());
+      const title = unescape(item.slice(titleStart, titleEnd).trim());
       if (target === undefined || title === "") continue;
-      entries.push({ section, position: entries.length + 1, title, target, href, hook: hookOf(item.slice(match.index + match[0].length)), line });
+      entries.push({ section, position: entries.length + 1, title, target, href, hook: hookOf(item.slice(match.index + match[0].length)), line: raw });
       break;
     }
   }

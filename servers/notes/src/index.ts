@@ -19,6 +19,8 @@ const INSTRUCTIONS =
  */
 const main = async (): Promise<void> => {
   const deps = buildDeps();
+  // Bring the index entries in step with the config in the background; the first `index` call waits for it, and a failure is tried again then.
+  void deps.caughtUp().catch((error: unknown) => console.error("notes: the index entries are not yet in step with the config:", error));
   await serve({
     name: "notes",
     version: packageVersion(import.meta.url),

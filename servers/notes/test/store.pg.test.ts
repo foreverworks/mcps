@@ -12,7 +12,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import type { Deps } from "../src/app/ports.js";
-import { indexEntries } from "../src/app/usecases/indexes.js";
+import { indexEntries, makeCatchUp } from "../src/app/usecases/indexes.js";
 import { archiveNote, getNote, listNotes, noteHistory, putNote, renameNote, searchNotes } from "../src/app/usecases/notes.js";
 import { exportLayer, importFiles } from "../src/app/usecases/sync.js";
 import type { NotesConfig } from "../src/domain/config.js";
@@ -51,7 +51,10 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
   const pool = makePool({ NOTES_DATABASE_URL: url });
   const store = makeStore(pool);
   let tick = 0;
-  const deps: Deps = { config: async () => CONFIG, store, client: () => "laptop", now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)) };
+  const config = async (): Promise<NotesConfig> => CONFIG;
+  const deps: Deps = { config, store, client: () => "laptop", now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)), caughtUp: makeCatchUp(config, store) };
+  /** The same server started again, with this config: the catch-up runs afresh. */
+  const restarted = (next: NotesConfig): Deps => ({ ...deps, config: async () => next, caughtUp: makeCatchUp(async () => next, store) });
   const as = (client: string): Deps => ({ ...deps, client: () => client });
   const sql = async <R extends pg.QueryResultRow>(text: string, params: unknown[] = []): Promise<R[]> => (await (await pool()).query<R>(text, params)).rows;
 
@@ -371,6 +374,11 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
       expect((await indexEntries(deps, { layer: "wiki", target: "nowhere.md" })).entries).toEqual([]);
       expect((await indexEntries(deps, { layer: "wiki", section: "S" })).entries.map((e) => e.title)).toEqual(["X", "Y"]);
       expect((await indexEntries(deps, { layer: "wiki", indexPath: "hubs/a.md", limit: 1 }))).toMatchObject({ has_more: true, entries: [{ title: "X" }] });
+      const first = await indexEntries(deps, { layer: "wiki", limit: 2 });
+      expect(first).toMatchObject({ has_more: true, next: { index_path: "hubs/a.md", position: 1 } });
+      const second = await indexEntries(deps, { layer: "wiki", limit: 2, after: { indexPath: "hubs/a.md", position: 1 } });
+      expect(second.entries.map((e) => [e.index_path, e.title])).toEqual([["hubs/a.md", "Y"], ["index.md", "Back"]]);
+      expect(second).toMatchObject({ has_more: false, next: null });
       expect((await indexEntries(as("indexer"), { layer: "wiki", indexPath: "index.md" })).entries).toHaveLength(1);
       expect(await refusal(indexEntries(as("stranger"), { layer: "wiki" }))).toMatchObject({ kind: "forbidden" });
     });
@@ -391,11 +399,11 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
     it("are rebuilt on the first read after the config named other index notes, from the notes as they are", async () => {
       await sql("DELETE FROM index_entries WHERE layer = 'wiki'");
       expect(await rows()).toEqual([]);
-      expect((await indexEntries({ ...deps }, { layer: "wiki" })).entries.map((e) => e.index_path)).toEqual(["index.md"]);
+      expect((await indexEntries(restarted(CONFIG), { layer: "wiki" })).entries.map((e) => e.index_path)).toEqual(["index.md"]);
       await putNote(deps, { layer: "wiki", path: "elsewhere.md", content: "- [E](e.md)\n", baseVersion: 0 });
-      const widened: Deps = { ...deps, config: async () => ({ ...CONFIG, layers: { ...CONFIG.layers, wiki: { links: "report", indexes: ["index.md", "elsewhere.md"] } } }) };
+      const widened = restarted({ ...CONFIG, layers: { ...CONFIG.layers, wiki: { links: "report", indexes: ["index.md", "elsewhere.md"] } } });
       expect((await indexEntries(widened, { layer: "wiki" })).entries.map((e) => e.index_path)).toEqual(["elsewhere.md", "index.md"]);
-      const narrowed: Deps = { ...deps, config: async () => ({ ...CONFIG, layers: { ...CONFIG.layers, wiki: { links: "report", indexes: ["elsewhere.md"] } } }) };
+      const narrowed = restarted({ ...CONFIG, layers: { ...CONFIG.layers, wiki: { links: "report", indexes: ["elsewhere.md"] } } });
       expect((await indexEntries(narrowed, { layer: "wiki" })).entries.map((e) => e.index_path)).toEqual(["elsewhere.md"]);
     });
   });
@@ -425,7 +433,7 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
         for (let run = 0; run < 3; run += 1) {
           const migrated = makeStore(oldPool);
           // The row the old table held is gone on the first run; the one written after it survives the next runs.
-          expect((await migrated.index({ layer: "a", indexPath: undefined, target: undefined, section: undefined, limit: 10 })).entries).toHaveLength(run === 0 ? 0 : 1);
+          expect((await migrated.index({ layer: "a", indexPath: undefined, target: undefined, section: undefined, limit: 10, after: undefined })).entries).toHaveLength(run === 0 ? 0 : 1);
           const columns = await db.query<{ column_name: string; is_nullable: string }>("SELECT column_name, is_nullable FROM information_schema.columns WHERE table_name = 'index_entries' ORDER BY column_name");
           expect(columns.rows).toEqual([
             { column_name: "hook", is_nullable: "YES" },
@@ -443,7 +451,7 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
             await migrated.transaction((tx) => tx.setIndexEntries("a", "i.md", [{ section: "", position: 1, title: "T", target: "t.md", href: "t.md", hook: null, line: "- [T](t.md)" }]));
           }
         }
-        expect((await makeStore(oldPool).index({ layer: "a", indexPath: undefined, target: undefined, section: undefined, limit: 10 })).entries).toHaveLength(1);
+        expect((await makeStore(oldPool).index({ layer: "a", indexPath: undefined, target: undefined, section: undefined, limit: 10, after: undefined })).entries).toHaveLength(1);
         const indexes = await db.query<{ indexname: string }>("SELECT indexname FROM pg_indexes WHERE tablename = 'index_entries' ORDER BY indexname");
         expect(indexes.rows.map((r) => r.indexname)).toEqual(["index_entries_path_idx", "index_entries_pkey", "index_entries_target_idx"]);
       } finally {

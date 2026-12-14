@@ -38,6 +38,8 @@ export type WriteTx = {
   /** Settles again where the links with these texts point, after a note appeared, went or changed its name. */
   readonly reresolve: (layer: string, texts: readonly string[]) => Promise<void>;
   /** Replaces the index entries kept for an index note, without a new version of the note. */
+  /** The index entries kept for an index note, in order. */
+  readonly indexEntries: (layer: string, path: string) => Promise<readonly IndexEntry[]>;
   readonly setIndexEntries: (layer: string, path: string, entries: readonly IndexEntry[]) => Promise<void>;
 };
 
@@ -108,7 +110,12 @@ export type IndexQuery = {
   readonly target: string | undefined;
   readonly section: string | undefined;
   readonly limit: number;
+  /** Only entries after this one, in the order of the index notes' paths and positions. */
+  readonly after: IndexCursor | undefined;
 };
+
+/** Where a page of index entries stopped. */
+export type IndexCursor = { readonly indexPath: string; readonly position: number };
 
 /** An index entry with the index note it belongs to. */
 export type IndexRow = IndexEntry & { readonly indexPath: string };
@@ -139,4 +146,9 @@ export type Deps = {
   /** Who is calling: the client of the request's token, `stdio` over stdio. */
   readonly client: () => string;
   readonly now: () => Date;
+  /**
+   * Resolves once the index entries agree with the config and the notes as they
+   * are (see `makeCatchUp`); the `index` tool waits for it and never writes.
+   */
+  readonly caughtUp: () => Promise<void>;
 };

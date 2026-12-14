@@ -11,13 +11,14 @@ import { checkPolicy, connectInMemory, guard, idempotentWrites, McpServer, reque
 import { describe, expect, it } from "vitest";
 
 import type { Deps } from "../src/app/ports.js";
-import { indexEntries } from "../src/app/usecases/indexes.js";
+import { indexEntries, makeCatchUp } from "../src/app/usecases/indexes.js";
 import { putNote } from "../src/app/usecases/notes.js";
 import type { NotesConfig } from "../src/domain/config.js";
 import { buildDeps } from "../src/composition.js";
 import { loadConfig } from "../src/infra/config.js";
 import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
+import type { Store } from "../src/app/ports.js";
 import { memoryStore } from "./memoryStore.js";
 
 const CONFIG: NotesConfig = {
@@ -33,7 +34,8 @@ const connected = async (over: { readonly client?: string; readonly config?: Not
   const store = memoryStore();
   let client = over.client ?? "laptop";
   let tick = 0;
-  const deps: Deps = { config: async () => over.config ?? CONFIG, store, client: () => client, now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)) };
+  const config = async (): Promise<NotesConfig> => over.config ?? CONFIG;
+  const deps: Deps = { config, store, client: () => client, now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)), caughtUp: makeCatchUp(config, store) };
   const server = new McpServer({ name: "notes", version: "test" });
   registerAll(guard(server, { service: "notes", policy: POLICY, log: () => undefined }), deps);
   const mcp = await connectInMemory(server);
@@ -517,7 +519,11 @@ describe("index notes", () => {
   it("brings the entries in step with the config the first time they are read after it changed", async () => {
     const store = memoryStore();
     const base: NotesConfig = { layers: { shared: { links: "report", indexes: [] } }, clients: { laptop: { shared: "write" } }, maxNoteBytes: 1024 * 1024 };
-    const using = (indexes: readonly string[]): Deps => ({ config: async () => ({ ...base, layers: { shared: { links: "report", indexes } } }), store, client: () => "laptop", now: () => new Date(0) });
+    // A new Deps is a new process: the catch-up runs again for it.
+    const using = (indexes: readonly string[]): Deps => {
+      const config = async (): Promise<NotesConfig> => ({ ...base, layers: { shared: { links: "report", indexes } } });
+      return { config, store, client: () => "laptop", now: () => new Date(0), caughtUp: makeCatchUp(config, store) };
+    };
     const before = using([]);
     await putNote(before, { layer: "shared", path: "index.md", content: "- [A](a.md)", baseVersion: 0 });
     await putNote(before, { layer: "shared", path: "list.md", content: "- [B](b.md)", baseVersion: 0 });
@@ -528,6 +534,58 @@ describe("index notes", () => {
 
     const narrower = using(["list.md"]);
     expect((await indexEntries(narrower, { layer: "shared" })).entries.map((e) => e.index_path)).toEqual(["list.md"]);
+  });
+
+  it("catches up as the server for every configured layer, whoever asks, and writes only where the entries differ", async () => {
+    const store = memoryStore();
+    let writes = 0;
+    const counting: Store = {
+      ...store,
+      transaction: (work) => store.transaction((tx) => work({ ...tx, setIndexEntries: (layer, path, list) => (writes++, tx.setIndexEntries(layer, path, list)) })),
+    };
+    const make = (client: string, indexes: readonly string[]): Deps => {
+      const config = async (): Promise<NotesConfig> => ({
+        layers: { shared: { links: "report", indexes }, hidden: { links: "report", indexes: ["index.md"] } },
+        clients: { laptop: { shared: "write", hidden: "write" }, reader: { shared: "read" } },
+        maxNoteBytes: 1024 * 1024,
+      });
+      return { config, store: counting, client: () => client, now: () => new Date(0), caughtUp: makeCatchUp(config, counting) };
+    };
+    const writer = make("laptop", []);
+    await putNote(writer, { layer: "shared", path: "index.md", content: "- [A](a.md)", baseVersion: 0 });
+    await putNote(writer, { layer: "hidden", path: "index.md", content: "- [H](h.md)", baseVersion: 0 });
+    writes = 0;
+
+    // A reader of one layer starts the server after the config named an index there: the other layer, already in step, is read and left alone.
+    const reader = make("reader", ["index.md"]);
+    expect((await indexEntries(reader, { layer: "shared" })).entries.map((e) => e.title)).toEqual(["A"]);
+    expect(writes).toBe(1);
+    expect((await indexEntries(make("laptop", ["index.md"]), { layer: "hidden" })).entries.map((e) => e.title)).toEqual(["H"]);
+
+    // The next start finds every table equal to its note, and reading writes nothing.
+    writes = 0;
+    const again = make("reader", ["index.md"]);
+    await indexEntries(again, { layer: "shared" });
+    await indexEntries(again, { layer: "shared" });
+    expect(writes).toBe(0);
+  });
+
+  it("reads an index of any size in pages, with the cursor each page gives", async () => {
+    const s = await connected();
+    const list = (n: number, prefix: string): string => Array.from({ length: n }, (_, i) => `- [${prefix}${i}](${prefix}${i}.md)`).join("\n");
+    await s.call("put", put("index.md", list(5, "a")));
+    await s.call("put", put("hubs/two.md", list(3, "b")));
+    const seen: string[] = [];
+    let after: { index_path: string; position: number } | undefined;
+    for (let pages = 0; pages < 10; pages++) {
+      const page: { entries: { index_path: string; position: number; title: string }[]; has_more: boolean; next: { index_path: string; position: number } | null } = await s.call("index", { layer: "shared", limit: 3, ...(after === undefined ? {} : { after }) });
+      seen.push(...page.entries.map((e) => `${e.index_path}#${e.position}`));
+      expect(page.next === null).toBe(!page.has_more);
+      if (page.next === null) break;
+      after = page.next;
+    }
+    expect(seen).toEqual(["hubs/two.md#1", "hubs/two.md#2", "hubs/two.md#3", "index.md#1", "index.md#2", "index.md#3", "index.md#4", "index.md#5"]);
+    expect((await s.call("index", { layer: "shared", after: { index_path: "index.md", position: 5 } })).entries).toEqual([]);
   });
 
   it("leaves no entries behind when the write is refused", async () => {
