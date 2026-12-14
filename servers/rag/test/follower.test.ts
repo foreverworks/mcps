@@ -9,7 +9,7 @@ import { listSources } from "../src/app/usecases/indexing.js";
 import { followDeps, fakeNotesServer, sha256, until } from "./followHarness.js";
 
 const URL_OF_FEED = "http://notes.example.com:8525/mcp";
-const ROOT = "/data/notes/memory";
+const ROOT = "notes:shared/memory";
 
 const config = (over: Record<string, unknown> = {}) =>
   parseFollowConfig(
@@ -17,7 +17,7 @@ const config = (over: Record<string, unknown> = {}) =>
       url: URL_OF_FEED,
       token_file: "/run/secrets/notes-token",
       reconcile_minutes: 60,
-      follows: [{ layer: "shared", prefix: "memory/", recursive: false, collection: "memory", source_root: ROOT, description: "Mirror of the shared memory notes", ...over }],
+      follows: [{ layer: "shared", prefix: "memory/", recursive: false, collection: "memory", description: "Mirror of the shared memory notes", ...over }],
     }),
   );
 
@@ -87,7 +87,7 @@ describe("following a notes server", () => {
     expect(s.last_indexed?.lag_ms).toBeGreaterThanOrEqual(250);
     expect(s.last_indexed?.lag_ms).toBeLessThan(2000);
     await until(() => t.status(f).cursor === t.server.head());
-    expect(t.status(f)).toMatchObject({ layer: "shared", prefix: "memory/", collection: "memory", source_root: ROOT, connected: true, cursor: t.server.head(), last_event_at: made.toISOString() });
+    expect(t.status(f)).toMatchObject({ layer: "shared", prefix: "memory/", collection: "memory", connected: true, cursor: t.server.head(), last_event_at: made.toISOString() });
     expect(t.status(f).last_reconcile).toMatchObject({ notes: 0, indexed: 0, unchanged: 0, removed: 0, failed: 0 });
 
     const health = (await checkHealth({ ...t.deps, follower: f })) as { follow: ReturnType<Follower["status"]>; ok: boolean; problems?: string[] };
@@ -326,7 +326,7 @@ describe("the full comparison", () => {
     expect(t.status(f).last_reconcile).toMatchObject({ removed: 0, failed: 0 });
   });
 
-  it("leaves a collection of documents written by a file pass alone, outside the follow's root", async () => {
+  it("leaves the collection's documents outside the follow's prefix alone", async () => {
     const t = setup();
     const f = t.make();
     f.start();
@@ -334,13 +334,13 @@ describe("the full comparison", () => {
     t.server.put("shared", "memory/a.md", "# A\n\nfact");
     await until(async () => (await t.sources()).length === 1);
     // A document of the same collection that lives elsewhere is not the follow's to remove.
-    await t.store.saveDocument("memory", { source: "/data/other/file.md", sha256: "x", size: 1, kind: "markdown", pages: undefined, extraction: "v2 eng" }, []);
+    await t.store.saveDocument("memory", { source: "notes:shared/other/file.md", source_kind: "notes", ref: "notes:shared/other/file.md", version: "1", meta: { layer: "shared", path: "other/file.md", modified: "2026-01-01T00:00:00.000Z" }, sha256: "x", size: 1, kind: "markdown", pages: undefined, extraction: "v2 eng" }, []);
     t.server.removeQuietly("shared", "memory/a.md");
     t.server.putQuietly("shared", "memory/b.md", "# B\n\nfact");
     const before = t.status(f).last_reconcile?.at;
     t.server.drop();
     await until(() => t.status(f).last_reconcile?.at !== before);
-    expect(await t.sources()).toEqual([`${ROOT}/b.md`, "/data/other/file.md"]);
+    expect(await t.sources()).toEqual([`${ROOT}/b.md`, "notes:shared/other/file.md"]);
   });
 });
 
@@ -443,8 +443,8 @@ describe("what health says of failing notes", () => {
         url: URL_OF_FEED,
         token_file: "/run/secrets/notes-token",
         follows: [
-          { layer: "shared", prefix: "memory/", recursive: false, collection: "memory", source_root: ROOT },
-          { layer: "shared", prefix: "other/", recursive: false, collection: "other", source_root: "/data/notes/other" },
+          { layer: "shared", prefix: "memory/", recursive: false, collection: "memory" },
+          { layer: "shared", prefix: "other/", recursive: false, collection: "other" },
         ],
       }),
     );
@@ -543,7 +543,7 @@ describe("how a document was read", () => {
     const stored = await t.store.document("memory", `${ROOT}/a.md`);
     expect(stored?.extraction).toBe("v2 eng");
     // As a document written by an older pipeline would be: the same bytes, another key.
-    await t.store.saveDocument("memory", { source: `${ROOT}/a.md`, sha256: stored?.sha256 ?? "", size: stored?.size ?? 0, kind: "markdown", pages: undefined, extraction: "v1 eng" }, []);
+    await t.store.saveDocument("memory", { source: `${ROOT}/a.md`, source_kind: "notes", ref: `${ROOT}/a.md`, version: stored?.version ?? "", meta: stored?.meta ?? {}, sha256: stored?.sha256 ?? "", size: stored?.size ?? 0, kind: "markdown", pages: undefined, extraction: "v1 eng" }, []);
     expect((await t.store.document("memory", `${ROOT}/a.md`))?.extraction).toBe("v1 eng");
     t.server.drop();
     await until(async () => (await t.store.document("memory", `${ROOT}/a.md`))?.extraction === "v2 eng");

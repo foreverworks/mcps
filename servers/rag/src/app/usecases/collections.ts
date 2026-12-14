@@ -1,7 +1,9 @@
 import { configError, fail, inputError, notFound } from "../../domain/errors.js";
 import { compareProbe, PROBE_TEXTS, type Provider, type ProbeResult, type RemoteProvider } from "../../domain/provider.js";
+import { describeKind, sourceKindNamed } from "../../domain/sources/index.js";
+import { parseRef, type Original, type SourceKind } from "../../domain/sources/kind.js";
 import { modelId } from "../configured.js";
-import type { CollectionInfo, Deps, EmbeddingModel, ProviderSetting, RemoteEmbedder } from "../ports.js";
+import type { CollectionInfo, Deps, DocumentInfo, DocumentRow, EmbeddingModel, ProviderSetting, RemoteEmbedder } from "../ports.js";
 
 /** A collection name is also what a search filter names: short, lowercase, no spaces. */
 export const COLLECTION_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/u;
@@ -25,6 +27,36 @@ export const modelNamed = (deps: Deps, name: string | undefined): EmbeddingModel
   if (name === undefined) return models[0] ?? fail(configError("no embedding model is configured", "RAG_EMBED_URL"));
   return models.find((m) => m.name === name) ?? fail(inputError(`no embedding model named "${name}": the server has ${models.map((m) => m.name).join(", ")} (health lists them)`));
 };
+
+/** What a collection made before kinds is told when a call needs its kind. */
+export const LEGACY = "was made before collections had a source kind and is not migrated yet: RAG_SOURCE_MIGRATION_FILE gives it one at start, in place; until then it is searched, not written";
+
+/** The kind of source a collection holds; refused for one made before kinds. */
+export const kindOfCollection = (collection: Pick<CollectionInfo, "name" | "source_kind">): SourceKind =>
+  sourceKindNamed(collection.source_kind) ??
+  fail(inputError(collection.source_kind === null ? `collection "${collection.name}" ${LEGACY}` : `collection "${collection.name}" holds "${collection.source_kind}" documents, a kind this server does not know`));
+
+/** Where a reader reads a document's original, from its reference and metadata; undefined when its kind has none or it has no reference yet. */
+export const originalOf = (document: DocumentInfo): Original | undefined => {
+  const kind = sourceKindNamed(document.source_kind);
+  if (kind === undefined || document.ref === undefined) return undefined;
+  const parsed = parseRef(kind, document.ref);
+  return parsed.ok ? kind.original(parsed.parts, document.meta) : undefined;
+};
+
+/**
+ * The prefixes a path prefix names: as given, and, for a path, the same under `file:`, which is how a file
+ * collection now stores what it read from that path (a collection made before kinds stored the path itself).
+ */
+export const pathPrefixes = (prefix: string | undefined): readonly string[] | undefined =>
+  prefix === undefined || prefix === "" ? undefined : prefix.startsWith("/") ? [prefix, `file:${prefix}`] : [prefix];
+
+/**
+ * A stored document by its source, or by the path a file collection read it from: `/srv/docs/a.md` finds
+ * `file:/srv/docs/a.md`, so a caller that names files by their path still finds them.
+ */
+export const documentNamed = async (deps: Pick<Deps, "store">, collection: string, source: string): Promise<DocumentRow | undefined> =>
+  (await deps.store.document(collection, source)) ?? (source.startsWith("/") ? deps.store.document(collection, `file:${source}`) : undefined);
 
 /** A collection as recorded; counting what it holds is list_collections' work, not every call's. */
 export const findCollection = async (deps: Pick<Deps, "store">, name: string): Promise<CollectionInfo> =>
@@ -109,9 +141,16 @@ const settingFor = async (deps: Deps, model: EmbeddingModel, provider: Provider,
   return { provider, provider_model: model.remote[provider]?.model ?? "", provider_probe: await probeProvider(deps, model, provider, local) };
 };
 
+/** Every collection with the kind of source it holds, that kind's reference, versions and fields; one made before kinds says so. */
 export const listCollections = async (deps: Deps) => {
   const rows = await deps.store.collections();
-  return { count: rows.length, collections: rows };
+  return {
+    count: rows.length,
+    collections: rows.map((row) => {
+      const kind = sourceKindNamed(row.source_kind);
+      return { ...row, ...(kind === undefined ? { legacy: true } : { source: describeKind(kind) }) };
+    }),
+  };
 };
 
 /**
@@ -159,11 +198,15 @@ export const snapshotCollections = async (deps: Deps, copies: readonly { readonl
  */
 export const createCollection = async (
   deps: Deps,
-  args: { readonly name: string; readonly description?: string | undefined; readonly provider?: Provider | undefined; readonly embeddingModel?: string | undefined },
+  args: { readonly name: string; readonly sourceKind: string; readonly description?: string | undefined; readonly provider?: Provider | undefined; readonly embeddingModel?: string | undefined },
 ) => {
   if (!COLLECTION_NAME.test(args.name)) return fail(inputError(`"${args.name}" is not a collection name: lowercase letters, digits, - and _, at most 63, starting with a letter or digit`));
+  const kind = sourceKindNamed(args.sourceKind) ?? fail(inputError(`"${args.sourceKind}" is not a source kind this server knows`));
   const existing = (await deps.store.collectionInfos()).find((c) => c.name === args.name);
   if (existing?.snapshot) return fail(inputError("a snapshot is frozen; create a new collection to index or change providers"));
+  if (existing !== undefined && existing.source_kind === null) return fail(inputError(`collection "${args.name}" ${LEGACY}`));
+  if (existing !== undefined && existing.source_kind !== kind.name)
+    return fail(inputError(`collection "${args.name}" holds ${existing.source_kind ?? ""} documents; a collection keeps its kind, so make another one for ${kind.name} documents`));
   if (existing !== undefined && args.description !== undefined && existing.description !== args.description)
     return fail(inputError(`collection "${args.name}" exists with another description ("${existing.description}"); drop it first or keep its description`));
   const wanted = args.provider ?? existing?.provider ?? "local";
@@ -181,7 +224,7 @@ export const createCollection = async (
   const setting = existing === undefined || switching ? await settingFor(deps, embedding, provider, model) : undefined;
   const created =
     existing === undefined && setting !== undefined
-      ? await deps.store.createCollection({ name: args.name, description: args.description ?? "", model: model.model, dimension: model.dimension, ...setting })
+      ? await deps.store.createCollection({ name: args.name, description: args.description ?? "", source_kind: kind.name, model: model.model, dimension: model.dimension, ...setting })
       : false;
   const indexed = existing === undefined ? false : await deps.store.ensureIndex(args.name);
   if (switching && setting !== undefined) await deps.store.setProvider(args.name, setting);

@@ -21,9 +21,17 @@ const ChangeEvent = z.object({
   at: z.string(),
 });
 
-const Note = z.object({ content: z.string(), sha256: z.string(), version: z.number().int(), archived: z.boolean() });
+const Note = z.object({
+  content: z.string(),
+  sha256: z.string(),
+  version: z.number().int(),
+  archived: z.boolean(),
+  updated_at: z.string(),
+  type: z.string().nullable().optional(),
+  name: z.string().nullable().optional(),
+});
 const Listing = z.object({
-  items: z.array(z.object({ path: z.string(), sha256: z.string() })),
+  items: z.array(z.object({ path: z.string(), sha256: z.string(), version: z.number().int() })),
   next_cursor: z.number().int(),
   has_more: z.boolean(),
 });
@@ -143,12 +151,21 @@ export const makeNotesFeed = (options: { readonly url: string; readonly tokenFil
       const body = await call("get", { layer, path });
       if (typeof body === "object" && body !== null && "not_found" in body) return { found: false };
       const note = Note.parse(body);
-      return { found: true, archived: note.archived, content: note.content, sha256: note.sha256, version: note.version };
+      return {
+        found: true,
+        archived: note.archived,
+        content: note.content,
+        sha256: note.sha256,
+        version: note.version,
+        updatedAt: note.updated_at,
+        ...(note.type == null ? {} : { type: note.type }),
+        ...(note.name == null ? {} : { name: note.name }),
+      };
     },
 
     list: async (layer, { prefix, since }): Promise<NotePage> => {
       const body = Listing.parse(await call("list", { layer, ...(prefix === "" ? {} : { prefix }), since, limit: PAGE }));
-      return { items: body.items, nextCursor: body.next_cursor, hasMore: body.has_more };
+      return { items: body.items.map((i) => ({ path: i.path, sha256: i.sha256, version: i.version })), nextCursor: body.next_cursor, hasMore: body.has_more };
     },
   };
 };

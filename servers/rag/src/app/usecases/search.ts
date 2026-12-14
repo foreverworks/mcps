@@ -1,7 +1,10 @@
 import { fuse, fuseInOrder } from "../../domain/rrf.js";
 import { asAppError, describeFailure, fail, inputError } from "../../domain/errors.js";
-import type { CollectionInfo, Deps, EmbeddingModel, Hit, InferenceTrace } from "../ports.js";
-import { findCollection, modelFor } from "./collections.js";
+import { sourceKindNamed } from "../../domain/sources/index.js";
+import { preferRecent } from "../../domain/sources/recency.js";
+import { parseWhere, type DocumentFilter } from "../../domain/sources/where.js";
+import type { CollectionInfo, Deps, DocumentInfo, EmbeddingModel, Hit, InferenceTrace, SearchScope } from "../ports.js";
+import { documentNamed, findCollection, modelFor, originalOf, pathPrefixes } from "./collections.js";
 
 export type SearchArgs = {
   readonly query: string;
@@ -9,6 +12,12 @@ export type SearchArgs = {
   readonly also?: readonly string[] | undefined;
   readonly collections?: readonly string[] | undefined;
   readonly sourcePrefix?: string | undefined;
+  /** Conditions on the documents' metadata (domain/sources/where.ts). */
+  readonly where?: unknown;
+  /** The day whose versions a kind with intervals is read at; today when not given. */
+  readonly asOf?: string | undefined;
+  /** Moves newer documents up a little, after the reranker (domain/sources/recency.ts). */
+  readonly preferRecent?: boolean | undefined;
   readonly limit: number;
   readonly candidates: number;
   readonly rerank: boolean;
@@ -50,7 +59,7 @@ const byModel = async (deps: Deps, collections: readonly CollectionInfo[]) => {
 };
 
 /** The ranked lists of one phrasing: each model's nearest chunks, then the full-text matches. */
-const listsFor = async (deps: Deps, groups: Awaited<ReturnType<typeof byModel>>, names: readonly string[], sourcePrefix: string | undefined, phrasing: string, inference: InferenceTrace[]) => {
+const listsFor = async (deps: Deps, groups: Awaited<ReturnType<typeof byModel>>, names: readonly string[], scope: Omit<SearchScope, "collections">, phrasing: string, inference: InferenceTrace[]) => {
   // The full-text half gives up past its time bound (a question of only frequent words over a large
   // collection); the vector half then stands alone and the reply says so.
   let textTimedOut = false;
@@ -66,10 +75,10 @@ const listsFor = async (deps: Deps, groups: Awaited<ReturnType<typeof byModel>>,
         if (vector === undefined) return fail({ kind: "model", endpoint: "embed", message: `no vector for the query from ${model.name}` });
         const odd = collections.find((c) => c.dimension !== vector.length);
         if (odd !== undefined) return fail({ kind: "mismatch", message: `collection "${odd.name}" holds ${odd.dimension}-dimension vectors, and ${model.name} embedded the question in ${vector.length}` });
-        return deps.store.nearest({ collections: collections.map((c) => c.name), sourcePrefix }, vector, RETRIEVE);
+        return deps.store.nearest({ ...scope, collections: collections.map((c) => c.name) }, vector, RETRIEVE);
       }),
     ),
-    deps.store.matching({ collections: names, sourcePrefix }, phrasing, RETRIEVE).catch((thrown: unknown): Hit[] => {
+    deps.store.matching({ ...scope, collections: names }, phrasing, RETRIEVE).catch((thrown: unknown): Hit[] => {
       const e = asAppError(thrown);
       if (e?.kind !== "database" || e.code !== "57014") throw thrown;
       textTimedOut = true;
@@ -77,6 +86,38 @@ const listsFor = async (deps: Deps, groups: Awaited<ReturnType<typeof byModel>>,
     }),
   ]);
   return { nearest, matching, textTimedOut };
+};
+
+/** The day a search reads, as YYYY-MM-DD in UTC. */
+const today = (now: Date): string => now.toISOString().slice(0, 10);
+
+/**
+ * Which documents a search reads: those that meet `where`, every collection's kind declaring its fields, and,
+ * in a collection of a kind with intervals, the version in force on `asOf` (today unless named). Undefined
+ * when nothing narrows it: no conditions and no collection with intervals, so the store reads the chunks
+ * alone, exactly as before kinds.
+ */
+export const filterFor = (collections: readonly Pick<CollectionInfo, "name" | "source_kind">[], where: unknown, asOf: string | undefined, now: Date): DocumentFilter | undefined => {
+  const scope = collections.map((c) => ({ collection: c.name, kind: sourceKindNamed(c.source_kind) }));
+  const conditions = parseWhere(where, scope);
+  if (!conditions.ok) return fail(inputError(conditions.error));
+  const intervals = scope.some((c) => c.kind?.versioning === "intervals");
+  if (conditions.value.length === 0 && !intervals) return undefined;
+  return { conditions: conditions.value, ...(intervals ? { asOf: asOf ?? today(now) } : {}) };
+};
+
+/** A hit's document as a reader needs it: its reference, kind, version, metadata, validity and where its original is. */
+export const documentFields = (document: DocumentInfo) => {
+  const original = originalOf(document);
+  return {
+    ...(document.ref === undefined ? {} : { ref: document.ref }),
+    ...(document.source_kind === undefined ? {} : { source_kind: document.source_kind }),
+    ...(document.version === undefined ? {} : { version: document.version }),
+    ...(document.source_kind === undefined ? {} : { meta: document.meta }),
+    ...(document.valid_from === undefined ? {} : { valid_from: document.valid_from }),
+    ...(document.valid_to === undefined ? {} : { valid_to: document.valid_to }),
+    ...(original === undefined ? {} : { original }),
+  };
 };
 
 /**
@@ -97,6 +138,8 @@ const listsFor = async (deps: Deps, groups: Awaited<ReturnType<typeof byModel>>,
  * question, the passages and the candidates go through the local models only
  * (the reply says `local_only`), whatever `deps.inference` is: a caller cannot
  * choose otherwise.
+ * `where` and `as_of` narrow the documents read (filterFor); `prefer_recent`
+ * moves newer documents up a little once the order is decided.
  */
 export const search = async (deps: Deps, args: SearchArgs) => {
   const start = performance.now();
@@ -127,8 +170,11 @@ export const search = async (deps: Deps, args: SearchArgs) => {
   // whatever the query provider or the call's options say.
   const localOnly = names.filter((name) => deps.localOnly.has(name));
   const local = localOnly.length === 0 ? deps : { ...deps, inference: undefined, inferenceForOptions: undefined };
-  const groups = await byModel(local, await Promise.all(names.map((name) => findCollection(local, name))));
-  const perPhrasing = await Promise.all([query, ...also].map((p) => listsFor(local, groups, names, args.sourcePrefix, p, inference)));
+  const found = await Promise.all(names.map((name) => findCollection(local, name)));
+  const filter = filterFor(found, args.where, args.asOf, deps.now());
+  const groups = await byModel(local, found);
+  const scope = { sourcePrefixes: pathPrefixes(args.sourcePrefix), filter };
+  const perPhrasing = await Promise.all([query, ...also].map((p) => listsFor(local, groups, names, scope, p, inference)));
   const textNote = perPhrasing.some((p) => p.textTimedOut) ? "the full-text half ran past its time bound and was left out; results come from the vector half" : undefined;
   const keep = Math.max(args.candidates, args.limit);
   // One ranked list per model, then the full-text one: a chunk is in at most one of the first.
@@ -161,10 +207,21 @@ export const search = async (deps: Deps, args: SearchArgs) => {
       rerankNote = `the reranker failed (${describeFailure(thrown)}); results are in fused order`;
     }
   }
+  const recency = new Map<string, number>();
+  if (args.preferRecent === true) {
+    const dated = preferRecent(order, (c) => {
+      const field = sourceKindNamed(c.chunk.document.source_kind)?.recency;
+      const value = field === undefined ? undefined : c.chunk.document.meta[field];
+      return typeof value === "string" ? value : undefined;
+    }, deps.now());
+    order = dated.map((d) => d.item);
+    for (const d of dated) if (d.recency > 0) recency.set(keyOf(d.item.chunk), Math.round(d.recency * 10_000) / 10_000);
+  }
   const result = (c: (typeof order)[number]) => ({
     collection: c.chunk.collection,
     id: c.chunk.id,
     source: c.chunk.source,
+    ...documentFields(c.chunk.document),
     location: c.chunk.location,
     text: clip(c.chunk.body, args.maxChars),
     scores: {
@@ -173,6 +230,7 @@ export const search = async (deps: Deps, args: SearchArgs) => {
       ...(similarity.has(keyOf(c.chunk)) ? { similarity: Math.round((similarity.get(keyOf(c.chunk)) ?? 0) * 10_000) / 10_000 } : {}),
       ...(rank.has(keyOf(c.chunk)) && c.ranks[textList] !== undefined ? { text_rank: c.ranks[textList] } : {}),
       ...(vectorRank(c.ranks) === undefined ? {} : { vector_rank: vectorRank(c.ranks) }),
+      ...(recency.has(keyOf(c.chunk)) ? { recency: recency.get(keyOf(c.chunk)) } : {}),
     },
   });
   return {
@@ -183,8 +241,10 @@ export const search = async (deps: Deps, args: SearchArgs) => {
     ...(localOnly.length === 0 ? {} : { local_only: localOnly }),
     ...leftOutReply,
     ...(groups.length > 1 ? { embedding_models: groups.map((g) => ({ name: g.model.name, collections: g.collections.map((c) => c.name) })) } : {}),
+    ...(filter?.asOf === undefined ? {} : { as_of: filter.asOf }),
     candidates: candidates.length,
     reranked: args.rerank && rerankNote === undefined && candidates.length > 1,
+    ...(args.preferRecent === true ? { preferred_recent: true } : {}),
     ...(rerankNote === undefined && textNote === undefined ? {} : { note: [textNote, rerankNote].filter((n) => n !== undefined).join("; ") }),
     results: order.slice(0, args.limit).map(result),
   };
@@ -198,15 +258,17 @@ export const expand = async (deps: Deps, args: { readonly collection: string; re
   return {
     collection: args.collection,
     source: hit.source,
+    ...documentFields(hit.document),
     chunks: rows.map((r) => ({ id: r.id, ordinal: r.ordinal, location: r.location, ...(r.id === hit.id ? { hit: true } : {}), text: r.body })),
   };
 };
 
 /** A document's text as stored, chunk by chunk from `from`, until `maxChars` is reached. */
 export const readDocument = async (deps: Deps, args: { readonly collection: string; readonly source: string; readonly from: number; readonly maxChars: number }) => {
-  const document = await deps.store.document(args.collection, args.source);
+  const document = await documentNamed(deps, args.collection, args.source);
   if (document === undefined) return fail({ kind: "not_found", message: `"${args.source}" is not indexed in collection "${args.collection}"; list_sources shows what is` });
-  const rows = await deps.store.range(args.collection, args.source, args.from, args.from + 199);
+  const { source } = document;
+  const rows = await deps.store.range(args.collection, source, args.from, args.from + 199);
   const out: { ordinal: number; location: string; text: string }[] = [];
   let size = 0;
   for (const r of rows) {
@@ -217,7 +279,8 @@ export const readDocument = async (deps: Deps, args: { readonly collection: stri
   const last = out.at(-1)?.ordinal ?? args.from - 1;
   return {
     collection: args.collection,
-    source: args.source,
+    source,
+    ...documentFields(document),
     chunks_total: document.chunks,
     from: args.from,
     chunks: out,

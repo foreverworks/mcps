@@ -1,6 +1,7 @@
 import { configError, describeFailure, fail } from "../../domain/errors.js";
 import { CLOUDFLARE_RERANK_MODELS } from "../../domain/provider.js";
-import type { Deps, EmbeddingModel } from "../ports.js";
+import { sourceKindNamed } from "../../domain/sources/index.js";
+import type { Deps, EmbeddingModel, Verification } from "../ports.js";
 import { LOCAL_ENDPOINT_TIMEOUT_MS, modelId } from "../configured.js";
 import { describeModel } from "./collections.js";
 
@@ -28,6 +29,35 @@ const localEndpoint = async (m: EmbeddingModel) => {
   return { ok: true as const };
 };
 
+const DAY_MS = 86_400_000;
+
+/**
+ * Each collection's kind and what feeders have confirmed of it: documents never confirmed since a migration,
+ * and the oldest confirmation, which is a problem when it is older than the kind allows. A collection with no
+ * kind is a problem of its own. Snapshots are frozen, and nothing is expected to confirm them.
+ */
+export const sourcesReport = (rows: readonly Verification[], now: Date) => {
+  const collections = rows.map((r) => {
+    const kind = sourceKindNamed(r.source_kind);
+    const stale =
+      kind !== undefined && r.snapshot !== true && r.oldest_verified !== undefined && now.getTime() - Date.parse(r.oldest_verified) > kind.staleAfterDays * DAY_MS;
+    return {
+      name: r.name,
+      source_kind: r.source_kind,
+      ...(r.snapshot ? { snapshot: true as const } : {}),
+      documents: r.documents,
+      never_verified: r.never_verified,
+      ...(r.oldest_verified === undefined ? {} : { oldest_verified: r.oldest_verified }),
+      ...(stale && kind !== undefined ? { stale: `not confirmed by its feeder for more than ${kind.staleAfterDays} days` } : {}),
+    };
+  });
+  const problems = [
+    ...collections.filter((c) => c.source_kind === null).map((c) => `collection ${c.name} has no source kind: it was made before kinds and is not migrated (RAG_SOURCE_MIGRATION_FILE)`),
+    ...collections.flatMap((c) => (c.stale === undefined ? [] : [`collection ${c.name} (${c.source_kind ?? ""}): the oldest document was confirmed at ${c.oldest_verified ?? ""}, ${c.stale}`])),
+  ];
+  return { collections, problems };
+};
+
 /**
  * Whether search and indexing can work: the database with its extensions and
  * tables, each embed endpoint with its model and dimension, the rerank
@@ -41,7 +71,7 @@ const localEndpoint = async (m: EmbeddingModel) => {
  * calling it, so health spends none of the provider's units.
  */
 export const checkHealth = async (deps: Deps) => {
-  const [database, models, rerank, tools, providers, existing] = await Promise.all([
+  const [database, models, rerank, tools, providers, existing, verification] = await Promise.all([
     part(() => deps.store.status()),
     part(async () => ({ list: await Promise.all(deps.models().map(async (m) => ({ m, described: await part(() => describeModel(m)), local: await localEndpoint(m) }))) })),
     part(async () => {
@@ -53,7 +83,13 @@ export const checkHealth = async (deps: Deps) => {
     deps.extractor.tools(),
     Promise.all(Object.entries(deps.providers).map(async ([name, p]) => ({ name, missing: await p.missing() }))),
     part(async () => ({ names: (await deps.store.collectionInfos()).map((c) => c.name) })),
+    part(async () => ({ rows: await deps.store.verification() })),
   ]);
+  const sources = verification.ok ? sourcesReport(verification.rows, deps.now()) : undefined;
+  const migration = deps.migration?.status();
+  const migrationProblems = (migration?.entries ?? []).flatMap((e) =>
+    e.status === "failed" ? [`source migration of ${e.collection} to ${e.source_kind} (${e.rule}): ${e.error}`] : e.status === "missing" ? [`source migration: RAG_SOURCE_MIGRATION_FILE names collection ${e.collection}, which does not exist`] : [],
+  );
   const localOnly = [...deps.localOnly].sort();
   // Informational: a collection can be created later and is covered from then on. Left out when the database did not answer.
   const unknown = existing.ok ? localOnly.filter((name) => !existing.names.includes(name)) : [];
@@ -94,6 +130,12 @@ export const checkHealth = async (deps: Deps) => {
     ),
     ...(rerank.ok ? [] : [`rerank: ${rerank.error}`]),
     ...unfollowed.map((f) => `follow (${f.layer}${f.prefix === "" ? "" : `:${f.prefix}`} into ${f.collection}): ${f.connected ? "indexing is failing" : "not connected to the notes server"}: ${f.last_error ?? ""}`),
+    ...(follow?.follows ?? []).flatMap((f) =>
+      f.source_root_ignored === undefined ? [] : [`follow (${f.layer}${f.prefix === "" ? "" : `:${f.prefix}`} into ${f.collection}): source_root is no longer used (a note is stored as notes:<layer>/<path>); remove it from RAG_FOLLOW_FILE`],
+    ),
+    ...(sources?.problems ?? []),
+    ...(verification.ok ? [] : [`sources: ${verification.error}`]),
+    ...migrationProblems,
     ...unconfigured.map(({ name, missing }) => `${name}: ${missing.join(", ")} not set, and it is the only provider here that embeds or reranks`),
     ...deps.localOnlyInvalid.map((entry) => `RAG_LOCAL_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it protects nothing`),
     ...deps.namedOnlyInvalid.map((entry) => `RAG_NAMED_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it matches nothing`),
@@ -120,6 +162,10 @@ export const checkHealth = async (deps: Deps) => {
     ...(deps.inference === undefined ? {} : { query_inference: deps.inference.status() }),
     // Collections kept in step with a notes server: per follow, the connection, the cursor, the lag of the newest note indexed and the last full comparison.
     ...(follow === undefined ? {} : { follow }),
+    // Each collection's kind of source and how recently its feeders confirmed its documents.
+    ...(sources === undefined ? {} : { sources: sources.collections }),
+    // What RAG_SOURCE_MIGRATION_FILE did at start, entry by entry.
+    ...(migration === undefined ? {} : { source_migration: migration }),
     // Whose questions and passages stay on this machine even when a remote query provider is configured.
     local_only_collections: localOnly,
     ...(unknown.length === 0 ? {} : { local_only_unknown: unknown }),

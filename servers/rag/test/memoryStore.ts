@@ -3,8 +3,12 @@
  * infra/store.ts (which scripts/integration.ts drives against Postgres), with
  * cosine by brute force and "any word" full-text matching by set overlap.
  */
-import type { ChunkToStore, CollectionRow, DocumentRow, SaveResult, Store, StoredChunk } from "../src/app/ports.js";
+import type { ChunkToStore, CollectionRow, DocumentInfo, DocumentRow, MigrationOutcome, SaveResult, SearchScope, Store, StoredChunk } from "../src/app/ports.js";
+import { chunkId } from "../src/domain/chunk.js";
+import { fail, inputError } from "../src/domain/errors.js";
 import { compare, samplePositions, type Compared } from "../src/domain/similar.js";
+import { overlaps } from "../src/domain/sources/document.js";
+import { passes, type DocumentFilter } from "../src/domain/sources/where.js";
 
 type Doc = Omit<DocumentRow, "chunks">;
 type Row = StoredChunk & { readonly embedding: readonly number[] };
@@ -32,17 +36,62 @@ const cosine = (a: readonly number[], b: readonly number[]): number => {
   return na === 0 || nb === 0 ? 0 : dot / Math.sqrt(na * nb);
 };
 
-export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } => {
+export const memoryStore = (options: { readonly now?: () => Date } = {}): Store & { readonly rows: () => readonly Row[] } => {
+  const verifiedAt = () => (options.now?.() ?? new Date("2026-01-01T00:00:00Z")).toISOString();
   let dimension: number | undefined;
   const collections = new Map<string, Omit<CollectionRow, "documents" | "chunks">>();
   const documents = new Map<string, Doc & { collection: string }>();
   let chunks: Row[] = [];
   const cursors = new Map<string, number>();
   const docKey = (c: string, s: string) => `${c}\u0000${s}`;
-  const inScope = (r: Row, scope: { collections: readonly string[]; sourcePrefix?: string | undefined }) =>
-    scope.collections.includes(r.collection) && (scope.sourcePrefix === undefined || r.source.startsWith(scope.sourcePrefix));
-  const docRow = (d: Doc & { collection: string }): DocumentRow => ({ ...d, chunks: chunks.filter((r) => r.collection === d.collection && r.source === d.source).length });
+  const prefixed = (source: string, prefixes: readonly string[] | undefined) => prefixes === undefined || prefixes.length === 0 || prefixes.some((p) => source.startsWith(p));
+  const filtered = (collection: string, source: string, filter: DocumentFilter | undefined) => {
+    if (filter === undefined) return true;
+    const d = documents.get(docKey(collection, source));
+    return d !== undefined && passes(d, filter);
+  };
+  const inScope = (r: Row, scope: SearchScope) => scope.collections.includes(r.collection) && prefixed(r.source, scope.sourcePrefixes) && filtered(r.collection, r.source, scope.filter);
+  const docRow = (d: Doc & { collection: string }): DocumentRow => {
+    const { collection: _collection, ...row } = d;
+    return { ...row, chunks: chunks.filter((r) => r.collection === d.collection && r.source === d.source).length };
+  };
+  const infoOf = (d: Doc): DocumentInfo => ({
+    ...(d.source_kind === undefined ? {} : { source_kind: d.source_kind }),
+    ...(d.ref === undefined ? {} : { ref: d.ref }),
+    ...(d.version === undefined ? {} : { version: d.version }),
+    meta: d.meta,
+    ...(d.valid_from === undefined ? {} : { valid_from: d.valid_from }),
+    ...(d.valid_to === undefined ? {} : { valid_to: d.valid_to }),
+  });
+  /** What prune and remove_source match: the file a document was read from, or, before kinds, its own key. */
+  const pathOf = (d: Doc) => d.origin ?? d.source;
   const under = (source: string, path: string) => source === path || source.startsWith(`${path}/`);
+  const refuseOverlap = (collection: string, source: string, d: { ref: string; valid_from?: string | undefined; valid_to?: string | undefined }) => {
+    if (d.valid_from === undefined) return;
+    const mine = { validFrom: d.valid_from, validTo: d.valid_to };
+    const other = [...documents.values()].find(
+      (o) => o.collection === collection && o.ref === d.ref && o.source !== source && o.valid_from !== undefined && overlaps({ validFrom: o.valid_from, validTo: o.valid_to }, mine),
+    );
+    if (other !== undefined) fail(inputError(`${source} overlaps ${other.source}: versions of one reference never overlap`));
+  };
+  /** Renames a document and its chunks, each chunk id made again for the new key as the Postgres store does. */
+  const rename = (collection: string, from: string, to: string, set: Partial<Doc>) => {
+    const d = documents.get(docKey(collection, from));
+    if (d === undefined) return;
+    documents.delete(docKey(collection, from));
+    documents.set(docKey(collection, to), { ...d, ...set, source: to });
+    const seen = new Map<string, number>();
+    const own = chunks.filter((r) => r.collection === collection && r.source === from).sort((a, b) => a.ordinal - b.ordinal || (a.id < b.id ? -1 : 1));
+    const renamed = new Map(
+      own.map((r) => {
+        const key = `${r.location}\n${r.body}`;
+        const repeat = seen.get(key) ?? 0;
+        seen.set(key, repeat + 1);
+        return [r.id, chunkId(to, r.location, r.body, repeat)];
+      }),
+    );
+    chunks = chunks.map((r) => (r.collection === collection && r.source === from ? { ...r, source: to, id: renamed.get(r.id) ?? r.id } : r));
+  };
   const forget = (collection: string, gone: readonly Doc[]): number => {
     gone.forEach((d) => documents.delete(docKey(collection, d.source)));
     chunks = chunks.filter((r) => !(r.collection === collection && gone.some((d) => d.source === r.source)));
@@ -53,6 +102,7 @@ export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } =
     snapshotCollections: async (copies) => {
       if (copies.some((c) => collections.has(c.name) || !collections.has(c.from))) throw new Error("invalid snapshot");
       for (const copy of copies) {
+        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
         collections.set(copy.name, { ...collections.get(copy.from)!, name: copy.name, snapshot: true });
         for (const doc of [...documents.values()].filter((d) => d.collection === copy.from)) documents.set(docKey(copy.name, doc.source), { ...doc, collection: copy.name });
         chunks.push(...chunks.filter((c) => c.collection === copy.from).map((c) => ({ ...c, collection: copy.name })));
@@ -105,7 +155,8 @@ export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } =
       const there = new Set(chunks.filter((r) => r.collection === collection && r.source === document.source).map((r) => r.id));
       const missing = keep.filter((id) => !there.has(id));
       if (missing.length > 0) return { saved: false, missing };
-      documents.set(docKey(collection, document.source), { ...document, collection, indexed: "2026-01-01T00:00:00.000Z" });
+      refuseOverlap(collection, document.source, document);
+      documents.set(docKey(collection, document.source), { ...document, collection, indexed: "2026-01-01T00:00:00.000Z", verified: verifiedAt() });
       const ids = new Set(list.map((c) => c.id));
       const before = chunks.length;
       chunks = chunks.filter((r) => !(r.collection === collection && r.source === document.source && !ids.has(r.id)));
@@ -121,18 +172,84 @@ export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } =
       }
       return { saved: true, added, kept: keep.length, removed };
     },
-    removeSources: async (collection, path) => forget(collection, [...documents.values()].filter((d) => d.collection === collection && under(d.source, path))),
+    describeDocument: async (collection, source, d) => {
+      const doc = documents.get(docKey(collection, source));
+      if (doc === undefined) return false;
+      refuseOverlap(collection, source, d);
+      const { valid_from: _from, valid_to: _to, ...rest } = doc;
+      documents.set(docKey(collection, source), { ...rest, ...d, origin: d.origin ?? doc.origin, verified: verifiedAt() });
+      return true;
+    },
+    verifyDocuments: async (collection, sources) => {
+      for (const source of sources) {
+        const doc = documents.get(docKey(collection, source));
+        if (doc !== undefined) documents.set(docKey(collection, source), { ...doc, verified: verifiedAt() });
+      }
+    },
+    adoptUnversioned: async (collection, ref, key) => {
+      const doc = documents.get(docKey(collection, ref));
+      if (doc === undefined || doc.ref !== ref || doc.version !== undefined || documents.has(docKey(collection, key))) return false;
+      rename(collection, ref, key, {});
+      return true;
+    },
+    migrateCollection: async (name, sourceKind, rekey): Promise<MigrationOutcome> => {
+      const row = collections.get(name);
+      if (row === undefined) return { status: "missing" };
+      if (row.source_kind !== null) return { status: "already", source_kind: row.source_kind };
+      const docs = [...documents.values()].filter((d) => d.collection === name).sort((a, b) => (a.source < b.source ? -1 : 1));
+      const mapped = docs.map((d) => ({ d, m: rekey(d.source) }));
+      const bad = mapped.filter((x) => !x.m.ok);
+      const first = bad[0];
+      if (first !== undefined && !first.m.ok) return { status: "refused", unmapped: bad.length, error: `${bad.length} of the ${docs.length} sources cannot be given a ${sourceKind} reference; the first, ${JSON.stringify(first.d.source)}: ${first.m.error}` };
+      const keys = new Map<string, string>();
+      for (const { d, m } of mapped) {
+        if (!m.ok) continue;
+        const before = keys.get(m.value.key);
+        if (before !== undefined) return { status: "refused", error: `${JSON.stringify(before)} and ${JSON.stringify(d.source)} would both become ${m.value.key}` };
+        keys.set(m.value.key, d.source);
+      }
+      collections.set(name, { ...row, source_kind: sourceKind });
+      let moved = 0;
+      for (const { d, m } of mapped) {
+        if (!m.ok) continue;
+        moved += chunks.filter((r) => r.collection === name && r.source === d.source).length;
+        rename(name, d.source, m.value.key, { source_kind: sourceKind, ref: m.value.ref, ...(m.value.origin === undefined ? {} : { origin: m.value.origin }) });
+      }
+      return { status: "migrated", documents: mapped.length, chunks: moved };
+    },
+    verification: async () =>
+      [...collections.values()]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((c) => {
+          const docs = [...documents.values()].filter((d) => d.collection === c.name);
+          const current = docs.filter((d) => d.valid_to === undefined || d.valid_to > verifiedAt().slice(0, 10));
+          const verified = current.flatMap((d) => (d.verified === undefined ? [] : [d.verified])).sort();
+          return {
+            name: c.name,
+            ...(c.snapshot ? { snapshot: true as const } : {}),
+            source_kind: c.source_kind,
+            documents: docs.length,
+            never_verified: current.filter((d) => d.verified === undefined).length,
+            ...(verified[0] === undefined ? {} : { oldest_verified: verified[0] }),
+          };
+        }),
+    documentInfos: async (collection, sources) =>
+      new Map(sources.flatMap((source) => { const d = documents.get(docKey(collection, source)); return d === undefined ? [] : [[source, infoOf(d)] as const]; })),
+    removeSources: async (collection, path) => forget(collection, [...documents.values()].filter((d) => d.collection === collection && under(pathOf(d), path))),
     removeDocuments: async (collection, sources) => forget(collection, [...documents.values()].filter((d) => d.collection === collection && sources.includes(d.source))),
     prune: async (collection, folder, { present, recursive }) =>
       forget(
         collection,
         [...documents.values()].filter((d) => {
-          const below = d.source.slice(folder.length);
-          return d.collection === collection && below.startsWith("/") && !present.has(d.source) && !below.includes("/.") && (recursive || !below.slice(1).includes("/"));
+          const path = pathOf(d);
+          const below = path.startsWith(folder) ? path.slice(folder.length) : "";
+          return d.collection === collection && below.startsWith("/") && !present.has(path) && !below.includes("/.") && (recursive || !below.slice(1).includes("/"));
         }),
       ),
-    documents: async (collection, { prefix, limit, offset }) => {
-      const all = [...documents.values()].filter((d) => d.collection === collection && (prefix === undefined || d.source.startsWith(prefix))).sort((a, b) => a.source.localeCompare(b.source));
+    documents: async (collection, { prefixes, filter, limit, offset }) => {
+      const all = [...documents.values()]
+        .filter((d) => d.collection === collection && prefixed(d.source, prefixes) && (filter === undefined || passes(d, filter)))
+        .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
       return { total: all.length, rows: all.slice(offset, offset + limit).map(docRow) };
     },
     followCursor: async (feed, layer) => cursors.get(`${feed}\u0000${layer}`),
@@ -189,8 +306,16 @@ export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } =
         .sort((a, b) => b.value - a.value || a.id.localeCompare(b.id))
         .slice(0, limit);
     },
-    chunks: async (keys) => keys.flatMap((k) => chunks.filter((r) => r.collection === k.collection && r.id === k.id)),
-    range: async (c, s, from, to) => chunks.filter((r) => r.collection === c && r.source === s && r.ordinal >= from && r.ordinal <= to).sort((a, b) => a.ordinal - b.ordinal),
+    chunks: async (keys) =>
+      keys.flatMap((k) =>
+        chunks
+          .filter((r) => r.collection === k.collection && r.id === k.id)
+          .map(({ embedding: _e, ...r }) => {
+            const d = documents.get(docKey(r.collection, r.source));
+            return { ...r, document: d === undefined ? { meta: {} } : infoOf(d) };
+          }),
+      ),
+    range: async (c, s, from, to): Promise<readonly StoredChunk[]> => chunks.filter((r) => r.collection === c && r.source === s && r.ordinal >= from && r.ordinal <= to).sort((a, b) => a.ordinal - b.ordinal),
   };
 };
 

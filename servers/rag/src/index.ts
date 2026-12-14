@@ -21,12 +21,15 @@ const INSTRUCTIONS =
 const main = async (): Promise<void> => {
   const deps = buildDeps();
   await serve({ name: "rag", version: packageVersion(import.meta.url), ...packageIdentity(import.meta.url), instructions: INSTRUCTIONS, policy: POLICY, register: (server) => registerAll(server, deps) });
+  // Collections made before source kinds get theirs first, so the follower writes only to collections that have one.
+  const { follower, migration } = deps;
+  if (migration !== undefined) await migration.run();
   // Started once the server is serving, so the egress guard is in force for the notes server's host too.
-  const { follower } = deps;
   if (follower !== undefined) {
     follower.start();
     for (const signal of ["SIGTERM", "SIGINT"] as const)
       process.once(signal, () => {
+        migration?.stop();
         void follower.stop().finally(() => process.exit(0));
       });
   }

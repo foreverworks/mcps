@@ -3,8 +3,11 @@ import { callSignal, reportProgress, type FileSource } from "@foreverworks/mcp-k
 import { chunkId } from "../../domain/chunk.js";
 import { fail, inputError } from "../../domain/errors.js";
 import { importExtraction, parseImport, type ImportedDocument } from "../../domain/importChunks.js";
+import { sameDescription } from "../../domain/sources/document.js";
+import { FILE } from "../../domain/sources/file.js";
 import type { ChunkToStore, Deps, DocumentToStore } from "../ports.js";
-import { findCollection, refuseRemoteForLocalOnly } from "./collections.js";
+import { findCollection, kindOfCollection, refuseRemoteForLocalOnly } from "./collections.js";
+import { toStore } from "./indexing.js";
 
 /** How many entries each list in a reply shows; the counts always cover everything. */
 const LISTED = 25;
@@ -50,7 +53,7 @@ const chunksOf = (document: ImportedDocument) => {
  */
 const saveOne = async (deps: Deps, collection: string, extraction: string, document: ImportedDocument, force: boolean): Promise<Written> => {
   const chunks = chunksOf(document);
-  const stored: DocumentToStore = { source: document.source, sha256: document.sha256, size: document.size, kind: "import", pages: undefined, extraction };
+  const stored: DocumentToStore = { source: document.source, ...toStore(document.described), sha256: document.sha256, size: document.size, kind: "import", pages: undefined, extraction };
   let known = await deps.store.chunkIds(collection, document.source);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     // With force every chunk carries the file's vector, so the store overwrites the one it has.
@@ -67,7 +70,7 @@ const saveOne = async (deps: Deps, collection: string, extraction: string, docum
 const staleSources = async (deps: Deps, collection: string, prefix: string, present: ReadonlySet<string>): Promise<readonly string[]> => {
   const stale: string[] = [];
   for (let offset = 0; ; offset += PAGE) {
-    const { rows } = await deps.store.documents(collection, { prefix, limit: PAGE, offset });
+    const { rows } = await deps.store.documents(collection, { prefixes: [prefix], limit: PAGE, offset });
     stale.push(...rows.map((r) => r.source).filter((s) => !present.has(s)));
     if (rows.length < PAGE) return stale;
   }
@@ -80,18 +83,23 @@ const staleSources = async (deps: Deps, collection: string, prefix: string, pres
  * vectors from another model, or another pooling, would sit in the index and
  * never be found by a question embedded with the collection's own.
  *
- * Sources never start with "/", so an imported document cannot be a file
- * under a root: index_path neither re-reads nor prunes it, and remove_source
- * removes it by its source as written.
+ * Each line is described by the collection's kind (domain/sources), and the
+ * document is stored under the key that gives. A file collection is
+ * index_path's, and refuses imports. A document whose text is unchanged is
+ * confirmed, or has its description written anew when that changed, and a
+ * version of a kind with intervals first takes over the document a migration
+ * left under its bare reference, so its embeddings are kept.
  */
 export const importChunks = async (deps: Deps, args: ImportArgs) => {
   const started = deps.now().getTime();
   if (args.prune && args.prefix === undefined) return fail(inputError("prune needs prefix: the sources it may remove are those that start with it"));
   if (!args.prune && args.prefix !== undefined) return fail(inputError("prefix is only for prune: set prune to true, or leave prefix out"));
   if (args.prefix !== undefined && (args.prefix.length < MIN_PREFIX_CHARS || args.prefix.startsWith("/")))
-    return fail(inputError(`prefix must be at least ${MIN_PREFIX_CHARS} characters and must not start with /: it names imported sources such as https://example.org/doc, never files`));
+    return fail(inputError(`prefix must be at least ${MIN_PREFIX_CHARS} characters and must not start with /: it names imported sources such as url:https://example.org/doc, never files`));
   const collection = await findCollection(deps, args.collection);
   if (collection.snapshot) return fail(inputError("a snapshot is frozen; import into a regular collection"));
+  const kind = kindOfCollection(collection);
+  if (kind.name === FILE.name) return fail(inputError(`collection "${collection.name}" holds files, which index_path reads from their folder; import into a collection of another kind`));
   refuseRemoteForLocalOnly(deps, collection.name, collection.provider);
   if (args.model !== collection.model)
     return fail(inputError(`the vectors come from ${args.model}, and collection "${collection.name}" holds ${collection.model} vectors: only that model's own can be imported, as a question is embedded with it`));
@@ -100,13 +108,14 @@ export const importChunks = async (deps: Deps, args: ImportArgs) => {
     return fail({ kind: "mismatch", message: `collection "${collection.name}" records ${collection.dimension}-dimension vectors and the tables hold ${tables}` });
 
   const file = await deps.sources.read(args.file);
-  const parsed = parseImport(file.bytes, collection.dimension);
+  const parsed = parseImport(file.bytes, collection.dimension, kind);
   if (!parsed.ok) return fail(inputError(parsed.line === 0 ? parsed.message : `line ${parsed.line}: ${parsed.message}`));
 
   const extraction = importExtraction(collection.model);
   const documents = parsed.documents;
   const imported: Written[] = [];
   const unchanged: string[] = [];
+  const described: string[] = [];
   let stopped = false;
   for (const [i, document] of documents.entries()) {
     if (cancelled()) {
@@ -114,10 +123,17 @@ export const importChunks = async (deps: Deps, args: ImportArgs) => {
       break;
     }
     if (i % 100 === 0) reportProgress(i, documents.length, document.source);
+    if (kind.versioning === "intervals") await deps.store.adoptUnversioned(collection.name, document.described.ref, document.source);
     const existing = await deps.store.document(collection.name, document.source);
-    if (!args.force && existing !== undefined && existing.sha256 === document.sha256 && existing.extraction === extraction) unchanged.push(document.source);
-    else imported.push(await saveOne(deps, collection.name, extraction, document, args.force));
+    if (!args.force && existing !== undefined && existing.sha256 === document.sha256 && existing.extraction === extraction) {
+      if (sameDescription(existing, document.described)) unchanged.push(document.source);
+      else {
+        await deps.store.describeDocument(collection.name, document.source, toStore(document.described));
+        described.push(document.source);
+      }
+    } else imported.push(await saveOne(deps, collection.name, extraction, document, args.force));
   }
+  for (let i = 0; i < unchanged.length; i += PAGE) await deps.store.verifyDocuments(collection.name, unchanged.slice(i, i + PAGE));
 
   // Cancelled during the last document: it was saved, but a prune would go on past the client's stop.
   if (cancelled()) stopped = true;
@@ -135,6 +151,7 @@ export const importChunks = async (deps: Deps, args: ImportArgs) => {
     documents: documents.length,
     imported: imported.length,
     unchanged: unchanged.length,
+    ...(described.length > 0 ? { described: described.length } : {}),
     added: sum((w) => w.added),
     kept: sum((w) => w.kept),
     removed: sum((w) => w.removed),
@@ -144,6 +161,7 @@ export const importChunks = async (deps: Deps, args: ImportArgs) => {
     ...(stopped ? { cancelled: true } : {}),
     ...(imported.length > 0 ? { imported_sources: imported.slice(0, LISTED) } : {}),
     ...(unchanged.length > 0 ? { unchanged_sources: unchanged.slice(0, LISTED) } : {}),
+    ...(described.length > 0 ? { described_sources: described.slice(0, LISTED) } : {}),
     ...(pruned.length > 0 ? { pruned_sources: pruned.slice(0, LISTED) } : {}),
   };
 };

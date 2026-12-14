@@ -12,10 +12,31 @@ import { SUPPORTED_EXTENSIONS } from "../domain/kinds.js";
 import { CLOUDFLARE_RERANK_MODELS, MIN_PROBE_COSINE, PROVIDERS } from "../domain/provider.js";
 import { MAX_IMPORT_DOCUMENTS, NORM_RANGE } from "../domain/importChunks.js";
 import { SAMPLE_CHUNKS } from "../domain/similar.js";
+import { asDate } from "../domain/sources/document.js";
+import { SOURCE_KIND_NAMES, SOURCE_KINDS } from "../domain/sources/index.js";
 import { handled } from "./envelope.js";
 import { fileArg, fileSourceOf } from "./fileArg.js";
 
 const collection = z.string().trim().min(1).max(63).describe("A collection's name, as list_collections shows it.");
+
+/** The kinds, each with its reference's form, as the tool descriptions list them. */
+const KINDS = SOURCE_KINDS.map((k) => `${k.name} (${k.reference})`).join(", ");
+
+const where = z
+  .record(z.string(), z.unknown())
+  .optional()
+  .describe(
+    'Only documents whose metadata meet every condition: {"<field>": value} for equality, {"<field>": {"in": [values]}}, {"<field>": {"gte": x, "lt": y}} ' +
+      '(also gt and lte) for int, date and datetime fields, {"<field>": {"contains": text}} for list fields. Each field must be declared by the kind of ' +
+      "every collection read (list_collections shows the fields); dates are YYYY-MM-DD, instants ISO 8601 with their zone.",
+  );
+
+const asOf = z
+  .string()
+  .trim()
+  .refine((d) => asDate(d) !== undefined, "a day as YYYY-MM-DD")
+  .optional()
+  .describe("For collections whose kind keeps versions in intervals (legislatie): read the version in force on this day, YYYY-MM-DD. Default: today. Other kinds ignore it.");
 
 /** What a search without enough `also` phrasings is told: what to send, with an example to copy the shape of. */
 export const ALSO_HOW =
@@ -26,7 +47,7 @@ export const ALSO_HOW =
 
 /** The whole tool surface. */
 export const registerAll = (server: McpServer, deps: Deps): void => {
-  const where = deps.sources.roots.length === 0 ? "no folder is configured yet (health says so)" : `under ${deps.sources.roots.join(" or ")}`;
+  const roots = deps.sources.roots.length === 0 ? "no folder is configured yet (health says so)" : `under ${deps.sources.roots.join(" or ")}`;
 
   server.registerTool(
     "health",
@@ -39,7 +60,9 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "text extractors found on PATH (pdftotext, ocrmypdf, tesseract with its languages, pandoc), plus the folders it may index from, the " +
         "local-only collections (searched and indexed on this machine only), and whether each remote embedding provider is configured " +
         "(read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, " +
-        "when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. Run this before concluding the server is broken.",
+        "when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. `sources` gives each collection's kind of " +
+        "source, its documents no feeder has confirmed since a migration and the oldest confirmation (a problem when older than the kind allows); a collection " +
+        "with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. Run this before concluding the server is broken.",
       inputSchema: {},
     },
     handled(() => checkHealth(deps)),
@@ -50,8 +73,9 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     {
       title: "List collections",
       description:
-        "Every collection with its description, the embedding model it was built with, where its chunks are embedded (provider and that provider's " +
-        "model), what a remote provider has cost it (tokens, neurons), and how many documents and chunks it holds.",
+        "Every collection with its description, its source_kind and that kind's reference form, versions and metadata fields (what search's where " +
+        "can filter), the embedding model it was built with, where its chunks are embedded (provider and that provider's " +
+        "model), what a remote provider has cost it (tokens, neurons), and how many documents and chunks it holds. A collection made before kinds shows legacy.",
       inputSchema: {},
     },
     handled(() => listCollections(deps)),
@@ -62,7 +86,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     {
       title: "Create a collection",
       description:
-        "Make a named collection to index documents into, embedded by one of the server's embedding models (embedding_model, the default unless " +
+        `Make a named collection of one kind of source (source_kind: ${KINDS}), to index documents into, embedded by one of the server's embedding models (embedding_model, the default unless ` +
         "named); it records that model's revision and dimension, and only that model can search or grow it later. Creating one that exists with " +
         "the same description is a no-op, except that a collection made before each had a vector index of its own gets it built (minutes for a " +
         "large one; search and indexing go on meanwhile). The first collection also creates the tables. " +
@@ -73,6 +97,12 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with.",
       inputSchema: {
         name: z.string().trim().describe("Lowercase letters, digits, - and _, at most 63 characters."),
+        source_kind: z
+          .enum(SOURCE_KIND_NAMES)
+          .describe(
+            "The kind of source it holds, which decides each document's reference, version and metadata: file for files index_path reads from a folder, " +
+              "the others for documents that describe themselves (a markdown file's rag frontmatter for index_path, each line for import_chunks). A collection keeps its kind.",
+          ),
         description: z.string().max(500).optional().describe("What the collection holds, for whoever lists it later."),
         embedding_model: z
           .string()
@@ -87,7 +117,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe("Where indexing embeds this collection's chunks. Default: local for a new collection (the remote service on a server with no local embed endpoint), unchanged for an existing one."),
       },
     },
-    handled((a) => createCollection(deps, { name: a.name, description: a.description, provider: a.embedding_provider, embeddingModel: a.embedding_model })),
+    handled((a) => createCollection(deps, { name: a.name, sourceKind: a.source_kind, description: a.description, provider: a.embedding_provider, embeddingModel: a.embedding_model })),
   );
 
   server.registerTool(
@@ -115,15 +145,18 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     {
       title: "Index a file or folder",
       description:
-        `Index one file or every file of a folder (${where}) into a collection. Reads ${SUPPORTED_EXTENSIONS.join(", ")}; ` +
+        `Index one file or every file of a folder (${roots}) into a collection. Reads ${SUPPORTED_EXTENSIONS.join(", ")}; ` +
         "PDF pages without a text layer and images are OCRed in the given language. Text is cut into chunks of about 1200 characters that never cross " +
         "a page or a heading, each with a stable id and its location; only chunks not stored already are embedded, and a file whose sha256 is " +
         "unchanged (and was read the same way) is passed over, so running it again only redoes what changed. Links are never followed. One file's failure is reported and the " +
         "rest go on. Chunks are embedded where the collection says (create_collection's embedding_provider); the reply says how many requests and texts, " +
-        "and for a remote provider the tokens and neurons it reported. Slow when local: about 1-2 chunks of that size per second on a CPU, and OCR a few seconds per page.",
+        "and for a remote provider the tokens and neurons it reported. Slow when local: about 1-2 chunks of that size per second on a CPU, and OCR a few seconds per page. " +
+        "In a file collection each file is a document under file:<path>. A collection of another kind reads markdown files only, each describing its document in " +
+        "YAML frontmatter under the key rag (ref, version, meta, and valid_from and valid_to for a kind with intervals), which is checked against the kind and not indexed; " +
+        "a file without a valid one is refused and named. A file whose text is unchanged and whose description changed only has its description written (described).",
       inputSchema: {
         collection,
-        path: z.string().trim().min(1).describe(`A file or folder ${where}; a relative path is taken from the first. Links are refused.`),
+        path: z.string().trim().min(1).describe(`A file or folder ${roots}; a relative path is taken from the first. Links are refused.`),
         recursive: z.boolean().default(true).describe("Also index the folders inside a folder."),
         language: z
           .string()
@@ -153,14 +186,15 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       title: "Import chunks with their embeddings",
       description:
         "Store text chunks together with embeddings computed elsewhere, so nothing is embedded here: for a dataset published with its vectors, " +
-        "where index_path would embed every text again. The file is JSONL (UTF-8), one document per line: " +
-        '{"source": "https://example.org/doc#part-2", "sha256": "<hex>" (optional), "chunks": [{"location": "Part 2", "body": "the text", ' +
+        "where index_path would embed every text again. The file is JSONL (UTF-8), one document per line, described by the collection's kind: " +
+        '{"ref": "<kind>:<identity>", "version": "<the kind\'s version>", "meta": {fields}, "valid_from" and "valid_to" (YYYY-MM-DD, for a kind with intervals), ' +
+        '"source" (optional: the document\'s key, ref or ref@version), "sha256": "<hex>" (optional), "chunks": [{"location": "Part 2", "body": "the text", ' +
         '"vector": "<base64 of the vector as little-endian float32>"} or {"location", "body", "embedding": [numbers]}]}. ' +
-        `A source is a name that never starts with / (a path under a folder is index_path's), once per file; a chunk has some text and a vector of exactly the collection's dimension, all finite and normalised (L2 norm ${NORM_RANGE.min} to ${NORM_RANGE.max}). ` +
+        `Each document once per file, versions of one reference never overlapping; a file collection is index_path's and refuses imports. A chunk has some text and a vector of exactly the collection's dimension, all finite and normalised (L2 norm ${NORM_RANGE.min} to ${NORM_RANGE.max}). ` +
         `Every line is checked before anything is written, at most ${MAX_IMPORT_DOCUMENTS} documents, and the first line that is wrong is named. ` +
         "model must equal the collection's model exactly, as list_collections shows it (the model's name and revision): a search embeds the question with the collection's own query model, " +
         "so imported vectors must come from that same model, with the same pooling and normalisation, or they are never found. A document whose sha256 is unchanged is passed over " +
-        "(without one, it is the hash of its chunks' locations and texts), and a changed one keeps the vectors of the chunks whose text and place did not change. " +
+        "(without one, it is the hash of its chunks' locations and texts), or only has its description written when that changed, and a changed one keeps the vectors of the chunks whose text and place did not change. " +
         "force rewrites every document and every vector of the file, for vectors made again under the same model name. prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. " +
         "search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source exactly as written. No embedding provider is used and nothing is spent.",
       inputSchema: {
@@ -175,7 +209,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .min(MIN_PREFIX_CHARS)
           .max(500)
           .optional()
-          .describe(`For prune: the sources it may remove start with this (at least ${MIN_PREFIX_CHARS} characters, never starting with /, e.g. https://example.org/docs/). Sources outside it are never touched.`),
+          .describe(`For prune: the document keys it may remove start with this (at least ${MIN_PREFIX_CHARS} characters, never starting with /, e.g. legislatie:12345/). Keys outside it are never touched.`),
       },
     },
     handled((a) => importChunks(deps, { collection: a.collection, file: fileSourceOf(a.file), model: a.model, force: a.force, prune: a.prune, prefix: a.prefix })),
@@ -185,14 +219,14 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     "remove_source",
     {
       title: "Remove a source",
-      description: "Remove one indexed file, or every indexed file under a folder, from a collection's index; or one imported document (import_chunks) by its source exactly as written, which removes that source only. The files themselves are not touched.",
+      description: "Remove one indexed file, or every document indexed from files under a folder, from a collection's index; or one document by its key (source) exactly as list_sources shows it, which removes that one only. The files themselves are not touched.",
       inputSchema: {
         collection,
         path: z
           .string()
           .trim()
           .min(1)
-          .describe("The absolute path as list_sources shows it, or a folder above several; an imported document's source exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."),
+          .describe("The absolute path of a file it was read from (list_sources shows it as origin), or a folder above several; or a document's key (source) exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."),
       },
     },
     handled((a) => removeSource(deps, a)),
@@ -202,15 +236,19 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     "list_sources",
     {
       title: "List indexed sources",
-      description: "The files indexed in a collection: path, sha256, size, kind, pages, chunks and when, in path order, a page at a time.",
+      description:
+        "The documents of a collection, in key order, a page at a time: each one's key (source), reference, kind, version, metadata, validity, where its original is, " +
+        "the file it was read from (origin), sha256, size, format, pages, chunks, when it was indexed and when a feeder last confirmed it (verified).",
       inputSchema: {
         collection,
-        prefix: z.string().optional().describe("Only sources whose path starts with this; end a folder with /."),
+        prefix: z.string().optional().describe("Only documents whose key starts with this (notes:main/projects/); a path (/srv/docs/) also matches the files read from under it. End a folder with /."),
+        where,
+        as_of: asOf.describe("For a kind with intervals: only the versions in force on this day, YYYY-MM-DD. Default: every version."),
         limit: z.number().int().min(1).max(500).default(100),
         offset: z.number().int().min(0).default(0),
       },
     },
-    handled((a) => listSources(deps, a)),
+    handled((a) => listSources(deps, { collection: a.collection, prefix: a.prefix, where: a.where, asOf: a.as_of, limit: a.limit, offset: a.offset })),
   );
 
   server.registerTool(
@@ -222,7 +260,10 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "differently). Hybrid: the nearest chunks by embedding and the full-text matches of any of its words (accents ignored), fused by " +
         "reciprocal rank; then the reranker reads the best candidates against the question and decides the order. Collections built with " +
         "different embedding models are each searched with their own, the question embedded once per model. Each result has its " +
-        "collection, chunk id, source path, location (page or heading), text and scores. expand reads around a hit, read_document the whole " +
+        "collection, chunk id, source (the document's key), its ref, source_kind, version, meta, valid_from and valid_to when set, original (where to read " +
+        "the original: a url, or a server, tool and arguments), location (page or heading), text and scores. where narrows to documents whose metadata " +
+        "meet conditions, as_of picks the version in force on a day for kinds with intervals (today by default), and prefer_recent moves newer documents " +
+        "up a little after the reranker. expand reads around a hit, read_document the whole " +
         "document. Query inference can use Cloudflare with local fallback when configured; inference reports the provider and a safe fallback reason. " +
         "Every search needs `also`: write three other phrasings of the question before you call. A question in everyday words often misses " +
         "the passage that says the same thing in the documents' own terms, and those phrasings are what find it.",
@@ -239,7 +280,13 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
               "the query, the candidates merged, and the reranker reads them against the query. Phrase the question, never guess its answer.",
           ),
         collections: z.array(collection).max(50).optional().describe("Where to search. Default: every regular collection, excluding snapshots, local-only collections and collections searched only when named (health lists both); name a collection to search it. A scope that holds a local-only collection is always searched with local inference, whatever local_inference, inference_timeout_ms and reranker_model say, and the reply lists those under local_only."),
-        source_prefix: z.string().optional().describe("Only sources whose path starts with this; end a folder with /."),
+        source_prefix: z.string().optional().describe("Only documents whose key starts with this (notes:main/projects/); a path (/srv/docs/) also matches the files read from under it. End a folder with /."),
+        where,
+        as_of: asOf,
+        prefer_recent: z
+          .boolean()
+          .default(false)
+          .describe("Move newer documents up a little, by the date their kind keeps (a note's or issue's last change, a consolidation's date), after the reranker: a clearly better passage keeps its place."),
         limit: z.number().int().min(1).max(50).default(5).describe("Results returned."),
         candidates: z.number().int().min(1).max(50).default(20).describe("Fused candidates the reranker reads; more finds more and costs time."),
         rerank: z.boolean().default(true).describe("false returns the fused order, without the reranker: fast, less precise."),
@@ -250,7 +297,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       },
     },
     handled((a) =>
-      search(a.local_inference ? { ...deps, inference: undefined } : a.inference_timeout_ms === undefined && a.reranker_model === undefined ? deps : { ...deps, inference: deps.inferenceForOptions?.({ timeoutMs: a.inference_timeout_ms, rerankModel: a.reranker_model }) ?? deps.inference }, { query: a.query, also: a.also, collections: a.collections, sourcePrefix: a.source_prefix, limit: a.limit, candidates: a.candidates, rerank: a.rerank, maxChars: a.max_chars }),
+      search(a.local_inference ? { ...deps, inference: undefined } : a.inference_timeout_ms === undefined && a.reranker_model === undefined ? deps : { ...deps, inference: deps.inferenceForOptions?.({ timeoutMs: a.inference_timeout_ms, rerankModel: a.reranker_model }) ?? deps.inference }, { query: a.query, also: a.also, collections: a.collections, sourcePrefix: a.source_prefix, where: a.where, asOf: a.as_of, preferRecent: a.prefer_recent, limit: a.limit, candidates: a.candidates, rerank: a.rerank, maxChars: a.max_chars }),
     ),
   );
 
@@ -258,7 +305,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     "expand",
     {
       title: "Read around a hit",
-      description: "The chunks just before and after a search result in its document, in order, the hit marked: the context a passage needs.",
+      description: "The chunks just before and after a search result in its document, in order, the hit marked: the context a passage needs, with what the document is (ref, kind, version, meta, original).",
       inputSchema: {
         collection,
         id: z.string().trim().min(1).describe("The chunk id from search."),
@@ -281,7 +328,9 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         `A document of more than ${SAMPLE_CHUNKS} chunks, the named one or a result, is compared by ${SAMPLE_CHUNKS} spread evenly through it, and the reply says which (sampled).`,
       inputSchema: {
         collection,
-        source: z.string().trim().min(1).describe("The document to compare the others with: its source exactly as list_sources and search show it."),
+        source: z.string().trim().min(1).describe("The document to compare the others with: its source (key) exactly as list_sources and search show it; a file's absolute path finds the document read from that file."),
+        where: where.describe("Only found documents whose metadata meet every condition, as search takes them."),
+        as_of: asOf,
         limit: z.number().int().min(1).max(50).default(10).describe("Documents returned."),
         min_score: z.number().min(0).max(1).default(0).describe("Leave out documents scoring below this. The default 0 keeps every candidate except the rare one with a negative score."),
         candidates: z
@@ -294,17 +343,17 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       },
       annotations: { openWorldHint: false },
     },
-    handled((a) => similar(deps, { collection: a.collection, source: a.source, limit: a.limit, minScore: a.min_score, candidates: a.candidates })),
+    handled((a) => similar(deps, { collection: a.collection, source: a.source, limit: a.limit, minScore: a.min_score, candidates: a.candidates, where: a.where, asOf: a.as_of })),
   );
 
   server.registerTool(
     "read_document",
     {
       title: "Read an indexed document",
-      description: "A document's text as indexed, chunk by chunk with each one's location, up to max_chars per call; next_from continues.",
+      description: "A document's text as indexed, chunk by chunk with each one's location, up to max_chars per call, with what the document is (ref, kind, version, meta, original); next_from continues.",
       inputSchema: {
         collection,
-        source: z.string().trim().min(1).describe("The source path, as search or list_sources shows it."),
+        source: z.string().trim().min(1).describe("The document's key (source), as search or list_sources shows it; a file's absolute path finds the document read from that file."),
         from: z.number().int().min(0).default(0).describe("The first chunk's ordinal."),
         max_chars: z.number().int().min(500).max(100_000).default(20_000),
       },

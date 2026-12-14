@@ -133,14 +133,14 @@ export const fakeNotesServer = () => {
       control.gets.push(`${layer}/${path}`);
       if (control.failGet) throw new Error("the notes server answered 503");
       const note = notes.get(key(layer, path));
-      return note === undefined ? { found: false } : { found: true, archived: note.archived, content: note.content, sha256: await sha256(note.content), version: note.version };
+      return note === undefined ? { found: false } : { found: true, archived: note.archived, content: note.content, sha256: await sha256(note.content), version: note.version, updatedAt: new Date(Date.UTC(2026, 0, 1) + note.seq * 1000).toISOString() };
     },
     list: async (layer, { prefix, since }): Promise<NotePage> => {
       control.lists += 1;
       if (control.failList) throw new Error("the notes server answered 503");
       const live = [...notes].filter(([k, n]) => k.startsWith(`${layer}\u0000${prefix}`) && !n.archived && n.seq > since).sort((a, b) => a[1].seq - b[1].seq);
       const page = live.slice(0, control.pageSize);
-      const items = await Promise.all(page.map(async ([k, n]) => ({ path: k.slice(layer.length + 1), sha256: await sha256(n.content) })));
+      const items = await Promise.all(page.map(async ([k, n]) => ({ path: k.slice(layer.length + 1), sha256: await sha256(n.content), version: n.version })));
       // The answer is read before the wait, as a slow server's would be: what it says is what the notes were when it was asked.
       await control.listGate;
       return { items, nextCursor: page.at(-1)?.[1].seq ?? since, hasMore: live.length > page.length };

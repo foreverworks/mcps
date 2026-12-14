@@ -6,6 +6,9 @@ import type { InputFiles } from "@foreverworks/mcp-kit";
 
 import type { Chunk, Section } from "../domain/chunk.js";
 import type { Kind } from "../domain/kinds.js";
+import type { Meta } from "../domain/sources/kind.js";
+import type { Rekeyed } from "../domain/sources/migration.js";
+import type { DocumentFilter } from "../domain/sources/where.js";
 import type { Provider, ProbeResult, RemoteProvider, Usage } from "../domain/provider.js";
 import type { Compared } from "../domain/similar.js";
 
@@ -147,6 +150,8 @@ export type CollectionInfo = {
   readonly snapshot?: true;
   readonly name: string;
   readonly description: string;
+  /** The kind of source it holds (domain/sources); null for a collection made before kinds, until it is migrated. */
+  readonly source_kind: string | null;
   /** The model that embedded it, as its local endpoint names it (model@revision), and its dimension: every question is embedded with it. */
   readonly model: string;
   readonly dimension: number;
@@ -166,7 +171,19 @@ export type ProviderSetting = { readonly provider: Provider; readonly provider_m
 
 export type CollectionRow = CollectionInfo & { readonly documents: number; readonly chunks: number };
 
-export type DocumentRow = {
+/** What a document is, beside its text: its kind's description of it (domain/sources/document.ts). */
+export type DocumentInfo = {
+  readonly source_kind?: string | undefined;
+  readonly ref?: string | undefined;
+  /** Absent for a document migrated from before kinds until its feeder describes it. */
+  readonly version?: string | undefined;
+  readonly meta: Meta;
+  readonly valid_from?: string | undefined;
+  readonly valid_to?: string | undefined;
+};
+
+export type DocumentRow = DocumentInfo & {
+  /** The document's key: its reference, or `<ref>@<version>` for a kind with intervals (a path or name, before kinds). */
   readonly source: string;
   readonly sha256: string;
   readonly size: number;
@@ -176,9 +193,40 @@ export type DocumentRow = {
   readonly extraction: string;
   readonly chunks: number;
   readonly indexed: string;
+  /** When a feeder last confirmed it against its source; absent when none has since it was migrated. */
+  readonly verified?: string | undefined;
+  /** The file it was read from, when index_path read it: what prune and remove_source match. */
+  readonly origin?: string | undefined;
 };
 
-export type DocumentToStore = Omit<DocumentRow, "chunks" | "indexed">;
+export type DocumentToStore = Omit<DocumentRow, "chunks" | "indexed" | "verified" | "source_kind" | "ref" | "version"> & {
+  readonly source_kind: string;
+  readonly ref: string;
+  readonly version: string;
+};
+
+/** A stored document's description, written anew when only it changed: the text and its chunks stay. */
+export type DescriptionToStore = Pick<DocumentToStore, "source_kind" | "ref" | "version" | "meta" | "valid_from" | "valid_to" | "origin">;
+
+/** What migrating a legacy collection did, or why it did nothing. */
+export type MigrationOutcome =
+  | { readonly status: "migrated"; readonly documents: number; readonly chunks: number }
+  | { readonly status: "already"; readonly source_kind: string }
+  | { readonly status: "missing" }
+  | { readonly status: "refused"; readonly error: string; readonly unmapped?: number };
+
+/** A collection's documents as feeders have confirmed them, for health. */
+export type Verification = {
+  readonly name: string;
+  /** A frozen copy: nothing confirms it again, and health does not expect anything to. */
+  readonly snapshot?: true;
+  readonly source_kind: string | null;
+  readonly documents: number;
+  /** Documents in force (an interval kind's past versions aside) that no feeder has confirmed since they were migrated. */
+  readonly never_verified: number;
+  /** The oldest confirmation among the documents in force that have one. */
+  readonly oldest_verified?: string | undefined;
+};
 
 /**
  * What a save did, or, when chunks it was told to keep were gone by the time
@@ -191,12 +239,19 @@ export type SaveResult =
 
 export type StoredChunk = Chunk & { readonly collection: string; readonly source: string };
 
+/** A chunk with what its document is, as search shows it. */
+export type ChunkWithDocument = StoredChunk & { readonly document: DocumentInfo };
+
 /** A chunk to write: its embedding only when it is new, an existing one keeps the one it has. */
 export type ChunkToStore = Chunk & { readonly embedding?: readonly number[] | undefined };
 
 export type Hit = { readonly collection: string; readonly id: string; readonly value: number };
 
-export type SearchScope = { readonly collections: readonly string[]; readonly sourcePrefix?: string | undefined };
+/**
+ * What a search reads: some collections, the sources starting with one of the prefixes when there are any, and
+ * the documents a filter lets through when there is one. Without a filter the store reads chunks alone.
+ */
+export type SearchScope = { readonly collections: readonly string[]; readonly sourcePrefixes?: readonly string[] | undefined; readonly filter?: DocumentFilter | undefined };
 
 /** Which document to compare with the others of its collection, and how widely to look for them. */
 export type SimilarScope = {
@@ -237,7 +292,7 @@ export type Store = {
   /** The collections as recorded, without the counts: what a call checks before it works on one. */
   readonly collectionInfos: () => Promise<readonly CollectionInfo[]>;
   /** Records a collection and makes its own (empty) vector index; false when one by that name exists. */
-  readonly createCollection: (row: { readonly name: string; readonly description: string; readonly model: string; readonly dimension: number } & ProviderSetting) => Promise<boolean>;
+  readonly createCollection: (row: { readonly name: string; readonly description: string; readonly source_kind: string; readonly model: string; readonly dimension: number } & ProviderSetting) => Promise<boolean>;
   /**
    * Builds the vector index of a collection made before each had its own, which takes minutes for a large
    * one, and then drops the index all collections shared once none relies on it. Whether it built one.
@@ -251,9 +306,36 @@ export type Store = {
   readonly dropCollection: (name: string) => Promise<{ readonly documents: number; readonly chunks: number } | undefined>;
   readonly document: (collection: string, source: string) => Promise<DocumentRow | undefined>;
   readonly chunkIds: (collection: string, source: string) => Promise<ReadonlySet<string>>;
-  /** Writes a document and its chunks in one transaction under the document's lock: chunks it no longer has are removed. */
+  /**
+   * Writes a document and its chunks in one transaction under the document's lock: chunks it no longer has are
+   * removed, and it counts as confirmed now. A version with an interval that overlaps another stored version
+   * of its reference is refused.
+   */
   readonly saveDocument: (collection: string, document: DocumentToStore, chunks: readonly ChunkToStore[]) => Promise<SaveResult>;
-  /** Removes the sources equal to the path or under it as a folder; how many documents went. */
+  /** Writes a stored document's description anew and confirms it, its text and chunks unchanged; false when it is not stored. */
+  readonly describeDocument: (collection: string, source: string, description: DescriptionToStore) => Promise<boolean>;
+  /** Records that feeders confirmed these documents unchanged now. */
+  readonly verifyDocuments: (collection: string, sources: readonly string[]) => Promise<void>;
+  /**
+   * Gives a document migrated from before kinds, stored under its bare reference with no version, the key of a
+   * version of that reference, its chunk ids made again for that key and its embeddings kept: so the first
+   * version a feeder writes reuses what was there. Whether there was one.
+   */
+  readonly adoptUnversioned: (collection: string, ref: string, key: string) => Promise<boolean>;
+  /**
+   * Gives a collection made before kinds its kind, in one transaction: every source renamed as `rekey` says,
+   * each chunk id made again with `chunkId` for its new key, the embeddings kept. Refused, changing nothing,
+   * when `rekey` cannot name a source or two sources get one name. Once no collection is left without a kind,
+   * the kind and reference columns become required.
+   */
+  readonly migrateCollection: (
+    name: string,
+    sourceKind: string,
+    rekey: (source: string) => { readonly ok: true; readonly value: Rekeyed } | { readonly ok: false; readonly error: string },
+  ) => Promise<MigrationOutcome>;
+  /** Per collection, what feeders have confirmed. */
+  readonly verification: () => Promise<readonly Verification[]>;
+  /** Removes the documents read from the path or from under it as a folder (or, before kinds, stored under it); how many went. */
   readonly removeSources: (collection: string, path: string) => Promise<number>;
   /** Removes exactly these sources, nothing under them; how many documents went. */
   readonly removeDocuments: (collection: string, sources: readonly string[]) => Promise<number>;
@@ -263,7 +345,12 @@ export type Store = {
    * starts with a dot are left alone, since a folder walk never lists them.
    */
   readonly prune: (collection: string, folder: string, options: { readonly present: ReadonlySet<string>; readonly recursive: boolean }) => Promise<number>;
-  readonly documents: (collection: string, options: { readonly prefix?: string | undefined; readonly limit: number; readonly offset: number }) => Promise<{ readonly total: number; readonly rows: readonly DocumentRow[] }>;
+  readonly documents: (
+    collection: string,
+    options: { readonly prefixes?: readonly string[] | undefined; readonly filter?: DocumentFilter | undefined; readonly limit: number; readonly offset: number },
+  ) => Promise<{ readonly total: number; readonly rows: readonly DocumentRow[] }>;
+  /** What these documents of a collection are; a source not stored is left out. */
+  readonly documentInfos: (collection: string, sources: readonly string[]) => Promise<ReadonlyMap<string, DocumentInfo>>;
   /** The last change a followed feed sent that was handled (app/follow), kept per feed address and layer; undefined when there is none. Makes its own table. */
   readonly followCursor: (feed: string, layer: string) => Promise<number | undefined>;
   /** Keeps a feed's cursor; one that is not past the kept one changes nothing, so a late write never moves it back. */
@@ -280,7 +367,7 @@ export type Store = {
   readonly similar: (scope: SimilarScope) => Promise<SimilarFound>;
   /** Full-text matches of any word of the query; value is the rank. */
   readonly matching: (scope: SearchScope, query: string, limit: number) => Promise<readonly Hit[]>;
-  readonly chunks: (keys: readonly { readonly collection: string; readonly id: string }[]) => Promise<readonly StoredChunk[]>;
+  readonly chunks: (keys: readonly { readonly collection: string; readonly id: string }[]) => Promise<readonly ChunkWithDocument[]>;
   /** The chunks of one document from ordinal `from` to `to` inclusive, in order. */
   readonly range: (collection: string, source: string, from: number, to: number) => Promise<readonly StoredChunk[]>;
 };
@@ -304,7 +391,8 @@ export type FollowStatus = {
     readonly prefix: string;
     readonly recursive: boolean;
     readonly collection: string;
-    readonly source_root: string;
+    /** The source_root the configuration still names, which nothing uses: a note's source is notes:<layer>/<path>. */
+    readonly source_root_ignored?: string;
     /** Whether the layer's change feed is open now. */
     readonly connected: boolean;
     /** The last change handled, which a restart resumes after; absent before the first. */
@@ -339,7 +427,31 @@ export type Follower = {
   readonly status: () => FollowStatus;
 };
 
+/** What the source migration plan (RAG_SOURCE_MIGRATION_FILE) did at start, per entry, for health. */
+export type MigrationStatus = {
+  readonly file: string;
+  /** Until every entry has been tried. */
+  readonly running: boolean;
+  readonly entries: readonly ({ readonly collection: string; readonly source_kind: string; readonly rule: string } & (
+    | { readonly status: "pending" }
+    | { readonly status: "migrated"; readonly documents: number; readonly chunks: number; readonly at: string }
+    | { readonly status: "already"; readonly at: string }
+    | { readonly status: "missing"; readonly at: string }
+    | { readonly status: "failed"; readonly error: string; readonly at: string; readonly retry_at?: string }
+  ))[];
+};
+
+/** The part of the server that applies the source migration plan (app/migration.ts): run once it is serving, before the follower starts. */
+export type SourceMigration = {
+  /** Tries every entry once; an entry the database failed is tried again later, in the background. */
+  readonly run: () => Promise<void>;
+  readonly stop: () => void;
+  readonly status: () => MigrationStatus;
+};
+
 export type Deps = {
+  /** Present only when RAG_SOURCE_MIGRATION_FILE names a plan. */
+  readonly migration?: SourceMigration | undefined;
   /** Present only when RAG_FOLLOW_FILE names a configuration. */
   readonly follower?: Follower | undefined;
   readonly inference?: QueryInference | undefined;

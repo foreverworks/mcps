@@ -2,13 +2,25 @@
   {
     "name": "create_collection",
     "title": "Create a collection",
-    "description": "Make a named collection to index documents into, embedded by one of the server's embedding models (embedding_model, the default unless named); it records that model's revision and dimension, and only that model can search or grow it later. Creating one that exists with the same description is a no-op, except that a collection made before each had a vector index of its own gets it built (minutes for a large one; search and indexing go on meanwhile). The first collection also creates the tables. embedding_provider says where its chunks are embedded when indexed: local (the server's own embed endpoint, the default) or a remote service running the same model, which is faster for a large corpus and sends the documents' text there. A remote provider is accepted only after it embeds probe texts as the local endpoint does (cosine at least 0.999). Naming another provider for an existing collection moves it there, with the same probe; chunks already embedded stay, as both providers' vectors are alike. A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with.",
+    "description": "Make a named collection of one kind of source (source_kind: file (file:<absolute path>), notes (notes:<layer>/<path>), github-issue (github-issue:<owner>/<repo>#<number>), legislatie (legislatie:<act>/<unit>), onrc (onrc:<entity>/<operation>), url (url:<https URL>)), to index documents into, embedded by one of the server's embedding models (embedding_model, the default unless named); it records that model's revision and dimension, and only that model can search or grow it later. Creating one that exists with the same description is a no-op, except that a collection made before each had a vector index of its own gets it built (minutes for a large one; search and indexing go on meanwhile). The first collection also creates the tables. embedding_provider says where its chunks are embedded when indexed: local (the server's own embed endpoint, the default) or a remote service running the same model, which is faster for a large corpus and sends the documents' text there. A remote provider is accepted only after it embeds probe texts as the local endpoint does (cosine at least 0.999). Naming another provider for an existing collection moves it there, with the same probe; chunks already embedded stay, as both providers' vectors are alike. A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
           "description": "Lowercase letters, digits, - and _, at most 63 characters."
+        },
+        "source_kind": {
+          "type": "string",
+          "enum": [
+            "file",
+            "notes",
+            "github-issue",
+            "legislatie",
+            "onrc",
+            "url"
+          ],
+          "description": "The kind of source it holds, which decides each document's reference, version and metadata: file for files index_path reads from a folder, the others for documents that describe themselves (a markdown file's rag frontmatter for index_path, each line for import_chunks). A collection keeps its kind."
         },
         "description": {
           "description": "What the collection holds, for whoever lists it later.",
@@ -31,7 +43,8 @@
         }
       },
       "required": [
-        "name"
+        "name",
+        "source_kind"
       ],
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false
@@ -82,7 +95,7 @@
   {
     "name": "expand",
     "title": "Read around a hit",
-    "description": "The chunks just before and after a search result in its document, in order, the hit marked: the context a passage needs.",
+    "description": "The chunks just before and after a search result in its document, in order, the hit marked: the context a passage needs, with what the document is (ref, kind, version, meta, original).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -131,7 +144,7 @@
   {
     "name": "health",
     "title": "Health",
-    "description": "Whether search and indexing can work: the database (its vector and unaccent extensions, the tables and their vector dimension, how many collections, and any without a vector index of its own), each embedding model by name with its endpoint's model, revision and dimension, the prompt its questions get and its counterpart at each remote provider (the first is the default), the rerank endpoint (model), and the text extractors found on PATH (pdftotext, ocrmypdf, tesseract with its languages, pandoc), plus the folders it may index from, the local-only collections (searched and indexed on this machine only), and whether each remote embedding provider is configured (read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. Run this before concluding the server is broken.",
+    "description": "Whether search and indexing can work: the database (its vector and unaccent extensions, the tables and their vector dimension, how many collections, and any without a vector index of its own), each embedding model by name with its endpoint's model, revision and dimension, the prompt its questions get and its counterpart at each remote provider (the first is the default), the rerank endpoint (model), and the text extractors found on PATH (pdftotext, ocrmypdf, tesseract with its languages, pandoc), plus the folders it may index from, the local-only collections (searched and indexed on this machine only), and whether each remote embedding provider is configured (read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. `sources` gives each collection's kind of source, its documents no feeder has confirmed since a migration and the oldest confirmation (a problem when older than the kind allows); a collection with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. Run this before concluding the server is broken.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -152,7 +165,7 @@
   {
     "name": "import_chunks",
     "title": "Import chunks with their embeddings",
-    "description": "Store text chunks together with embeddings computed elsewhere, so nothing is embedded here: for a dataset published with its vectors, where index_path would embed every text again. The file is JSONL (UTF-8), one document per line: {\"source\": \"https://example.org/doc#part-2\", \"sha256\": \"<hex>\" (optional), \"chunks\": [{\"location\": \"Part 2\", \"body\": \"the text\", \"vector\": \"<base64 of the vector as little-endian float32>\"} or {\"location\", \"body\", \"embedding\": [numbers]}]}. A source is a name that never starts with / (a path under a folder is index_path's), once per file; a chunk has some text and a vector of exactly the collection's dimension, all finite and normalised (L2 norm 0.98 to 1.02). Every line is checked before anything is written, at most 50000 documents, and the first line that is wrong is named. model must equal the collection's model exactly, as list_collections shows it (the model's name and revision): a search embeds the question with the collection's own query model, so imported vectors must come from that same model, with the same pooling and normalisation, or they are never found. A document whose sha256 is unchanged is passed over (without one, it is the hash of its chunks' locations and texts), and a changed one keeps the vectors of the chunks whose text and place did not change. force rewrites every document and every vector of the file, for vectors made again under the same model name. prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source exactly as written. No embedding provider is used and nothing is spent.",
+    "description": "Store text chunks together with embeddings computed elsewhere, so nothing is embedded here: for a dataset published with its vectors, where index_path would embed every text again. The file is JSONL (UTF-8), one document per line, described by the collection's kind: {\"ref\": \"<kind>:<identity>\", \"version\": \"<the kind's version>\", \"meta\": {fields}, \"valid_from\" and \"valid_to\" (YYYY-MM-DD, for a kind with intervals), \"source\" (optional: the document's key, ref or ref@version), \"sha256\": \"<hex>\" (optional), \"chunks\": [{\"location\": \"Part 2\", \"body\": \"the text\", \"vector\": \"<base64 of the vector as little-endian float32>\"} or {\"location\", \"body\", \"embedding\": [numbers]}]}. Each document once per file, versions of one reference never overlapping; a file collection is index_path's and refuses imports. A chunk has some text and a vector of exactly the collection's dimension, all finite and normalised (L2 norm 0.98 to 1.02). Every line is checked before anything is written, at most 50000 documents, and the first line that is wrong is named. model must equal the collection's model exactly, as list_collections shows it (the model's name and revision): a search embeds the question with the collection's own query model, so imported vectors must come from that same model, with the same pooling and normalisation, or they are never found. A document whose sha256 is unchanged is passed over (without one, it is the hash of its chunks' locations and texts), or only has its description written when that changed, and a changed one keeps the vectors of the chunks whose text and place did not change. force rewrites every document and every vector of the file, for vectors made again under the same model name. prune, with a prefix of at least 8 characters, also removes the collection's documents whose source starts with it and is not in the file, after a fully valid import. search, expand, similar, read_document and list_sources work on imported documents as on indexed ones, and remove_source removes one by its source exactly as written. No embedding provider is used and nothing is spent.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -200,7 +213,7 @@
           "type": "boolean"
         },
         "prefix": {
-          "description": "For prune: the sources it may remove start with this (at least 8 characters, never starting with /, e.g. https://example.org/docs/). Sources outside it are never touched.",
+          "description": "For prune: the document keys it may remove start with this (at least 8 characters, never starting with /, e.g. legislatie:12345/). Keys outside it are never touched.",
           "type": "string",
           "minLength": 8,
           "maxLength": 500
@@ -228,7 +241,7 @@
   {
     "name": "index_path",
     "title": "Index a file or folder",
-    "description": "Index one file or every file of a folder (under /srv/rag/inbox) into a collection. Reads pdf, png, jpg, jpeg, tif, tiff, bmp, webp, docx, odt, rtf, epub, html, htm, md, markdown, txt, text, csv; PDF pages without a text layer and images are OCRed in the given language. Text is cut into chunks of about 1200 characters that never cross a page or a heading, each with a stable id and its location; only chunks not stored already are embedded, and a file whose sha256 is unchanged (and was read the same way) is passed over, so running it again only redoes what changed. Links are never followed. One file's failure is reported and the rest go on. Chunks are embedded where the collection says (create_collection's embedding_provider); the reply says how many requests and texts, and for a remote provider the tokens and neurons it reported. Slow when local: about 1-2 chunks of that size per second on a CPU, and OCR a few seconds per page.",
+    "description": "Index one file or every file of a folder (under /srv/rag/inbox) into a collection. Reads pdf, png, jpg, jpeg, tif, tiff, bmp, webp, docx, odt, rtf, epub, html, htm, md, markdown, txt, text, csv; PDF pages without a text layer and images are OCRed in the given language. Text is cut into chunks of about 1200 characters that never cross a page or a heading, each with a stable id and its location; only chunks not stored already are embedded, and a file whose sha256 is unchanged (and was read the same way) is passed over, so running it again only redoes what changed. Links are never followed. One file's failure is reported and the rest go on. Chunks are embedded where the collection says (create_collection's embedding_provider); the reply says how many requests and texts, and for a remote provider the tokens and neurons it reported. Slow when local: about 1-2 chunks of that size per second on a CPU, and OCR a few seconds per page. In a file collection each file is a document under file:<path>. A collection of another kind reads markdown files only, each describing its document in YAML frontmatter under the key rag (ref, version, meta, and valid_from and valid_to for a kind with intervals), which is checked against the kind and not indexed; a file without a valid one is refused and named. A file whose text is unchanged and whose description changed only has its description written (described).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -296,7 +309,7 @@
   {
     "name": "list_collections",
     "title": "List collections",
-    "description": "Every collection with its description, the embedding model it was built with, where its chunks are embedded (provider and that provider's model), what a remote provider has cost it (tokens, neurons), and how many documents and chunks it holds.",
+    "description": "Every collection with its description, its source_kind and that kind's reference form, versions and metadata fields (what search's where can filter), the embedding model it was built with, where its chunks are embedded (provider and that provider's model), what a remote provider has cost it (tokens, neurons), and how many documents and chunks it holds. A collection made before kinds shows legacy.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -317,7 +330,7 @@
   {
     "name": "list_sources",
     "title": "List indexed sources",
-    "description": "The files indexed in a collection: path, sha256, size, kind, pages, chunks and when, in path order, a page at a time.",
+    "description": "The documents of a collection, in key order, a page at a time: each one's key (source), reference, kind, version, metadata, validity, where its original is, the file it was read from (origin), sha256, size, format, pages, chunks, when it was indexed and when a feeder last confirmed it (verified).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -328,7 +341,19 @@
           "description": "A collection's name, as list_collections shows it."
         },
         "prefix": {
-          "description": "Only sources whose path starts with this; end a folder with /.",
+          "description": "Only documents whose key starts with this (notes:main/projects/); a path (/srv/docs/) also matches the files read from under it. End a folder with /.",
+          "type": "string"
+        },
+        "where": {
+          "description": "Only documents whose metadata meet every condition: {\"<field>\": value} for equality, {\"<field>\": {\"in\": [values]}}, {\"<field>\": {\"gte\": x, \"lt\": y}} (also gt and lte) for int, date and datetime fields, {\"<field>\": {\"contains\": text}} for list fields. Each field must be declared by the kind of every collection read (list_collections shows the fields); dates are YYYY-MM-DD, instants ISO 8601 with their zone.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "as_of": {
+          "description": "For a kind with intervals: only the versions in force on this day, YYYY-MM-DD. Default: every version.",
           "type": "string"
         },
         "limit": {
@@ -364,7 +389,7 @@
   {
     "name": "read_document",
     "title": "Read an indexed document",
-    "description": "A document's text as indexed, chunk by chunk with each one's location, up to max_chars per call; next_from continues.",
+    "description": "A document's text as indexed, chunk by chunk with each one's location, up to max_chars per call, with what the document is (ref, kind, version, meta, original); next_from continues.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -377,7 +402,7 @@
         "source": {
           "type": "string",
           "minLength": 1,
-          "description": "The source path, as search or list_sources shows it."
+          "description": "The document's key (source), as search or list_sources shows it; a file's absolute path finds the document read from that file."
         },
         "from": {
           "default": 0,
@@ -414,7 +439,7 @@
   {
     "name": "remove_source",
     "title": "Remove a source",
-    "description": "Remove one indexed file, or every indexed file under a folder, from a collection's index; or one imported document (import_chunks) by its source exactly as written, which removes that source only. The files themselves are not touched.",
+    "description": "Remove one indexed file, or every document indexed from files under a folder, from a collection's index; or one document by its key (source) exactly as list_sources shows it, which removes that one only. The files themselves are not touched.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -427,7 +452,7 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "The absolute path as list_sources shows it, or a folder above several; an imported document's source exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."
+          "description": "The absolute path of a file it was read from (list_sources shows it as origin), or a folder above several; or a document's key (source) exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."
         }
       },
       "required": [
@@ -451,7 +476,7 @@
   {
     "name": "search",
     "title": "Search",
-    "description": "Find the passages that answer a question, in any language the model reads (a Romanian question finds a Romanian passage worded differently). Hybrid: the nearest chunks by embedding and the full-text matches of any of its words (accents ignored), fused by reciprocal rank; then the reranker reads the best candidates against the question and decides the order. Collections built with different embedding models are each searched with their own, the question embedded once per model. Each result has its collection, chunk id, source path, location (page or heading), text and scores. expand reads around a hit, read_document the whole document. Query inference can use Cloudflare with local fallback when configured; inference reports the provider and a safe fallback reason. Every search needs `also`: write three other phrasings of the question before you call. A question in everyday words often misses the passage that says the same thing in the documents' own terms, and those phrasings are what find it.",
+    "description": "Find the passages that answer a question, in any language the model reads (a Romanian question finds a Romanian passage worded differently). Hybrid: the nearest chunks by embedding and the full-text matches of any of its words (accents ignored), fused by reciprocal rank; then the reranker reads the best candidates against the question and decides the order. Collections built with different embedding models are each searched with their own, the question embedded once per model. Each result has its collection, chunk id, source (the document's key), its ref, source_kind, version, meta, valid_from and valid_to when set, original (where to read the original: a url, or a server, tool and arguments), location (page or heading), text and scores. where narrows to documents whose metadata meet conditions, as_of picks the version in force on a day for kinds with intervals (today by default), and prefer_recent moves newer documents up a little after the reranker. expand reads around a hit, read_document the whole document. Query inference can use Cloudflare with local fallback when configured; inference reports the provider and a safe fallback reason. Every search needs `also`: write three other phrasings of the question before you call. A question in everyday words often misses the passage that says the same thing in the documents' own terms, and those phrasings are what find it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -484,8 +509,25 @@
           }
         },
         "source_prefix": {
-          "description": "Only sources whose path starts with this; end a folder with /.",
+          "description": "Only documents whose key starts with this (notes:main/projects/); a path (/srv/docs/) also matches the files read from under it. End a folder with /.",
           "type": "string"
+        },
+        "where": {
+          "description": "Only documents whose metadata meet every condition: {\"<field>\": value} for equality, {\"<field>\": {\"in\": [values]}}, {\"<field>\": {\"gte\": x, \"lt\": y}} (also gt and lte) for int, date and datetime fields, {\"<field>\": {\"contains\": text}} for list fields. Each field must be declared by the kind of every collection read (list_collections shows the fields); dates are YYYY-MM-DD, instants ISO 8601 with their zone.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "as_of": {
+          "description": "For collections whose kind keeps versions in intervals (legislatie): read the version in force on this day, YYYY-MM-DD. Default: today. Other kinds ignore it.",
+          "type": "string"
+        },
+        "prefer_recent": {
+          "default": false,
+          "description": "Move newer documents up a little, by the date their kind keeps (a note's or issue's last change, a consolidation's date), after the reranker: a clearly better passage keeps its place.",
+          "type": "boolean"
         },
         "limit": {
           "default": 5,
@@ -568,7 +610,19 @@
         "source": {
           "type": "string",
           "minLength": 1,
-          "description": "The document to compare the others with: its source exactly as list_sources and search show it."
+          "description": "The document to compare the others with: its source (key) exactly as list_sources and search show it; a file's absolute path finds the document read from that file."
+        },
+        "where": {
+          "description": "Only found documents whose metadata meet every condition, as search takes them.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "as_of": {
+          "description": "For collections whose kind keeps versions in intervals (legislatie): read the version in force on this day, YYYY-MM-DD. Default: today. Other kinds ignore it.",
+          "type": "string"
         },
         "limit": {
           "default": 10,

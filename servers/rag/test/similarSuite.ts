@@ -75,10 +75,10 @@ const LONG_DOCS: readonly Fixture[] = [
 ];
 
 const save = async (store: Store, collection: string, docs: readonly Fixture[]): Promise<void> => {
-  await store.createCollection({ name: collection, description: "", model: "test/model@1", dimension: DIMENSION, provider: "local", provider_model: "test/model@1" });
+  await store.createCollection({ name: collection, description: "", source_kind: "file", model: "test/model@1", dimension: DIMENSION, provider: "local", provider_model: "test/model@1" });
   for (const d of docs) {
     const chunks: ChunkToStore[] = d.vectors.map((embedding, i) => ({ id: `${d.source}#${i}`, ordinal: i, location: d.locations?.[i] ?? `part ${i + 1}`, body: `text ${i}`, embedding }));
-    await store.saveDocument(collection, { source: d.source, sha256: "0", size: 1, kind: "md", pages: undefined, extraction: "" }, chunks);
+    await store.saveDocument(collection, { source: d.source, source_kind: "file", ref: `file:${d.source}`, version: "0", meta: {}, sha256: "0", size: 1, kind: "md", pages: undefined, extraction: "" }, chunks);
   }
 };
 
@@ -193,7 +193,7 @@ export const similarCases = (open: () => Promise<{ readonly store: Store; readon
 
     it("answers a document with no chunks with no results", async () => {
       const { names } = await open();
-      expect(await run("docs", `${NOTES}blank.md`)).toEqual({ collection: names.docs, source: `${NOTES}blank.md`, chunks: 0, compared: 0, sampled: false, results: [] });
+      expect(await run("docs", `${NOTES}blank.md`)).toEqual({ collection: names.docs, source: `${NOTES}blank.md`, ref: `file:${NOTES}blank.md`, source_kind: "file", version: "0", meta: {}, chunks: 0, compared: 0, sampled: false, results: [] });
     });
 
     it("says not_found for a collection that does not exist and a source not indexed in the collection", async () => {

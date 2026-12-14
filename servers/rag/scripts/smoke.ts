@@ -29,7 +29,7 @@ const main = async (): Promise<void> => {
   const dir = process.env["SMOKE_DIR"];
   if (dir !== undefined && health.ok === true) {
     const name = `smoke-${Date.now()}`;
-    show("create_collection", await call("create_collection", { name, description: "smoke test, dropped at the end" }));
+    show("create_collection", await call("create_collection", { name, source_kind: "file", description: "smoke test, dropped at the end" }));
     let t = Date.now();
     show(`index_path (${Date.now() - t} ms)`, await call("index_path", { collection: name, path: dir }), 3000);
     t = Date.now();

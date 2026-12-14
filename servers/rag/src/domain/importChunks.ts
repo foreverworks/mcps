@@ -1,13 +1,21 @@
 import { decodeBase64Strict, parseSha256, sha256Of } from "@foreverworks/mcp-kit";
 
+import { describeDocument, overlapping, type Described } from "./sources/document.js";
+import type { SourceKind } from "./sources/kind.js";
+
 /**
- * The file import_chunks reads: JSONL, UTF-8, one document per line,
+ * The file import_chunks reads: JSONL, UTF-8, one document per line, described by the collection's kind
+ * (domain/sources): its reference, version and metadata, and for a kind with intervals the days its version
+ * is valid,
  *
- *   {"source": "https://example.org/doc#part-2", "sha256": "<hex>"?,
+ *   {"ref": "legislatie:12345/art-2", "version": "2024-01-01", "meta": {...}, "valid_from": "2024-01-01", "valid_to"?: "2025-01-01",
+ *    "source"?: "legislatie:12345/art-2@2024-01-01", "sha256": "<hex>"?,
  *    "chunks": [{"location": "Part 2", "body": "text", "vector": "<base64 of little-endian float32>"}
  *               | {"location": "Part 2", "body": "text", "embedding": [0.01, ...]}]}
  *
- * Everything is checked here, line by line, before anything is written: the
+ * The document is stored under its key (domain/sources/document.ts): `source` may be left out, and when it is
+ * given it must be that key. A kind whose version is a sha256 (`url`) takes the document's sha256 as its version
+ * when the line gives none. Everything is checked here, line by line, before anything is written: the
  * caller gets the number of the first line that is wrong.
  */
 
@@ -28,7 +36,9 @@ export type ImportedChunk = { readonly location: string; readonly body: string; 
 export type ImportedDocument = {
   /** The line of the file it came from, 1-based. */
   readonly line: number;
+  /** Its key: the one place it is stored. */
   readonly source: string;
+  readonly described: Described;
   /** The given sha256, else the hash of the chunks' (location, body) list. */
   readonly sha256: string;
   /** Bytes of its line. */
@@ -45,7 +55,7 @@ const bad = (line: number, message: string): ParsedImport => ({ ok: false, line,
 /** Source and location are joined with newlines into a chunk id, and a name with a control character is no name. */
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 
-const DOCUMENT_KEYS = new Set(["source", "sha256", "chunks"]);
+const DOCUMENT_KEYS = new Set(["source", "sha256", "chunks", "ref", "version", "meta", "valid_from", "valid_to"]);
 const CHUNK_KEYS = new Set(["location", "body", "vector", "embedding"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -103,8 +113,8 @@ const parseChunk = (value: unknown, dimension: number): ImportedChunk | string =
   return typeof vector === "string" ? vector : { location, body, vector };
 };
 
-/** Checks the whole file against the collection's dimension. The first line that is wrong is the answer. */
-export const parseImport = (bytes: Uint8Array, dimension: number): ParsedImport => {
+/** Checks the whole file against the collection's kind and dimension. The first line that is wrong is the answer. */
+export const parseImport = (bytes: Uint8Array, dimension: number, kind: SourceKind): ParsedImport => {
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -127,15 +137,7 @@ export const parseImport = (bytes: Uint8Array, dimension: number): ParsedImport 
     if (!isObject(value)) return bad(line, "not a JSON object");
     const extra = unknownKey(value, DOCUMENT_KEYS);
     if (extra !== undefined) return bad(line, `unknown key "${extra}"`);
-    const { source, chunks } = value;
-    if (typeof source !== "string" || source.trim() === "") return bad(line, '"source" must be a non-empty string');
-    if (source !== source.trim()) return bad(line, '"source" has white space at its start or end');
-    if (source.startsWith("/")) return bad(line, `"source" ${JSON.stringify(source.slice(0, 60))} starts with /: that is a file under a root, which index_path owns; an imported source is a name such as https://example.org/doc#part-2`);
-    if (source.length > MAX_SOURCE_CHARS) return bad(line, `"source" is over ${MAX_SOURCE_CHARS} characters`);
-    if (CONTROL.test(source)) return bad(line, '"source" holds a control character');
-    const before = lines.get(source);
-    if (before !== undefined) return bad(line, `source ${JSON.stringify(source.slice(0, 60))} is the one on line ${before}: each source once per file`);
-    lines.set(source, line);
+    const { chunks } = value;
     let given: string | undefined;
     if (value["sha256"] !== undefined) {
       given = typeof value["sha256"] === "string" ? parseSha256(value["sha256"]) : undefined;
@@ -149,9 +151,23 @@ export const parseImport = (bytes: Uint8Array, dimension: number): ParsedImport 
       if (typeof one === "string") return bad(line, `chunk ${at + 1}: ${one}`);
       parsed.push(one);
     }
-    documents.push({ line, source, sha256: given ?? documentSha256(parsed), size: Buffer.byteLength(raw, "utf8"), chunks: parsed });
+    const sha256 = given ?? documentSha256(parsed);
+    // A kind whose version is the hash of what was read takes the document's own when the line gives none.
+    const described = describeDocument(kind, kind.versionType === "sha256" && value["version"] === undefined ? { ...value, version: sha256 } : value);
+    if (!described.ok) return bad(line, described.error);
+    const source = described.value.key;
+    if (value["source"] !== undefined && value["source"] !== source)
+      return bad(line, `"source" is ${JSON.stringify(String(value["source"]).slice(0, 80))}, and this document's key is ${JSON.stringify(source.slice(0, 80))}: leave "source" out, or give the key`);
+    if (source.length > MAX_SOURCE_CHARS) return bad(line, `the key is over ${MAX_SOURCE_CHARS} characters`);
+    if (CONTROL.test(source)) return bad(line, "the key holds a control character");
+    const before = lines.get(source);
+    if (before !== undefined) return bad(line, `${JSON.stringify(source.slice(0, 80))} is the document on line ${before}: each document once per file`);
+    lines.set(source, line);
+    documents.push({ line, source, described: described.value, sha256, size: Buffer.byteLength(raw, "utf8"), chunks: parsed });
   }
   if (documents.length === 0) return bad(0, "the file holds no document");
+  const clash = overlapping(documents.map((d) => ({ described: d.described, at: String(d.line) })));
+  if (clash !== undefined) return bad(Number(clash.second.at), `${clash.second.described.key} is valid on days that ${clash.first.described.key} on line ${clash.first.at} is: versions of one reference never overlap`);
   return { ok: true, documents };
 };
 

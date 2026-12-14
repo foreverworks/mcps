@@ -9,6 +9,7 @@ import { feedHost, parseFollowConfig, type FollowConfig } from "./app/follow/con
 import { makeFollower } from "./app/follow/follower.js";
 import { makeHostedModel } from "./app/hosted.js";
 import { makeQueryInference } from "./app/inference.js";
+import { makeMigration, parseMigrationPlan, type MigrationPlan } from "./app/migration.js";
 import { COLLECTION_NAME } from "./app/usecases/collections.js";
 import { configError, fail } from "./domain/errors.js";
 import { makePool } from "./infra/database.js";
@@ -182,6 +183,22 @@ export const followConfigFrom = (env: NodeJS.ProcessEnv): FollowConfig | undefin
 };
 
 /**
+ * RAG_SOURCE_MIGRATION_FILE's plan: undefined when it is unset, else the file read and checked now, so a server
+ * given a plan that cannot be used stops at start with what is wrong.
+ */
+export const migrationPlanFrom = (env: NodeJS.ProcessEnv): MigrationPlan | undefined => {
+  const file = env["RAG_SOURCE_MIGRATION_FILE"]?.trim();
+  if (!file) return undefined;
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (thrown) {
+    return fail(configError(`RAG_SOURCE_MIGRATION_FILE names ${file}, which cannot be read (${(thrown as NodeJS.ErrnoException).code ?? "error"})`, "RAG_SOURCE_MIGRATION_FILE"));
+  }
+  return parseMigrationPlan(text, file);
+};
+
+/**
  * The composition root: the only module naming both a port and what
  * implements it. Nothing is opened here: the database pool, the model
  * endpoints and every extractor are reached when a tool needs them, so the
@@ -264,5 +281,10 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => {
     now: () => new Date(),
   };
   const follow = followConfigFrom(env);
-  return follow === undefined ? base : { ...base, follower: makeFollower({ deps: base, config: follow, feed: makeNotesFeed({ url: follow.url, tokenFile: follow.tokenFile }) }) };
+  const plan = migrationPlanFrom(env);
+  return {
+    ...base,
+    ...(plan === undefined ? {} : { migration: makeMigration({ deps: base, plan }) }),
+    ...(follow === undefined ? {} : { follower: makeFollower({ deps: base, config: follow, feed: makeNotesFeed({ url: follow.url, tokenFile: follow.tokenFile }) }) }),
+  };
 };

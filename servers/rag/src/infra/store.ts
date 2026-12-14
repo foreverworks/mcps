@@ -1,9 +1,27 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
 
-import type { ChunkToStore, CollectionInfo, CollectionRow, DocumentRow, Hit, SaveResult, SearchScope, Store, StoredChunk } from "../app/ports.js";
-import { asAppError, fail } from "../domain/errors.js";
+import type {
+  ChunkToStore,
+  ChunkWithDocument,
+  CollectionInfo,
+  CollectionRow,
+  DescriptionToStore,
+  DocumentInfo,
+  DocumentRow,
+  Hit,
+  MigrationOutcome,
+  SaveResult,
+  SearchScope,
+  Store,
+  StoredChunk,
+  Verification,
+} from "../app/ports.js";
+import { chunkId } from "../domain/chunk.js";
+import { asAppError, fail, inputError } from "../domain/errors.js";
 import type { ProbeResult } from "../domain/provider.js";
+import type { Meta } from "../domain/sources/kind.js";
+import type { DocumentFilter } from "../domain/sources/where.js";
 import type { ChunkRef } from "../domain/similar.js";
 import type { Pool } from "./database.js";
 
@@ -66,10 +84,20 @@ const inTransaction = async <T>(pool: Pool, work: (client: pg.PoolClient) => Pro
   }
 };
 
+/** A constraint added once, by name: ALTER TABLE has no IF NOT EXISTS for one. */
+const constraint = (table: string, name: string, definition: string): string =>
+  `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '${name}') THEN ALTER TABLE ${table} ADD CONSTRAINT ${name} ${definition}; END IF; END $$`;
+
 /**
  * Columns that tables made by an older version lack, added in place: where a
  * collection's chunks are embedded (local, which is what embedded them before
- * providers existed) and what a remote provider has cost it.
+ * providers existed) and what a remote provider has cost it; the kind of source
+ * a collection holds (null for one made before kinds, until it is migrated) and
+ * each document's description by that kind (domain/sources). A document's kind
+ * must be its collection's (the foreign key on both columns), and its reference
+ * must name that kind, so no write of any path can store another kind's
+ * document; the key stays (collection, source), source being the reference or
+ * `<ref>@<version>` for a kind with intervals.
  */
 const UPGRADES: readonly string[] = [
   "ALTER TABLE rag_collection ADD COLUMN IF NOT EXISTS snapshot boolean NOT NULL DEFAULT false",
@@ -78,7 +106,39 @@ const UPGRADES: readonly string[] = [
   "ALTER TABLE rag_collection ADD COLUMN IF NOT EXISTS provider_probe jsonb",
   "ALTER TABLE rag_collection ADD COLUMN IF NOT EXISTS spent_tokens bigint NOT NULL DEFAULT 0",
   "ALTER TABLE rag_collection ADD COLUMN IF NOT EXISTS spent_neurons double precision NOT NULL DEFAULT 0",
+  "ALTER TABLE rag_collection ADD COLUMN IF NOT EXISTS source_kind text",
+  "CREATE UNIQUE INDEX IF NOT EXISTS rag_collection_kind ON rag_collection (name, source_kind)",
+  "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS source_kind text",
+  "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS ref text",
+  "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS source_version text",
+  "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL DEFAULT '{}'",
+  "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS valid_from date",
+  "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS valid_to date",
+  "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS verified timestamptz",
+  "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS origin text",
+  constraint("rag_document", "rag_document_kind", "FOREIGN KEY (collection, source_kind) REFERENCES rag_collection (name, source_kind) ON DELETE CASCADE"),
+  constraint("rag_document", "rag_document_ref_kind", "CHECK (ref IS NULL OR (source_kind IS NOT NULL AND left(ref, length(source_kind) + 1) = source_kind || ':'))"),
+  "CREATE INDEX IF NOT EXISTS rag_document_meta ON rag_document USING gin (meta)",
+  "CREATE INDEX IF NOT EXISTS rag_document_ref ON rag_document (collection, ref)",
 ];
+
+/**
+ * The strict end state: once no collection is left without a kind, the kind and the reference are required of
+ * every collection and document. Read first, as setting them takes the tables' strongest lock.
+ */
+const tighten = async (db: Pool | pg.PoolClient): Promise<void> => {
+  const state = await query<{ legacy: boolean; loose: boolean }>(
+    db,
+    `SELECT EXISTS (SELECT 1 FROM rag_collection WHERE source_kind IS NULL) AS legacy,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema() AND ((table_name = 'rag_collection' AND column_name = 'source_kind')
+                       OR (table_name = 'rag_document' AND column_name IN ('source_kind', 'ref'))) AND is_nullable = 'YES') AS loose`,
+  );
+  const row = state.rows[0];
+  if (row === undefined || row.legacy || !row.loose) return;
+  await query(db, "ALTER TABLE rag_collection ALTER COLUMN source_kind SET NOT NULL");
+  await query(db, "ALTER TABLE rag_document ALTER COLUMN source_kind SET NOT NULL, ALTER COLUMN ref SET NOT NULL");
+};
 
 const schemaSql = (dimension: number): readonly string[] => [
   "CREATE EXTENSION IF NOT EXISTS vector",
@@ -126,13 +186,99 @@ const indexSql = (collection: string, concurrently: boolean): string =>
 /** Whether an index exists and is usable: a concurrent build that failed leaves one marked invalid. */
 const INDEX_STATE = "SELECT i.indisvalid AS valid FROM pg_class x JOIN pg_index i ON i.indexrelid = x.oid WHERE x.relname = $1";
 
-/** `left(source, length(prefix)) = prefix`, not LIKE: a path may hold % and _. */
-const PREFIX = "($PREFIX::text IS NULL OR left(source, length($PREFIX::text)) = $PREFIX::text)";
+/**
+ * A condition in SQL with its parameters numbered from `next`: the values always go as parameters, field names
+ * too, as only the kinds' own field names get this far (domain/sources/where.ts).
+ */
+type Sql = { readonly text: string; readonly values: readonly unknown[] };
 
-type DocumentSql = { source: string; sha256: string; size: string; kind: string; pages: number | null; extraction: string; indexed: Date; chunks: string };
+/** Sources that start with one of the prefixes: `left(source, length(prefix)) = prefix`, not LIKE, as a path may hold % and _. */
+const prefixSql = (column: string, prefixes: readonly string[] | undefined, next: number): Sql | undefined =>
+  prefixes === undefined || prefixes.length === 0
+    ? undefined
+    : { text: `(${prefixes.map((_, i) => `left(${column}, length($${next + i}::text)) = $${next + i}::text`).join(" OR ")})`, values: prefixes };
+
+/** A document filter over the document alias `d`: each condition of `where`, and the day for kinds with intervals. */
+const filterSql = (filter: DocumentFilter, next: number): Sql => {
+  const parts: string[] = [];
+  const values: unknown[] = [];
+  const param = (value: unknown): string => {
+    values.push(value);
+    return `$${next + values.length - 1}`;
+  };
+  for (const c of filter.conditions) {
+    switch (c.op) {
+      case "eq":
+        parts.push(`d.meta @> ${param(JSON.stringify({ [c.field]: c.value }))}::jsonb`);
+        break;
+      case "contains":
+        parts.push(`d.meta @> ${param(JSON.stringify({ [c.field]: [c.value] }))}::jsonb`);
+        break;
+      case "in":
+        parts.push(`(d.meta ->> ${param(c.field)}::text) = ANY(${param(c.values.map(String))}::text[])`);
+        break;
+      case "range": {
+        // Dates and instants are stored in one form each (domain/sources/document.ts), so their bytes order as their time does.
+        const field = param(c.field);
+        const value = c.type === "int" ? `(d.meta ->> ${field}::text)::numeric` : `(d.meta ->> ${field}::text) COLLATE "C"`;
+        const bound = (v: string | number) => (c.type === "int" ? `${param(v)}::numeric` : `${param(String(v))}::text COLLATE "C"`);
+        if (c.gte !== undefined) parts.push(`${value} >= ${bound(c.gte)}`);
+        if (c.gt !== undefined) parts.push(`${value} > ${bound(c.gt)}`);
+        if (c.lte !== undefined) parts.push(`${value} <= ${bound(c.lte)}`);
+        if (c.lt !== undefined) parts.push(`${value} < ${bound(c.lt)}`);
+        break;
+      }
+    }
+  }
+  if (filter.asOf !== undefined) {
+    const day = param(filter.asOf);
+    // A document with no interval (a kind without them, or one migrated and not described yet) is read on any day.
+    parts.push(`(d.valid_from IS NULL OR d.valid_from <= ${day}::date) AND (d.valid_to IS NULL OR ${day}::date < d.valid_to)`);
+  }
+  return { text: parts.length === 0 ? "true" : parts.join(" AND "), values };
+};
+
+/** The conditions of a search scope on chunks (alias `c`) past the collection, with their parameters numbered from `next`. */
+const scopeSql = (scope: Pick<SearchScope, "sourcePrefixes" | "filter">, next: number): Sql => {
+  const prefix = prefixSql("c.source", scope.sourcePrefixes, next);
+  const after = next + (prefix?.values.length ?? 0);
+  const filter = scope.filter === undefined ? undefined : filterSql(scope.filter, after);
+  const parts = [
+    ...(prefix === undefined ? [] : [prefix.text]),
+    ...(filter === undefined ? [] : [`EXISTS (SELECT 1 FROM rag_document d WHERE d.collection = c.collection AND d.source = c.source AND ${filter.text})`]),
+  ];
+  return { text: parts.map((p) => ` AND ${p}`).join(""), values: [...(prefix?.values ?? []), ...(filter?.values ?? [])] };
+};
+
+type InfoSql = { source_kind: string | null; ref: string | null; source_version: string | null; meta: Meta | null; valid_from: string | null; valid_to: string | null };
+
+const INFO_COLUMNS = "d.source_kind, d.ref, d.source_version, d.meta, d.valid_from::text AS valid_from, d.valid_to::text AS valid_to";
+
+const infoOf = (r: InfoSql): DocumentInfo => ({
+  ...(r.source_kind === null ? {} : { source_kind: r.source_kind }),
+  ...(r.ref === null ? {} : { ref: r.ref }),
+  ...(r.source_version === null ? {} : { version: r.source_version }),
+  meta: r.meta ?? {},
+  ...(r.valid_from === null ? {} : { valid_from: r.valid_from }),
+  ...(r.valid_to === null ? {} : { valid_to: r.valid_to }),
+});
+
+type DocumentSql = InfoSql & {
+  source: string;
+  sha256: string;
+  size: string;
+  kind: string;
+  pages: number | null;
+  extraction: string;
+  indexed: Date;
+  verified: Date | null;
+  origin: string | null;
+  chunks: string;
+};
 
 const documentOf = (r: DocumentSql): DocumentRow => ({
   source: r.source,
+  ...infoOf(r),
   sha256: r.sha256,
   size: Number(r.size),
   kind: r.kind,
@@ -140,14 +286,17 @@ const documentOf = (r: DocumentSql): DocumentRow => ({
   extraction: r.extraction,
   chunks: Number(r.chunks),
   indexed: r.indexed.toISOString(),
+  ...(r.verified === null ? {} : { verified: r.verified.toISOString() }),
+  ...(r.origin === null ? {} : { origin: r.origin }),
 });
 
-const COLLECTION_COLUMNS = "c.name, c.description, c.model, c.dimension, c.created, c.provider, c.provider_model, c.provider_probe, c.spent_tokens, c.spent_neurons, c.snapshot";
+const COLLECTION_COLUMNS = "c.name, c.description, c.source_kind, c.model, c.dimension, c.created, c.provider, c.provider_model, c.provider_probe, c.spent_tokens, c.spent_neurons, c.snapshot";
 
 type CollectionSql = {
   snapshot: boolean;
   name: string;
   description: string;
+  source_kind: string | null;
   model: string;
   dimension: number;
   created: Date;
@@ -162,6 +311,7 @@ const collectionOf = (r: CollectionSql): CollectionInfo => ({
   ...(r.snapshot ? { snapshot: true as const } : {}),
   name: r.name,
   description: r.description,
+  source_kind: r.source_kind,
   model: r.model,
   dimension: r.dimension,
   created: r.created.toISOString(),
@@ -173,10 +323,96 @@ const collectionOf = (r: CollectionSql): CollectionInfo => ({
   spent_neurons: Number(r.spent_neurons),
 });
 
-const DOCUMENT_COLUMNS = `d.source, d.sha256, d.size, d.kind, d.pages, d.extraction, d.indexed,
+const DOCUMENT_COLUMNS = `d.source, d.sha256, d.size, d.kind, d.pages, d.extraction, d.indexed, d.verified, d.origin, ${INFO_COLUMNS},
   (SELECT count(*) FROM rag_chunk k WHERE k.collection = d.collection AND k.source = d.source) AS chunks`;
 
 type ChunkSql = { collection: string; source: string; id: string; ordinal: number; location: string; body: string };
+
+/** Documents renamed per batch of a migration: their chunks' texts are read to make the new ids. */
+const RENAME_BATCH = 500;
+
+/** One document to give a new key, kind and reference; `origin` is kept when not given. */
+type Rename = { readonly from: string; readonly to: string; readonly sourceKind: string; readonly ref: string; readonly origin?: string | undefined };
+
+/**
+ * Renames documents of a collection, in the transaction of `client`: each one's row copied under its new key,
+ * every chunk moved to it with its id made again by `chunkId` for that key (the same location, text and
+ * repeat, counted in reading order as chunkDocument counts them), the embedding untouched, and the old row
+ * removed. A chunk id is unique in its collection, and the new ones hash the new key, so none collides.
+ */
+const renameDocuments = async (client: pg.PoolClient, collection: string, renames: readonly Rename[]): Promise<number> => {
+  let moved = 0;
+  for (let i = 0; i < renames.length; i += RENAME_BATCH) {
+    const batch = renames.slice(i, i + RENAME_BATCH);
+    const same = batch.filter((r) => r.from === r.to);
+    const other = batch.filter((r) => r.from !== r.to);
+    if (same.length > 0)
+      await query(
+        client,
+        `UPDATE rag_document d SET source_kind = u.kind, ref = u.ref, origin = coalesce(u.origin, d.origin)
+         FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) AS u(source, kind, ref, origin) WHERE d.collection = $1 AND d.source = u.source`,
+        [collection, same.map((r) => r.from), same.map((r) => r.sourceKind), same.map((r) => r.ref), same.map((r) => r.origin ?? null)],
+      );
+    if (other.length === 0) continue;
+    const from = other.map((r) => r.from);
+    await query(
+      client,
+      `INSERT INTO rag_document (collection, source, sha256, size, kind, pages, extraction, indexed, source_kind, ref, source_version, meta, valid_from, valid_to, verified, origin)
+       SELECT d.collection, u.target, d.sha256, d.size, d.kind, d.pages, d.extraction, d.indexed, u.kind, u.ref, d.source_version, d.meta, d.valid_from, d.valid_to, d.verified, coalesce(u.origin, d.origin)
+       FROM rag_document d JOIN unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[]) AS u(source, target, kind, ref, origin) ON d.source = u.source
+       WHERE d.collection = $1`,
+      [collection, from, other.map((r) => r.to), other.map((r) => r.sourceKind), other.map((r) => r.ref), other.map((r) => r.origin ?? null)],
+    );
+    const chunks = await query<{ source: string; id: string; location: string; body: string }>(
+      client,
+      "SELECT source, id, location, body FROM rag_chunk WHERE collection = $1 AND source = ANY($2::text[]) ORDER BY source, ordinal, id",
+      [collection, from],
+    );
+    const target = new Map(other.map((r) => [r.from, r.to]));
+    const seen = new Map<string, number>();
+    const oldIds: string[] = [];
+    const newIds: string[] = [];
+    const sources: string[] = [];
+    for (const c of chunks.rows) {
+      const to = target.get(c.source) ?? c.source;
+      const key = `${c.source}\u0000${c.location}\n${c.body}`;
+      const repeat = seen.get(key) ?? 0;
+      seen.set(key, repeat + 1);
+      oldIds.push(c.id);
+      newIds.push(chunkId(to, c.location, c.body, repeat));
+      sources.push(to);
+    }
+    if (oldIds.length > 0)
+      await query(
+        client,
+        `UPDATE rag_chunk c SET source = u.source, id = u.new_id FROM unnest($2::text[], $3::text[], $4::text[]) AS u(old_id, new_id, source)
+         WHERE c.collection = $1 AND c.id = u.old_id`,
+        [collection, oldIds, newIds, sources],
+      );
+    moved += oldIds.length;
+    await query(client, "DELETE FROM rag_document WHERE collection = $1 AND source = ANY($2::text[])", [collection, from]);
+  }
+  return moved;
+};
+
+/** Refuses a version whose interval shares a day with another stored version of its reference; under the reference's lock. */
+const refuseOverlap = async (client: pg.PoolClient, collection: string, source: string, d: Pick<DescriptionToStore, "ref" | "valid_from" | "valid_to">): Promise<void> => {
+  if (d.valid_from === undefined) return;
+  await query(client, "SELECT pg_advisory_xact_lock(hashtext($1), hashtext('ref:' || $2))", [collection, d.ref]);
+  const clash = await query<{ source: string; valid_from: string; valid_to: string | null }>(
+    client,
+    `SELECT source, valid_from::text AS valid_from, valid_to::text AS valid_to FROM rag_document
+     WHERE collection = $1 AND ref = $2 AND source <> $3 AND valid_from IS NOT NULL AND daterange(valid_from, valid_to) && daterange($4::date, $5::date) LIMIT 1`,
+    [collection, d.ref, source, d.valid_from, d.valid_to ?? null],
+  );
+  const other = clash.rows[0];
+  if (other !== undefined)
+    fail(
+      inputError(
+        `${source} is valid from ${d.valid_from}${d.valid_to === undefined ? " on" : ` to ${d.valid_to}`}, which overlaps ${other.source} (from ${other.valid_from}${other.valid_to === null ? " on" : ` to ${other.valid_to}`}): versions of one reference never overlap; give the older one its valid_to first`,
+      ),
+    );
+};
 
 /** How long the full-text half of a search may take before it is left out. */
 const MATCH_TIMEOUT_MS = 5000;
@@ -315,6 +551,7 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
     await inTransaction(db, async (client) => {
       await query(client, "SELECT pg_advisory_xact_lock(hashtext('rag_schema'))");
       for (const statement of UPGRADES) await query(client, statement);
+      await tighten(client);
     });
     upgraded = true;
     return true;
@@ -338,11 +575,11 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       await inTransaction(db, async (client) => {
         await query(client, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
         for (const copy of copies) {
-          const row = await query(client, `INSERT INTO rag_collection (name, description, model, dimension, provider, provider_model, provider_probe, snapshot)
-            SELECT $2, description, model, dimension, provider, provider_model, provider_probe, true FROM rag_collection WHERE name = $1`, [copy.from, copy.name]);
+          const row = await query(client, `INSERT INTO rag_collection (name, description, source_kind, model, dimension, provider, provider_model, provider_probe, snapshot)
+            SELECT $2, description, source_kind, model, dimension, provider, provider_model, provider_probe, true FROM rag_collection WHERE name = $1`, [copy.from, copy.name]);
           if (row.rowCount !== 1) return fail({ kind: "not_found", message: "snapshot source collection does not exist" });
-          await query(client, `INSERT INTO rag_document (collection, source, sha256, size, kind, pages, extraction, indexed)
-            SELECT $2, source, sha256, size, kind, pages, extraction, indexed FROM rag_document WHERE collection = $1`, [copy.from, copy.name]);
+          await query(client, `INSERT INTO rag_document (collection, source, sha256, size, kind, pages, extraction, indexed, source_kind, ref, source_version, meta, valid_from, valid_to, verified, origin)
+            SELECT $2, source, sha256, size, kind, pages, extraction, indexed, source_kind, ref, source_version, meta, valid_from, valid_to, verified, origin FROM rag_document WHERE collection = $1`, [copy.from, copy.name]);
           await query(client, `INSERT INTO rag_chunk (collection, source, id, ordinal, location, body, embedding, fts)
             SELECT $2, source, id, ordinal, location, body, embedding, fts FROM rag_chunk WHERE collection = $1`, [copy.from, copy.name]);
           await query(client, indexSql(copy.name, false));
@@ -378,7 +615,9 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         // One process at a time creates the tables; a second waits and then finds them.
         await query(client, "SELECT pg_advisory_xact_lock(hashtext('rag_schema'))");
         for (const statement of schemaSql(dimension)) await query(client, statement);
+        await tighten(client);
       });
+      upgraded = true;
       const stored = await query<{ value: string }>(db, "SELECT value FROM rag_meta WHERE key = 'dimension'");
       const existing = Number(stored.rows[0]?.value);
       if (existing !== dimension)
@@ -410,9 +649,9 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       inTransaction(await pool(), async (client) => {
         const out = await query(
           client,
-          `INSERT INTO rag_collection (name, description, model, dimension, provider, provider_model, provider_probe)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) ON CONFLICT (name) DO NOTHING`,
-          [row.name, row.description, row.model, row.dimension, row.provider, row.provider_model, row.provider_probe === undefined ? null : JSON.stringify(row.provider_probe)],
+          `INSERT INTO rag_collection (name, description, model, dimension, provider, provider_model, provider_probe, source_kind)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) ON CONFLICT (name) DO NOTHING`,
+          [row.name, row.description, row.model, row.dimension, row.provider, row.provider_model, row.provider_probe === undefined ? null : JSON.stringify(row.provider_probe), row.source_kind],
         );
         // Empty, so made at once; a leftover of a dropped namesake would hold none of its rows either.
         if ((out.rowCount ?? 0) > 0) await query(client, indexSql(row.name, false));
@@ -491,11 +730,29 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
           const there = new Set(present.rows.map((r) => r.id));
           return { saved: false, missing: keep.filter((id) => !there.has(id)) };
         }
+        await refuseOverlap(client, collection, document.source, document);
         await query(
           client,
-          `INSERT INTO rag_document (collection, source, sha256, size, kind, pages, extraction, indexed) VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-           ON CONFLICT (collection, source) DO UPDATE SET sha256 = $3, size = $4, kind = $5, pages = $6, extraction = $7, indexed = now()`,
-          [collection, document.source, document.sha256, document.size, document.kind, document.pages ?? null, document.extraction],
+          `INSERT INTO rag_document (collection, source, sha256, size, kind, pages, extraction, indexed, source_kind, ref, source_version, meta, valid_from, valid_to, verified, origin)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9, $10, $11::jsonb, $12::date, $13::date, now(), $14)
+           ON CONFLICT (collection, source) DO UPDATE SET sha256 = $3, size = $4, kind = $5, pages = $6, extraction = $7, indexed = now(),
+             source_kind = $8, ref = $9, source_version = $10, meta = $11::jsonb, valid_from = $12::date, valid_to = $13::date, verified = now(), origin = $14`,
+          [
+            collection,
+            document.source,
+            document.sha256,
+            document.size,
+            document.kind,
+            document.pages ?? null,
+            document.extraction,
+            document.source_kind,
+            document.ref,
+            document.version,
+            JSON.stringify(document.meta),
+            document.valid_from ?? null,
+            document.valid_to ?? null,
+            document.origin ?? null,
+          ],
         );
         const ids = chunks.map((c) => c.id);
         const removed = await query(client, "DELETE FROM rag_chunk WHERE collection = $1 AND source = $2 AND NOT (id = ANY($3::text[]))", [collection, document.source, ids]);
@@ -523,8 +780,115 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         return { saved: true, added, kept: keep.length, removed: removed.rowCount ?? 0 };
       }),
 
+    describeDocument: async (collection, source, d) =>
+      inTransaction(await pool(), async (client) => {
+        await query(client, "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [collection, source]);
+        await refuseOverlap(client, collection, source, d);
+        const r = await query(
+          client,
+          `UPDATE rag_document SET source_kind = $3, ref = $4, source_version = $5, meta = $6::jsonb, valid_from = $7::date, valid_to = $8::date,
+             origin = coalesce($9, origin), verified = now() WHERE collection = $1 AND source = $2`,
+          [collection, source, d.source_kind, d.ref, d.version, JSON.stringify(d.meta), d.valid_from ?? null, d.valid_to ?? null, d.origin ?? null],
+        );
+        return (r.rowCount ?? 0) > 0;
+      }),
+
+    verifyDocuments: async (collection, sources) => {
+      if (sources.length === 0) return;
+      await query(await pool(), "UPDATE rag_document SET verified = now() WHERE collection = $1 AND source = ANY($2::text[])", [collection, [...sources]]);
+    },
+
+    adoptUnversioned: async (collection, ref, key) => {
+      const db = await pool();
+      // Most writes find nothing to adopt: asked first, outside a transaction, so they cost one indexed read.
+      const there = await query(db, "SELECT 1 FROM rag_document WHERE collection = $1 AND source = $2 AND ref = $2 AND source_version IS NULL", [collection, ref]);
+      if (there.rows.length === 0) return false;
+      return inTransaction(db, async (client) => {
+        await query(client, "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [collection, key]);
+        await query(client, "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [collection, ref]);
+        const row = await query<{ source_kind: string }>(
+          client,
+          `SELECT d.source_kind FROM rag_document d WHERE d.collection = $1 AND d.source = $2 AND d.ref = $2 AND d.source_version IS NULL
+             AND NOT EXISTS (SELECT 1 FROM rag_document k WHERE k.collection = $1 AND k.source = $3)`,
+          [collection, ref, key],
+        );
+        const found = row.rows[0];
+        if (found === undefined) return false;
+        await renameDocuments(client, collection, [{ from: ref, to: key, sourceKind: found.source_kind, ref }]);
+        return true;
+      });
+    },
+
+    migrateCollection: async (name, sourceKind, rekey): Promise<MigrationOutcome> => {
+      const db = await pool();
+      if (!(await ready(db))) return { status: "missing" };
+      const outcome = await inTransaction(db, async (client): Promise<MigrationOutcome> => {
+        await query(client, "SELECT pg_advisory_xact_lock(hashtext('rag_migrate'), hashtext($1))", [name]);
+        const row = await query<{ source_kind: string | null }>(client, "SELECT source_kind FROM rag_collection WHERE name = $1 FOR UPDATE", [name]);
+        const current = row.rows[0];
+        if (current === undefined) return { status: "missing" };
+        if (current.source_kind !== null) return { status: "already", source_kind: current.source_kind };
+        const sources = (await query<{ source: string }>(client, "SELECT source FROM rag_document WHERE collection = $1 ORDER BY source", [name])).rows.map((r) => r.source);
+        const renames: Rename[] = [];
+        const unmapped: { source: string; error: string }[] = [];
+        for (const source of sources) {
+          const mapped = rekey(source);
+          if (mapped.ok) renames.push({ from: source, to: mapped.value.key, sourceKind, ref: mapped.value.ref, origin: mapped.value.origin });
+          else unmapped.push({ source, error: mapped.error });
+        }
+        const first = unmapped[0];
+        if (first !== undefined)
+          return { status: "refused", unmapped: unmapped.length, error: `${unmapped.length} of the ${sources.length} sources cannot be given a ${sourceKind} reference; the first, ${JSON.stringify(first.source)}: ${first.error}` };
+        const byKey = new Map<string, string>();
+        const old = new Set(sources);
+        for (const r of renames) {
+          const before = byKey.get(r.to);
+          if (before !== undefined) return { status: "refused", error: `${JSON.stringify(before)} and ${JSON.stringify(r.from)} would both become ${r.to}` };
+          byKey.set(r.to, r.from);
+          if (r.to !== r.from && old.has(r.to)) return { status: "refused", error: `${JSON.stringify(r.from)} would become ${r.to}, which another document of the collection is already stored under` };
+        }
+        await query(client, "UPDATE rag_collection SET source_kind = $2 WHERE name = $1", [name, sourceKind]);
+        const chunks = await renameDocuments(client, name, renames);
+        return { status: "migrated", documents: renames.length, chunks };
+      });
+      if (outcome.status === "migrated") await inTransaction(db, async (client) => {
+        await query(client, "SELECT pg_advisory_xact_lock(hashtext('rag_schema'))");
+        await tighten(client);
+      });
+      return outcome;
+    },
+
+    verification: async () => {
+      const db = await pool();
+      if (!(await ready(db))) return [];
+      // Past versions of a kind with intervals are history: nothing confirms them again, and they are not counted.
+      const r = await query<{ name: string; snapshot: boolean; source_kind: string | null; documents: string; never_verified: string; oldest_verified: Date | null }>(
+        db,
+        `SELECT c.name, c.snapshot, c.source_kind,
+           (SELECT count(*) FROM rag_document d WHERE d.collection = c.name) AS documents,
+           (SELECT count(*) FROM rag_document d WHERE d.collection = c.name AND d.verified IS NULL AND (d.valid_to IS NULL OR d.valid_to > current_date)) AS never_verified,
+           (SELECT min(d.verified) FROM rag_document d WHERE d.collection = c.name AND (d.valid_to IS NULL OR d.valid_to > current_date)) AS oldest_verified
+         FROM rag_collection c ORDER BY c.name`,
+      );
+      return r.rows.map(
+        (x): Verification => ({
+          name: x.name,
+          ...(x.snapshot ? { snapshot: true as const } : {}),
+          source_kind: x.source_kind,
+          documents: Number(x.documents),
+          never_verified: Number(x.never_verified),
+          ...(x.oldest_verified === null ? {} : { oldest_verified: x.oldest_verified.toISOString() }),
+        }),
+      );
+    },
+
     removeSources: async (collection, path) => {
-      const r = await query(await pool(), "DELETE FROM rag_document WHERE collection = $1 AND (source = $2 OR left(source, length($2) + 1) = $2 || '/')", [collection, path]);
+      // What index_path read from that path; a document stored before kinds is its own path.
+      const r = await query(
+        await pool(),
+        "DELETE FROM rag_document WHERE collection = $1 AND (coalesce(origin, source) = $2 OR left(coalesce(origin, source), length($2) + 1) = $2 || '/')",
+        [collection, path],
+      );
       return r.rowCount ?? 0;
     },
 
@@ -537,21 +901,34 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       // The part of the path below the folder, from its leading slash: '/.' in it means a dot-named part.
       const r = await query(
         await pool(),
-        `DELETE FROM rag_document WHERE collection = $1 AND left(source, length($2) + 1) = $2 || '/'
-           AND NOT (source = ANY($3::text[]))
-           AND position('/.' in substr(source, length($2) + 1)) = 0
-           AND ($4 OR position('/' in substr(source, length($2) + 2)) = 0)`,
+        `DELETE FROM rag_document WHERE collection = $1 AND left(coalesce(origin, source), length($2) + 1) = $2 || '/'
+           AND NOT (coalesce(origin, source) = ANY($3::text[]))
+           AND position('/.' in substr(coalesce(origin, source), length($2) + 1)) = 0
+           AND ($4 OR position('/' in substr(coalesce(origin, source), length($2) + 2)) = 0)`,
         [collection, folder, [...present], recursive],
       );
       return r.rowCount ?? 0;
     },
 
-    documents: async (collection, { prefix, limit, offset }) => {
+    documents: async (collection, { prefixes, filter, limit, offset }) => {
       const db = await pool();
-      const where = `d.collection = $1 AND ${PREFIX.replaceAll("$PREFIX", "$2").replaceAll("source", "d.source")}`;
-      const total = await query<{ n: string }>(db, `SELECT count(*) AS n FROM rag_document d WHERE ${where}`, [collection, prefix ?? null]);
-      const rows = await query<DocumentSql>(db, `SELECT ${DOCUMENT_COLUMNS} FROM rag_document d WHERE ${where} ORDER BY d.source LIMIT $3 OFFSET $4`, [collection, prefix ?? null, limit, offset]);
+      const prefix = prefixSql("d.source", prefixes, 2);
+      const filtered = filter === undefined ? undefined : filterSql(filter, 2 + (prefix?.values.length ?? 0));
+      const where = ["d.collection = $1", ...(prefix === undefined ? [] : [prefix.text]), ...(filtered === undefined ? [] : [filtered.text])].join(" AND ");
+      const values = [collection, ...(prefix?.values ?? []), ...(filtered?.values ?? [])];
+      const total = await query<{ n: string }>(db, `SELECT count(*) AS n FROM rag_document d WHERE ${where}`, values);
+      const page = values.length;
+      const rows = await query<DocumentSql>(db, `SELECT ${DOCUMENT_COLUMNS} FROM rag_document d WHERE ${where} ORDER BY d.source LIMIT $${page + 1} OFFSET $${page + 2}`, [...values, limit, offset]);
       return { total: Number(total.rows[0]?.n ?? 0), rows: rows.rows.map(documentOf) };
+    },
+
+    documentInfos: async (collection, sources) => {
+      if (sources.length === 0) return new Map();
+      const r = await query<InfoSql & { source: string }>(await pool(), `SELECT d.source, ${INFO_COLUMNS} FROM rag_document d WHERE d.collection = $1 AND d.source = ANY($2::text[])`, [
+        collection,
+        [...sources],
+      ]);
+      return new Map(r.rows.map((x) => [x.source, infoOf(x)]));
     },
 
     followCursor: async (feed, layer) => {
@@ -584,12 +961,13 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         // One collection per query, so the planner proves its partial index applies; their cosines compare, as one model embedded them all.
         const hits: Hit[] = [];
         for (const collection of scope.collections) {
+          const more = scopeSql(scope, 4);
           const r = await query<{ collection: string; id: string; value: number }>(
             client,
-            `SELECT collection, id, 1 - (embedding <=> $1::vector) AS value FROM rag_chunk
-             WHERE collection = $2 AND ${PREFIX.replaceAll("$PREFIX", "$3")}
-             ORDER BY embedding <=> $1::vector LIMIT $4`,
-            [vectorText(embedding), collection, scope.sourcePrefix ?? null, limit],
+            `SELECT c.collection, c.id, 1 - (c.embedding <=> $1::vector) AS value FROM rag_chunk c
+             WHERE c.collection = $2${more.text}
+             ORDER BY c.embedding <=> $1::vector LIMIT $3`,
+            [vectorText(embedding), collection, limit, ...more.values],
           );
           hits.push(...r.rows.map((x): Hit => ({ collection: x.collection, id: x.id, value: Number(x.value) })));
         }
@@ -642,6 +1020,7 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         // stop words of Postgres's english and romanian configurations left out ("the", "when": they match
         // nearly every passage and rank nothing):
         // a question rarely shares all its words with the passage that answers it.
+        const more = scopeSql(scope, 4);
         const r = await query<{ collection: string; id: string; value: number }>(
           client,
           `WITH q AS (
@@ -652,25 +1031,28 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
                AND to_tsvector('romanian', t.lexeme) <> ''::tsvector)
            SELECT c.collection, c.id, ts_rank(c.fts, q.tsq) AS value
            FROM rag_chunk c, q
-           WHERE q.tsq IS NOT NULL AND c.fts @@ q.tsq AND c.collection = ANY($2::text[]) AND ${PREFIX.replaceAll("$PREFIX", "$3").replaceAll("source", "c.source")}
-           ORDER BY value DESC, c.id LIMIT $4`,
-          [text, scope.collections, scope.sourcePrefix ?? null, limit],
+           WHERE q.tsq IS NOT NULL AND c.fts @@ q.tsq AND c.collection = ANY($2::text[])${more.text}
+           ORDER BY value DESC, c.id LIMIT $3`,
+          [text, scope.collections, limit, ...more.values],
         );
         return r.rows.map((x) => ({ collection: x.collection, id: x.id, value: Number(x.value) }));
       }),
 
     chunks: async (keys) => {
       if (keys.length === 0) return [];
-      const r = await query<ChunkSql>(
+      const r = await query<ChunkSql & InfoSql>(
         await pool(),
-        `SELECT c.collection, c.source, c.id, c.ordinal, c.location, c.body
-         FROM rag_chunk c JOIN unnest($1::text[], $2::text[]) AS k(collection, id) ON c.collection = k.collection AND c.id = k.id`,
+        `SELECT c.collection, c.source, c.id, c.ordinal, c.location, c.body, ${INFO_COLUMNS}
+         FROM rag_chunk c JOIN unnest($1::text[], $2::text[]) AS k(collection, id) ON c.collection = k.collection AND c.id = k.id
+         JOIN rag_document d ON d.collection = c.collection AND d.source = c.source`,
         [keys.map((k) => k.collection), keys.map((k) => k.id)],
       );
-      return r.rows.map((x): StoredChunk => x);
+      return r.rows.map(
+        (x): ChunkWithDocument => ({ collection: x.collection, source: x.source, id: x.id, ordinal: x.ordinal, location: x.location, body: x.body, document: infoOf(x) }),
+      );
     },
 
-    range: async (collection, source, from, to) => {
+    range: async (collection, source, from, to): Promise<readonly StoredChunk[]> => {
       const r = await query<ChunkSql>(
         await pool(),
         "SELECT collection, source, id, ordinal, location, body FROM rag_chunk WHERE collection = $1 AND source = $2 AND ordinal BETWEEN $3 AND $4 ORDER BY ordinal",

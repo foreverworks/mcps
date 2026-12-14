@@ -79,6 +79,7 @@ const connected = async (
     readonly namedOnlyInvalid?: readonly string[];
     readonly inference?: Deps["inference"];
     readonly inferenceForOptions?: Deps["inferenceForOptions"];
+    readonly migration?: Deps["migration"];
   } = {},
 ) => {
   const inbox = await mkdtemp(join(tmpdir(), "rag-inbox-"));
@@ -109,6 +110,7 @@ const connected = async (
     namedOnlyInvalid: over.namedOnlyInvalid ?? [],
     inference: over.inference,
     inferenceForOptions: over.inferenceForOptions,
+    migration: over.migration,
     store: over.wrapStore === undefined ? store : over.wrapStore(store),
     models: () => models,
     providers: { cloudflare: { missing: remote.missing } },
@@ -163,7 +165,7 @@ describe("the tool surface", () => {
 describe("index, search, read", () => {
   it("freezes copies, excludes them from default search and refuses mutations", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: "." });
     const snapshot = await s.call("snapshot_collections", { copies: [{ from: "docs", name: "frozen" }] });
     expect(snapshot.snapshots[0].snapshot).toBe(true);
@@ -178,14 +180,14 @@ describe("index, search, read", () => {
 
   it("indexes a folder, finds the passage that answers a paraphrased question first, and reads around it", async () => {
     const s = await connected();
-    expect((await s.call("create_collection", { name: "docs", description: "test" })).created).toBe(true);
+    expect((await s.call("create_collection", { source_kind: "file", name: "docs", description: "test" })).created).toBe(true);
     const indexed = await s.call("index_path", { collection: "docs", path: "." });
     expect(indexed).toMatchObject({ files: 3, indexed: 3, failed: 0, chunks_removed: 0 });
     expect(indexed.chunks_embedded).toBeGreaterThanOrEqual(3);
 
     const found = await s.call("search", { ...alone("Who pays for major repairs to the building structure?"), limit: 2 });
     expect(found.reranked).toBe(true);
-    expect(found.results[0].source).toBe(join(s.inbox, "lease/contract.md"));
+    expect(found.results[0].source).toBe(`file:${join(s.inbox, "lease/contract.md")}`);
     expect(found.results[0].location).toBe("Lease > Repairs");
     expect(found.results[0].text).toContain("paid by the landlord");
 
@@ -197,23 +199,23 @@ describe("index, search, read", () => {
     expect(whole.chunks.map((c: { text: string }) => c.text).join(" ")).toContain("fifth day");
 
     const scoped = await s.call("search", { ...alone("watered in the morning"), source_prefix: join(s.inbox, "lease/") });
-    expect(scoped.results.every((r: { source: string }) => r.source.startsWith(join(s.inbox, "lease/")))).toBe(true);
+    expect(scoped.results.every((r: { source: string }) => r.source.startsWith(`file:${join(s.inbox, "lease/")}`))).toBe(true);
   });
 
   it("retrieves each phrasing in `also` as well, and reranks the merged candidates against the query", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: "." });
     const query = "Cine plătește reparațiile capitale?";
     const helped = await s.call("search", { query, also: ["Who pays for major repairs to the structure?", query], limit: 1, candidates: 2 });
     expect(helped.also).toEqual(["Who pays for major repairs to the structure?"]);
-    expect(helped.results[0].source).toBe(join(s.inbox, "lease/contract.md"));
+    expect(helped.results[0].source).toBe(`file:${join(s.inbox, "lease/contract.md")}`);
     expect((await s.call("search", { ...alone(query), limit: 1 })).also).toBeUndefined();
   });
 
   it("refuses a search without at least two `also` phrasings, saying what to send", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     const query = "Who pays for major repairs?";
     for (const also of [undefined, [], ["repairs landlord"], ["a", "b", "c", "d", "e"]]) {
       const result = (await s.client.callTool({ name: "search", arguments: also === undefined ? { query } : { query, also } })) as { isError?: boolean; content: { text: string }[] };
@@ -227,7 +229,7 @@ describe("index, search, read", () => {
 
   it("re-indexes only what changed, and prunes a file that is gone", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const first = s.embedded.length;
     const again = await s.call("index_path", { collection: "docs", path: s.inbox });
@@ -246,8 +248,8 @@ describe("index, search, read", () => {
     // The emptied file keeps its place with no chunks: nothing of it is found, and it is not read again.
     const listed = await s.call("list_sources", { collection: "docs" });
     expect(listed.sources.map((x: { source: string; chunks: number }) => [x.source, x.chunks])).toEqual([
-      [join(s.inbox, "garden/notes.md"), 0],
-      [join(s.inbox, "lease/contract.md"), 3],
+      [`file:${join(s.inbox, "garden/notes.md")}`, 0],
+      [`file:${join(s.inbox, "lease/contract.md")}`, 3],
     ]);
     expect(s.store.rows().some((r) => r.source.endsWith("garden/notes.md"))).toBe(false);
     expect(await s.call("index_path", { collection: "docs", path: s.inbox })).toMatchObject({ unchanged: 2, skipped: 0 });
@@ -256,7 +258,7 @@ describe("index, search, read", () => {
 
   it("prunes only the folder's own files when not recursive, and never a dot-named path", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await writeFile(join(s.inbox, "top.md"), "# Top\n\nA file at the top of the folder, about the boiler service.");
     await mkdir(join(s.inbox, ".drafts"));
     await writeFile(join(s.inbox, ".drafts/plan.md"), "# Plan\n\nA draft indexed by its own path, about the move.");
@@ -273,7 +275,7 @@ describe("index, search, read", () => {
 
   it("goes on past max_files when called again, and counts files it does not read without stopping on them", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await writeFile(join(s.inbox, "garden/photo.heic"), "not read");
     const calls = [];
     for (let i = 0; i < 3; i += 1) calls.push(await s.call("index_path", { collection: "docs", path: s.inbox, max_files: 1 }));
@@ -300,20 +302,20 @@ describe("index, search, read", () => {
         },
       }),
     });
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const contract = join(s.inbox, "lease/contract.md");
     await writeFile(contract, `${DOCS["lease/contract.md"]}\n\n## Keys\n\nThe tenant returns both keys at the end.`);
     race = true;
     const out = await s.call("index_path", { collection: "docs", path: contract });
     expect(out).toMatchObject({ indexed: 1, failed: 0 });
-    expect(s.store.rows().filter((r) => r.source === contract)).toHaveLength(3);
+    expect(s.store.rows().filter((r) => r.source === `file:${contract}`)).toHaveLength(3);
     expect((await s.call("read_document", { collection: "docs", source: contract })).chunks).toHaveLength(3);
   });
 
   it("reads unchanged files again when the language changes, keeping every embedding", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox, language: "eng" });
     expect(await s.call("index_path", { collection: "docs", path: s.inbox, language: "ron" })).toMatchObject({ indexed: 3, chunks_embedded: 0, chunks_removed: 0 });
     expect(await s.call("index_path", { collection: "docs", path: s.inbox, language: "ron" })).toMatchObject({ unchanged: 3 });
@@ -321,18 +323,18 @@ describe("index, search, read", () => {
 
   it("indexes a UTF-16 text file and drops NUL characters instead of failing the call", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await writeFile(join(s.inbox, "export.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Invoice total for the boiler repair.", "utf16le")]));
     await writeFile(join(s.inbox, "nul.txt"), "Meter reading\u0000 taken in January.");
     const out = await s.call("index_path", { collection: "docs", path: s.inbox });
     expect(out).toMatchObject({ indexed: 5, failed: 0 });
     expect(s.store.rows().some((r) => r.body.includes("\u0000"))).toBe(false);
-    expect((await s.call("search", { ...alone("boiler repair invoice"), rerank: false })).results[0].source).toBe(join(s.inbox, "export.txt"));
+    expect((await s.call("search", { ...alone("boiler repair invoice"), rerank: false })).results[0].source).toBe(`file:${join(s.inbox, "export.txt")}`);
   });
 
   it("removes a folder given with extra slashes, and refuses to empty the collection that way", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     expect((await s.call("remove_source", { collection: "docs", path: `${s.inbox}//lease/./` })).documents_removed).toBe(2);
     const all = await s.call("remove_source", { collection: "docs", path: "/" });
@@ -343,7 +345,7 @@ describe("index, search, read", () => {
     const s = await connected();
     expect(idempotentWrites(POLICY)).toEqual(["create_collection", "import_chunks", "index_path", "remove_source"]);
     for (let i = 0; i < 2; i += 1) {
-      await s.call("create_collection", { name: "docs", description: "same" });
+      await s.call("create_collection", { source_kind: "file", name: "docs", description: "same" });
       await s.call("index_path", { collection: "docs", path: s.inbox });
     }
     const rows = s.store.rows().length;
@@ -355,7 +357,7 @@ describe("index, search, read", () => {
 
   it("refuses a path outside its roots and passes over links", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await symlink("/etc", join(s.inbox, "etc-link"));
     const out = await s.call("index_path", { collection: "docs", path: "/etc/hostname" });
     expect(out.error.kind).toBe("input");
@@ -366,7 +368,7 @@ describe("index, search, read", () => {
 
   it.skipIf(process.getuid?.() === 0)("reports a file it may not open with the reason and its system code, and indexes the rest", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     const locked = join(s.inbox, "lease/locked.md");
     await writeFile(locked, "# Locked\n\nA file whose owner did not let this server read it.");
     await chmod(locked, 0o000);
@@ -381,17 +383,17 @@ describe("index, search, read", () => {
     const s = await connected({
       reranker: { info: async () => ({ model: "x" }), rerank: async () => Promise.reject(new Error("connection refused")) },
     });
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const found = await s.call("search", { ...alone("heating season October") });
     expect(found.reranked).toBe(false);
     expect(found.note).toContain("connection refused");
-    expect(found.results[0].source).toBe(join(s.inbox, "lease/annex.txt"));
+    expect(found.results[0].source).toBe(`file:${join(s.inbox, "lease/annex.txt")}`);
   });
 
   it("drops a collection with everything in it, and says what went", async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const dropped = await s.call("drop_collection", { name: "docs" });
     expect(dropped).toMatchObject({ dropped: "docs", documents: 3 });
@@ -402,7 +404,7 @@ describe("index, search, read", () => {
   it("indexes a collection set to a remote provider there, reports what it cost, and still embeds questions locally", async () => {
     const sent: string[] = [];
     const s = await connected({ remote: fakeRemote({ sent }) });
-    const made = await s.call("create_collection", { name: "docs", embedding_provider: "cloudflare" });
+    const made = await s.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "cloudflare" });
     expect(made.collection).toMatchObject({ provider: "cloudflare", provider_model: "@cf/test/embed", model: "test/embed@r1", provider_probe: { agrees: true, min_cosine: 1, texts: PROBE_TEXTS.length } });
     const indexed = await s.call("index_path", { collection: "docs", path: s.inbox });
     expect(indexed.indexed).toBe(3);
@@ -421,12 +423,12 @@ describe("index, search, read", () => {
 
   it("refuses a remote provider that does not embed as the local endpoint, and one that is not configured", async () => {
     const odd = await connected({ remote: fakeRemote({ embed: async (texts) => ({ vectors: texts.map((t) => fakeEmbed(`${t} skew skew skew`)), usage: { requests: 1, texts: texts.length, tokens: 1, neurons: 0 } }) }) });
-    const refused = await odd.call("create_collection", { name: "docs", embedding_provider: "cloudflare" });
+    const refused = await odd.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "cloudflare" });
     expect(refused.error).toMatchObject({ kind: "mismatch" });
     expect(refused.error.message).toMatch(/probe cosine 0\.\d+/u);
     expect((await odd.call("list_collections")).count).toBe(0);
     const bare = await connected({ remote: fakeRemote({ missing: async () => ["RAG_CLOUDFLARE_ACCOUNT_ID", "RAG_CLOUDFLARE_API_TOKEN_FILE"] }) });
-    const unset = await bare.call("create_collection", { name: "docs", embedding_provider: "cloudflare" });
+    const unset = await bare.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "cloudflare" });
     expect(unset.error).toMatchObject({ kind: "config", variable: "RAG_CLOUDFLARE_ACCOUNT_ID" });
     const health = await bare.call("health");
     expect(health.providers).toEqual({ cloudflare: { configured: false, missing: ["RAG_CLOUDFLARE_ACCOUNT_ID", "RAG_CLOUDFLARE_API_TOKEN_FILE"] } });
@@ -436,17 +438,17 @@ describe("index, search, read", () => {
   it("moves a collection between providers without embedding again what it holds", async () => {
     const sent: string[] = [];
     const s = await connected({ remote: fakeRemote({ sent }) });
-    await s.call("create_collection", { name: "docs", description: "kept" });
+    await s.call("create_collection", { source_kind: "file", name: "docs", description: "kept" });
     const first = await s.call("index_path", { collection: "docs", path: s.inbox, max_files: 1 });
     expect(first.embedding).toEqual({ embedding_model: "default", provider: "local", model: "test/embed@r1", requests: expect.any(Number), texts: first.chunks_embedded });
-    const moved = await s.call("create_collection", { name: "docs", embedding_provider: "cloudflare" });
+    const moved = await s.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "cloudflare" });
     expect(moved).toMatchObject({ created: false, switched: { from: "local", to: "cloudflare" }, collection: { description: "kept", provider: "cloudflare" } });
     const rest = await s.call("index_path", { collection: "docs", path: s.inbox });
     expect(rest).toMatchObject({ indexed: 2, unchanged: 1 });
     expect(sent.filter((t) => !PROBE_TEXTS.includes(t))).toHaveLength(rest.chunks_embedded);
     // Unnamed, the provider stays; named again, it goes back with no probe.
-    expect((await s.call("create_collection", { name: "docs" })).collection.provider).toBe("cloudflare");
-    const back = await s.call("create_collection", { name: "docs", embedding_provider: "local" });
+    expect((await s.call("create_collection", { source_kind: "file", name: "docs" })).collection.provider).toBe("cloudflare");
+    const back = await s.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "local" });
     expect(back.collection).toMatchObject({ provider: "local", provider_model: "test/embed@r1" });
     expect(back.collection.provider_probe).toBeUndefined();
   });
@@ -464,7 +466,7 @@ describe("index, search, read", () => {
         batch: 50,
       }),
     });
-    await s.call("create_collection", { name: "docs", embedding_provider: "cloudflare" });
+    await s.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "cloudflare" });
     const stopped = await s.call("index_path", { collection: "docs", path: s.inbox });
     expect(stopped.error).toMatchObject({ kind: "provider", reason: "quota" });
     const listed = (await s.call("list_collections")).collections[0];
@@ -485,7 +487,7 @@ describe("index, search, read", () => {
         },
       }),
     });
-    await s.call("create_collection", { name: "docs", embedding_provider: "cloudflare" });
+    await s.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "cloudflare" });
     const first = await s.call("index_path", { collection: "docs", path: s.inbox, max_files: 2 });
     expect(first).toMatchObject({ indexed: 2, more: true });
     expect(most).toBe(2);
@@ -498,7 +500,7 @@ describe("index, search, read", () => {
     const s = await connected({
       wrapStore: (store) => ({ ...store, matching: async () => fail({ kind: "database", code: "57014", message: "canceling statement due to statement timeout" }) }),
     });
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const found = await s.call("search", { ...alone("Who pays for major repairs to the structure?"), limit: 1 });
     expect(found.results[0]?.source).toMatch(/contract\.md$/u);
@@ -518,7 +520,7 @@ describe("similar", () => {
       await mkdir(join(s.inbox, path, ".."), { recursive: true });
       await writeFile(join(s.inbox, path), text);
     }
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     return s;
   };
@@ -527,8 +529,8 @@ describe("similar", () => {
     const s = await withNotes({ "notes/pricing.md": PRICING, "notes/pricing-copy.md": PRICING, "notes/pricing-draft.md": DRAFT });
     const source = join(s.inbox, "notes/pricing.md");
     const found = await s.call("similar", { collection: "docs", source });
-    expect(found).toMatchObject({ collection: "docs", source, chunks: 2, compared: 2, sampled: false });
-    const names = found.results.map((r: { source: string }) => r.source.slice(s.inbox.length + 1));
+    expect(found).toMatchObject({ collection: "docs", source: `file:${source}`, ref: `file:${source}`, source_kind: "file", chunks: 2, compared: 2, sampled: false });
+    const names = found.results.map((r: { source: string }) => r.source.slice(`file:${s.inbox}/`.length));
     expect(names.slice(0, 2)).toEqual(["notes/pricing-copy.md", "notes/pricing-draft.md"]);
     expect(names).not.toContain("notes/pricing.md");
     expect(found.results[0]).toMatchObject({ score: 1, forward: 1, backward: 1, chunks: 2, sampled: false });
@@ -549,7 +551,7 @@ describe("similar", () => {
     expect(best).toMatchObject({ value: 1, location: "Pricing", source_location: "Pricing" });
     const theirs = await s.call("expand", { collection: "docs", id: best.chunk, before: 0, after: 0 });
     const mine = await s.call("expand", { collection: "docs", id: best.source_chunk, before: 0, after: 0 });
-    expect([theirs.source, mine.source]).toEqual([join(s.inbox, "notes/pricing-copy.md"), source]);
+    expect([theirs.source, mine.source]).toEqual([`file:${join(s.inbox, "notes/pricing-copy.md")}`, `file:${source}`]);
     expect(theirs.chunks[0].text).toBe(mine.chunks[0].text);
   });
 
@@ -564,7 +566,7 @@ describe("similar", () => {
 
     expect((await s.call("similar", { collection: "docs", source: join(s.inbox, "notes/pricing.md"), limit: 1 })).results).toHaveLength(1);
     const high = await s.call("similar", { collection: "docs", source: join(s.inbox, "notes/pricing.md"), min_score: draft.score });
-    expect(high.results.map((r: { source: string }) => r.source.slice(s.inbox.length + 1))).toEqual(["notes/pricing-copy.md", "notes/pricing-draft.md"]);
+    expect(high.results.map((r: { source: string }) => r.source.slice(`file:${s.inbox}/`.length))).toEqual(["notes/pricing-copy.md", "notes/pricing-draft.md"]);
     const exact = await s.call("similar", { collection: "docs", source: join(s.inbox, "notes/pricing.md"), min_score: 1 });
     expect(exact.results.map((r: { score: number }) => r.score)).toEqual([1]);
     // One nearest chunk per compared chunk finds at most as many documents as the source has chunks.
@@ -575,11 +577,11 @@ describe("similar", () => {
     const s = await withNotes({ "long/one.md": sections(70, "Part"), "long/two.md": sections(70, "Part"), "long/short.md": sections(3, "Part") });
     const found = await s.call("similar", { collection: "docs", source: join(s.inbox, "long/one.md") });
     expect(found).toMatchObject({ chunks: 70, compared: 64, sampled: true });
-    expect(found.results[0]).toMatchObject({ source: join(s.inbox, "long/two.md"), score: 1, chunks: 70, sampled: true });
+    expect(found.results[0]).toMatchObject({ source: `file:${join(s.inbox, "long/two.md")}`, score: 1, chunks: 70, sampled: true });
     // The source is whole here; the long document is a result, and its entry says it was sampled.
     const short = await s.call("similar", { collection: "docs", source: join(s.inbox, "long/short.md") });
     expect(short).toMatchObject({ chunks: 3, compared: 3, sampled: false });
-    expect(short.results.find((r: { source: string }) => r.source === join(s.inbox, "long/one.md"))).toMatchObject({ chunks: 70, sampled: true });
+    expect(short.results.find((r: { source: string }) => r.source === `file:${join(s.inbox, "long/one.md")}`)).toMatchObject({ chunks: 70, sampled: true });
   });
 
   it("answers a document with no chunks with no results", async () => {
@@ -589,7 +591,7 @@ describe("similar", () => {
     await s.call("index_path", { collection: "docs", path: blank });
     await writeFile(blank, "");
     await s.call("index_path", { collection: "docs", path: blank });
-    expect(await s.call("similar", { collection: "docs", source: blank })).toEqual({ collection: "docs", source: blank, chunks: 0, compared: 0, sampled: false, results: [] });
+    expect(await s.call("similar", { collection: "docs", source: blank })).toMatchObject({ collection: "docs", source: `file:${blank}`, ref: `file:${blank}`, source_kind: "file", chunks: 0, compared: 0, sampled: false, results: [] });
   });
 
   it("reports a collection that does not exist as search does, and a source that is not indexed with a hint to list_sources", async () => {
@@ -618,8 +620,8 @@ describe("several embedding models", () => {
   it("keeps each collection with the model that built it, and searches each with its own", async () => {
     const seen = { texts: [] as string[], prompts: [] as (string | undefined)[] };
     const s = await connected({ models: (first) => [first, otherModel(seen)] });
-    expect((await s.call("create_collection", { name: "docs" })).embedding_model).toBe("default");
-    const made = await s.call("create_collection", { name: "salted", embedding_model: "other" });
+    expect((await s.call("create_collection", { source_kind: "file", name: "docs" })).embedding_model).toBe("default");
+    const made = await s.call("create_collection", { source_kind: "file", name: "salted", embedding_model: "other" });
     expect(made).toMatchObject({ created: true, embedding_model: "other", collection: { model: "test/other@r2", provider: "local" } });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const before = s.embedded.length;
@@ -653,21 +655,21 @@ describe("several embedding models", () => {
 
   it("refuses to change a collection's model, an unknown model, and a remote provider a model has no counterpart at", async () => {
     const s = await connected({ models: (first) => [first, otherModel({ texts: [], prompts: [] })] });
-    await s.call("create_collection", { name: "docs" });
-    const moved = await s.call("create_collection", { name: "docs", embedding_model: "other" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
+    const moved = await s.call("create_collection", { source_kind: "file", name: "docs", embedding_model: "other" });
     expect(moved.error).toMatchObject({ kind: "input" });
     expect(moved.error.message).toContain("a collection keeps its model");
-    expect((await s.call("create_collection", { name: "docs", embedding_model: "default" })).created).toBe(false);
-    const unknown = await s.call("create_collection", { name: "more", embedding_model: "nope" });
+    expect((await s.call("create_collection", { source_kind: "file", name: "docs", embedding_model: "default" })).created).toBe(false);
+    const unknown = await s.call("create_collection", { source_kind: "file", name: "more", embedding_model: "nope" });
     expect(unknown.error.message).toContain("default, other");
-    const remote = await s.call("create_collection", { name: "more", embedding_model: "other", embedding_provider: "cloudflare" });
+    const remote = await s.call("create_collection", { source_kind: "file", name: "more", embedding_model: "other", embedding_provider: "cloudflare" });
     expect(remote.error).toMatchObject({ kind: "config", variable: "RAG_EMBED_MODELS" });
   });
 
   it("refuses a collection no endpoint serves the model of any more, naming what they serve", async () => {
     let revision = "r1";
     const s = await connected({ models: (first) => [{ ...first, embedder: { ...first.embedder, info: async () => ({ model: "test/embed", revision }) } }] });
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     revision = "r9";
     const found = await s.call("search", { ...alone("heating season") });
@@ -751,7 +753,7 @@ describe("local-only collections", () => {
     const remote = remoteQueryInference();
     const s = await connected({ localOnly: over.localOnly ?? new Set(["journal"]), inference: remote.inference, inferenceForOptions: remote.inferenceForOptions });
     for (const name of ["journal", "docs"]) {
-      await s.call("create_collection", { name });
+      await s.call("create_collection", { source_kind: "file", name });
       await s.call("index_path", { collection: name, path: "." });
     }
     return { ...s, seen: remote.seen };
@@ -791,7 +793,7 @@ describe("local-only collections", () => {
     expect((await s.call("search", { ...alone(QUESTION), collections: ["journal"] })).results[0].collection).toBe("journal");
     // With nothing else to search, the default says why it found nothing.
     const only = await connected({ localOnly: new Set(["journal"]) });
-    await only.call("create_collection", { name: "journal" });
+    await only.call("create_collection", { source_kind: "file", name: "journal" });
     await only.call("index_path", { collection: "journal", path: "." });
     expect(await only.call("search", { ...alone(QUESTION) })).toMatchObject({ results: [], note: expect.stringContaining("RAG_LOCAL_ONLY_COLLECTIONS") });
   });
@@ -800,24 +802,24 @@ describe("local-only collections", () => {
     const sent: string[] = [];
     const localOnly = new Set(["journal"]);
     const s = await connected({ localOnly, remote: fakeRemote({ sent }) });
-    const refused = await s.call("create_collection", { name: "journal", embedding_provider: "cloudflare" });
+    const refused = await s.call("create_collection", { source_kind: "file", name: "journal", embedding_provider: "cloudflare" });
     expect(refused.error).toMatchObject({ kind: "input" });
     expect(refused.error.message).toContain("RAG_LOCAL_ONLY_COLLECTIONS");
     expect((await s.call("list_collections")).count).toBe(0);
     expect(sent).toEqual([]);
     // Another name is not affected.
-    expect(await s.call("create_collection", { name: "docs", embedding_provider: "cloudflare" })).toMatchObject({ created: true });
+    expect(await s.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "cloudflare" })).toMatchObject({ created: true });
     // A collection made remote before its name was listed: refused until it is moved here.
-    await s.call("create_collection", { name: "notes", embedding_provider: "cloudflare" });
+    await s.call("create_collection", { source_kind: "file", name: "notes", embedding_provider: "cloudflare" });
     localOnly.add("notes");
     const probed = [...sent];
     const embeddedBefore = s.embedded.length;
     const indexed = await s.call("index_path", { collection: "notes", path: "." });
     expect(indexed.error).toMatchObject({ kind: "input" });
     expect(indexed.error.message).toContain("RAG_LOCAL_ONLY_COLLECTIONS");
-    expect(await s.call("create_collection", { name: "notes" })).toMatchObject({ error: { kind: "input" } });
+    expect(await s.call("create_collection", { source_kind: "file", name: "notes" })).toMatchObject({ error: { kind: "input" } });
     expect(s.embedded.length).toBe(embeddedBefore);
-    expect(await s.call("create_collection", { name: "notes", embedding_provider: "local" })).toMatchObject({ switched: { from: "cloudflare", to: "local" } });
+    expect(await s.call("create_collection", { source_kind: "file", name: "notes", embedding_provider: "local" })).toMatchObject({ switched: { from: "cloudflare", to: "local" } });
     expect(await s.call("index_path", { collection: "notes", path: "." })).toMatchObject({ indexed: 3, embedding: { provider: "local" } });
     // Nothing but the probes of the two remote collections made before it was listed ever reached the provider.
     expect(sent).toEqual(probed);
@@ -853,7 +855,7 @@ describe("local-only collections", () => {
   it("fails health on an entry that is not a collection name, and lists names that match no collection yet", async () => {
     const parsed = localOnlyFrom({ RAG_LOCAL_ONLY_COLLECTIONS: "Journal,journal;notes,journal notes,later" });
     const s = await connected({ localOnly: parsed.names, localOnlyInvalid: parsed.invalid });
-    await s.call("create_collection", { name: "journal" });
+    await s.call("create_collection", { source_kind: "file", name: "journal" });
     const health = await s.call("health");
     expect(health.ok).toBe(false);
     expect(health.local_only_collections).toEqual(["journal", "later"]);
@@ -868,7 +870,7 @@ describe("local-only collections", () => {
     expect(ok).toMatchObject({ local_only_collections: ["later"], local_only_unknown: ["later"] });
     expect(ok.local_only_invalid).toBeUndefined();
     expect(localOnlyProblems(ok.problems)).toEqual([]);
-    await fine.call("create_collection", { name: "later" });
+    await fine.call("create_collection", { source_kind: "file", name: "later" });
     expect((await fine.call("health")).local_only_unknown).toBeUndefined();
   });
 
@@ -897,7 +899,7 @@ describe("local-only collections", () => {
     expect(found.inference.map((i: { provider: string }) => i.provider)).toEqual(["cloudflare", "cloudflare"]);
     expect(s.seen.embed.length).toBeGreaterThan(0);
     expect(await s.call("snapshot_collections", { copies: [{ from: "journal", name: "journal-frozen" }] })).toMatchObject({ snapshots: [{ name: "journal-frozen" }] });
-    expect(await s.call("create_collection", { name: "remote", embedding_provider: "cloudflare" })).toMatchObject({ created: true });
+    expect(await s.call("create_collection", { source_kind: "file", name: "remote", embedding_provider: "cloudflare" })).toMatchObject({ created: true });
     expect((await s.call("health")).local_only_collections).toEqual([]);
   });
 });
@@ -910,7 +912,7 @@ describe("named-only collections", () => {
     const remote = remoteQueryInference();
     const s = await connected({ namedOnly: over.namedOnly ?? new Set(["journal"]), localOnly: over.localOnly ?? new Set(), inference: remote.inference, inferenceForOptions: remote.inferenceForOptions });
     for (const name of ["journal", "docs"]) {
-      await s.call("create_collection", { name });
+      await s.call("create_collection", { source_kind: "file", name });
       await s.call("index_path", { collection: name, path: "." });
     }
     return { ...s, seen: remote.seen };
@@ -930,11 +932,11 @@ describe("named-only collections", () => {
     expect(named.left_out_named_only).toBeUndefined();
     expect(named.inference.map((i: { provider: string }) => i.provider)).toEqual(["cloudflare", "cloudflare"]);
     // Indexing at a remote provider and snapshots are not refused.
-    expect(await s.call("create_collection", { name: "journal-remote", embedding_provider: "cloudflare" })).toMatchObject({ created: true });
+    expect(await s.call("create_collection", { source_kind: "file", name: "journal-remote", embedding_provider: "cloudflare" })).toMatchObject({ created: true });
     expect(await s.call("snapshot_collections", { copies: [{ from: "journal", name: "journal-frozen" }] })).toMatchObject({ snapshots: [{ name: "journal-frozen" }] });
     // With nothing else to search, the default says why it found nothing.
     const only = await connected({ namedOnly: new Set(["journal"]) });
-    await only.call("create_collection", { name: "journal" });
+    await only.call("create_collection", { source_kind: "file", name: "journal" });
     await only.call("index_path", { collection: "journal", path: "." });
     expect(await only.call("search", { ...alone(QUESTION) })).toMatchObject({ results: [], left_out_named_only: ["journal"], note: expect.stringContaining("RAG_NAMED_ONLY_COLLECTIONS") });
   });
@@ -957,7 +959,7 @@ describe("named-only collections", () => {
 
     const parsed = namedOnlyFrom(env("journal,later,journal;notes"));
     const s = await connected({ namedOnly: parsed.names, namedOnlyInvalid: parsed.invalid });
-    await s.call("create_collection", { name: "journal" });
+    await s.call("create_collection", { source_kind: "file", name: "journal" });
     const health = await s.call("health");
     expect(health.ok).toBe(false);
     expect(health).toMatchObject({ named_only_collections: ["journal", "later"], named_only_unknown: ["later"], named_only_invalid: ["journal;notes"], local_only_collections: [] });
@@ -975,7 +977,7 @@ describe("token-bounded remote indexing", () => {
     const sent: string[] = [];
     const remote = fakeRemote({ sent, tokenBudget: 1 });
     const s = await connected({ remote });
-    await s.call("create_collection", { name: "docs", embedding_provider: "cloudflare" });
+    await s.call("create_collection", { source_kind: "file", name: "docs", embedding_provider: "cloudflare" });
     sent.length = 0;
 
     const indexed = await s.call("index_path", { collection: "docs", path: s.inbox });
@@ -984,6 +986,162 @@ describe("token-bounded remote indexing", () => {
     expect(indexed.chunks_embedded).toBe(0);
     expect(sent).toEqual([]);
     expect((await s.store.documents("docs", { limit: 20, offset: 0 })).total).toBe(0);
+  });
+});
+
+describe("source kinds", () => {
+  const issue = (n: number, state: string, updated: string, body: string) =>
+    `---\nrag:\n  ref: github-issue:example/project#${n}\n  meta:\n    repo: example/project\n    number: ${n}\n    state: ${state}\n    created: 2024-01-01T00:00:00Z\n    updated: ${updated}\n    labels: [boiler]\n---\n# Issue ${n}\n\n${body}`;
+  const withIssues = async (over: Parameters<typeof connected>[0] = {}) => {
+    const s = await connected(over);
+    await mkdir(join(s.inbox, "issues"));
+    await writeFile(join(s.inbox, "issues/1.md"), issue(1, "open", "2024-01-01T00:00:00Z", "The boiler leaks water under the valve every morning."));
+    await writeFile(join(s.inbox, "issues/2.md"), issue(2, "closed", "2025-12-30T00:00:00+02:00", "The boiler leaks water near the valve every morning."));
+    await s.call("create_collection", { name: "issues", source_kind: "github-issue" });
+    expect(await s.call("index_path", { collection: "issues", path: join(s.inbox, "issues") })).toMatchObject({ indexed: 2, failed: 0 });
+    return s;
+  };
+  const BOILER = alone("Why does the boiler leak water at the valve?");
+
+  it("describes each hit by its kind: reference, version, metadata and where to read the original", async () => {
+    const s = await withIssues();
+    const found = await s.call("search", { ...BOILER, collections: ["issues"] });
+    const first = found.results.find((r: { source: string }) => r.source === "github-issue:example/project#2");
+    expect(first).toMatchObject({
+      ref: "github-issue:example/project#2",
+      source_kind: "github-issue",
+      version: "2025-12-29T22:00:00.000Z",
+      meta: { repo: "example/project", number: 2, state: "closed", labels: ["boiler"], updated: "2025-12-29T22:00:00.000Z" },
+      original: { url: "https://github.com/example/project/issues/2" },
+    });
+    // Only the body is indexed: the frontmatter is not part of any passage.
+    expect(found.results.every((r: { text: string }) => !r.text.includes("rag:"))).toBe(true);
+    const read = await s.call("read_document", { collection: "issues", source: "github-issue:example/project#1" });
+    expect(read).toMatchObject({ ref: "github-issue:example/project#1", meta: { state: "open" }, original: { url: "https://github.com/example/project/issues/1" } });
+
+    // A file's hit names its kind, its content hash as version and when it was modified, and no original beyond itself.
+    await s.call("create_collection", { name: "docs", source_kind: "file" });
+    await s.call("index_path", { collection: "docs", path: join(s.inbox, "lease") });
+    const file = (await s.call("search", { ...alone("Who pays for major repairs?"), collections: ["docs"] })).results[0];
+    expect(file).toMatchObject({ source: `file:${join(s.inbox, "lease/contract.md")}`, ref: `file:${join(s.inbox, "lease/contract.md")}`, source_kind: "file", meta: { modified: expect.any(String) } });
+    expect(file.version).toMatch(/^[0-9a-f]{64}$/u);
+    expect(file.original).toBeUndefined();
+  });
+
+  it("filters search and list_sources by metadata, and refuses a field a collection's kind does not declare", async () => {
+    const s = await withIssues();
+    const open = await s.call("search", { ...BOILER, collections: ["issues"], where: { state: "open" } });
+    expect(open.results.length).toBeGreaterThan(0);
+    expect(open.results.every((r: { source: string }) => r.source === "github-issue:example/project#1")).toBe(true);
+    const recent = await s.call("search", { ...BOILER, collections: ["issues"], where: { updated: { gte: "2025-01-01T00:00:00Z" }, labels: { contains: "boiler" } } });
+    expect(new Set(recent.results.map((r: { source: string }) => r.source))).toEqual(new Set(["github-issue:example/project#2"]));
+    expect((await s.call("search", { ...BOILER, collections: ["issues"], where: { number: { gt: 2 } } })).results).toEqual([]);
+    expect((await s.call("list_sources", { collection: "issues", where: { state: "closed" } })).sources.map((x: { source: string }) => x.source)).toEqual(["github-issue:example/project#2"]);
+
+    const undeclared = await s.call("search", { ...BOILER, collections: ["issues"], where: { author: "someone" } });
+    expect(undeclared.error).toMatchObject({ kind: "input" });
+    expect(undeclared.error.message).toContain('do not declare "author"');
+    await s.call("create_collection", { name: "docs", source_kind: "file" });
+    const mixed = await s.call("search", { ...BOILER, collections: ["issues", "docs"], where: { state: "open" } });
+    expect(mixed.error.message).toContain('collection "docs" holds file documents');
+    expect((await s.call("search", { ...BOILER, collections: ["issues"], where: { state: "merged" } })).error).toMatchObject({ kind: "input" });
+  });
+
+  it("moves newer documents up only when prefer_recent asks, and says how much", async () => {
+    const s = await withIssues();
+    const plain = await s.call("search", { ...BOILER, collections: ["issues"] });
+    expect(plain.preferred_recent).toBeUndefined();
+    expect(plain.results.every((r: { scores: { recency?: number } }) => r.scores.recency === undefined)).toBe(true);
+    const recent = await s.call("search", { ...BOILER, collections: ["issues"], prefer_recent: true });
+    expect(recent.preferred_recent).toBe(true);
+    const recency = (source: string) => recent.results.find((r: { source: string }) => r.source === source)?.scores.recency as number;
+    expect(recency("github-issue:example/project#2")).toBeGreaterThan(recency("github-issue:example/project#1"));
+    expect(recency("github-issue:example/project#2")).toBeLessThanOrEqual(1);
+  });
+
+  it("refuses a file that does not describe its document, naming the file and why", async () => {
+    const s = await withIssues();
+    await writeFile(join(s.inbox, "issues/3.md"), "# No frontmatter\n\nJust text.");
+    await writeFile(join(s.inbox, "issues/4.md"), issue(4, "open", "2024-01-01T00:00:00Z", "text").replace("number: 4", "number: 5"));
+    await writeFile(join(s.inbox, "issues/notes.txt"), "plain text");
+    const out = await s.call("index_path", { collection: "issues", path: join(s.inbox, "issues") });
+    expect(out).toMatchObject({ unchanged: 2, failed: 2 });
+    const why = JSON.stringify(out);
+    expect(why).toContain("no YAML frontmatter");
+    expect(why).toContain("disagrees with the reference");
+    expect(why).toContain("notes.txt");
+    expect(why).toContain("reads markdown files that describe their document");
+  });
+
+  it("lists each collection's kind, needs one to make a collection, and keeps the one a collection has", async () => {
+    const s = await withIssues();
+    const listed = (await s.call("list_collections")).collections.find((c: { name: string }) => c.name === "issues");
+    expect(listed).toMatchObject({ source_kind: "github-issue", source: { reference: "github-issue:<owner>/<repo>#<number>", versioning: "latest", recency: "updated", stale_after_days: 2 } });
+    expect(Object.keys(listed.source.fields)).toEqual(["repo", "number", "state", "created", "updated", "labels", "status"]);
+    const none = (await s.client.callTool({ name: "create_collection", arguments: { name: "more" } })) as { isError?: boolean; content: { text: string }[] };
+    expect(none.isError).toBe(true);
+    expect(none.content[0]?.text).toContain("source_kind");
+    expect((await s.call("create_collection", { name: "issues", source_kind: "github-issue" })).created).toBe(false);
+    const other = await s.call("create_collection", { name: "issues", source_kind: "file" });
+    expect(other.error).toMatchObject({ kind: "input" });
+    expect(other.error.message).toContain("github-issue");
+  });
+
+  it("keeps versions of a law apart by the days they were in force, and searches the one in force on a day", async () => {
+    const s = await connected();
+    await s.call("create_collection", { name: "laws", source_kind: "legislatie" });
+    const unit = (text: string): number[] => {
+      const v = fakeEmbed(text);
+      const norm = Math.hypot(...v);
+      return v.map((x) => x / norm);
+    };
+    const version = (from: string, to: string | undefined, body: string) =>
+      JSON.stringify({
+        ref: "legislatie:12345/art-2",
+        meta: { act: "12345", unit: "art-2", url: "https://example.org/act/12345", consolidated: from },
+        valid_from: from,
+        ...(to === undefined ? {} : { valid_to: to }),
+        chunks: [{ location: "Art. 2", body, embedding: unit(body) }],
+      });
+    const attach = (lines: readonly string[]) => {
+      const bytes = Buffer.from(`${lines.join("\n")}\n`, "utf8");
+      return { content_base64: bytes.toString("base64"), sha256: createHash("sha256").update(bytes).digest("hex") };
+    };
+    const imported = await s.call("import_chunks", { collection: "laws", model: "test/embed@r1", file: attach([version("2020-01-01", "2024-01-01", "The tax is ten percent of the income."), version("2024-01-01", undefined, "The tax is sixteen percent of the income.")]) });
+    expect(imported).toMatchObject({ documents: 2, imported: 2 });
+    const question = alone("What percent of the income is the tax?");
+    const today = await s.call("search", { ...question, collections: ["laws"] });
+    expect(today.as_of).toBe("2026-01-01");
+    expect(today.results.map((r: { source: string }) => r.source)).toEqual(["legislatie:12345/art-2@2024-01-01"]);
+    expect(today.results[0]).toMatchObject({ ref: "legislatie:12345/art-2", version: "2024-01-01", valid_from: "2024-01-01", original: { url: "https://example.org/act/12345" } });
+    expect(today.results[0].valid_to).toBeUndefined();
+    const then = await s.call("search", { ...question, collections: ["laws"], as_of: "2022-06-01" });
+    expect(then.results.map((r: { source: string; valid_to: string }) => [r.source, r.valid_to])).toEqual([["legislatie:12345/art-2@2020-01-01", "2024-01-01"]]);
+    expect((await s.call("search", { ...question, collections: ["laws"], as_of: "2019-12-31" })).results).toEqual([]);
+    expect((await s.call("list_sources", { collection: "laws", as_of: "2024-01-01" })).sources.map((x: { source: string }) => x.source)).toEqual(["legislatie:12345/art-2@2024-01-01"]);
+    const notADay = (await s.client.callTool({ name: "search", arguments: { ...question, collections: ["laws"], as_of: "2022-02-30" } })) as { isError?: boolean };
+    expect(notADay.isError).toBe(true);
+
+    const overlap = await s.call("import_chunks", { collection: "laws", model: "test/embed@r1", file: attach([version("2023-01-01", undefined, "Another text.")]) });
+    expect(overlap.error).toMatchObject({ kind: "input" });
+    expect(overlap.error.message).toContain("overlap");
+  });
+
+  it("names in health a migration that could not run and a collection that has no kind", async () => {
+    const migration = {
+      run: async () => undefined,
+      stop: () => undefined,
+      status: () => ({ file: "/srv/rag/migration.json", running: false, entries: [{ collection: "old", source_kind: "file", rule: "prefix", status: "failed" as const, error: '1 of the 2 sources cannot be given a file reference; the first, "notes/a.md": it does not start with "/"', at: "2026-01-01T00:00:00.000Z" }] }),
+    };
+    const s = await connected({ migration });
+    await s.store.createCollection({ name: "old", description: "", source_kind: null as unknown as string, model: "test/embed@r1", dimension: 64, provider: "local", provider_model: "test/embed@r1" });
+    const health = await s.call("health");
+    expect(health.source_migration).toMatchObject({ file: "/srv/rag/migration.json", entries: [{ collection: "old", status: "failed" }] });
+    expect(health.problems).toContain('source migration of old to file (prefix): 1 of the 2 sources cannot be given a file reference; the first, "notes/a.md": it does not start with "/"');
+    expect(health.problems).toContain("collection old has no source kind: it was made before kinds and is not migrated (RAG_SOURCE_MIGRATION_FILE)");
+    // A collection without a kind is searched, never written.
+    expect((await s.call("index_path", { collection: "old", path: s.inbox })).error.message).toContain("before collections had a source kind");
+    expect((await s.call("search", { ...alone("rent"), collections: ["old"] })).error).toBeUndefined();
   });
 });
 
@@ -997,13 +1155,13 @@ describe("import_chunks", () => {
   const base64Of = (v: readonly number[]): string => Buffer.from(Float32Array.from(v).buffer).toString("base64");
   type Spec = { location: string; body: string; as?: "vector" | "embedding" };
   const chunk = ({ location, body, as = "vector" }: Spec) => (as === "vector" ? { location, body, vector: base64Of(unit(body)) } : { location, body, embedding: unit(body) });
-  const doc = (source: string, chunks: readonly Spec[], extra: Record<string, unknown> = {}) => JSON.stringify({ source, ...extra, chunks: chunks.map(chunk) });
+  const doc = (ref: string, chunks: readonly Spec[], extra: Record<string, unknown> = {}) => JSON.stringify({ ref, ...extra, chunks: chunks.map(chunk) });
   const attach = (lines: readonly string[]) => {
     const bytes = Buffer.from(`${lines.join("\n")}\n`, "utf8");
     return { content_base64: bytes.toString("base64"), sha256: createHash("sha256").update(bytes).digest("hex"), filename: "chunks.jsonl" };
   };
-  const SPEC = "https://example.org/spec";
-  const GUIDE = "https://example.org/guide";
+  const SPEC = "url:https://example.org/spec";
+  const GUIDE = "url:https://example.org/guide";
   const specChunks: Spec[] = [
     { location: "Part 1", body: "The valve regulates the pressure of the boiler circuit." },
     { location: "Part 2", body: "Mosquitoes do not survive the winter in the greenhouse.", as: "embedding" },
@@ -1011,7 +1169,7 @@ describe("import_chunks", () => {
   const guideChunks: Spec[] = [{ location: "Intro", body: "Watering the greenhouse happens early in the morning." }];
   const ready = async () => {
     const s = await connected();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { name: "docs", source_kind: "url" });
     return s;
   };
 
@@ -1072,7 +1230,7 @@ describe("import_chunks", () => {
     const first = s.store.rows().find((r) => r.location === "Part 1");
     // The kept chunk arrives with another vector in the new file: the stored one stays.
     const kept = { ...chunk(specChunks[0] as Spec), vector: base64Of(unit("something else entirely")) };
-    const changed = JSON.stringify({ source: SPEC, chunks: [kept, chunk({ location: "Part 3", body: "A third part about the flue pipe." })] });
+    const changed = JSON.stringify({ ref: SPEC, chunks: [kept, chunk({ location: "Part 3", body: "A third part about the flue pipe." })] });
     const out = await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([changed]) });
     expect(out).toMatchObject({ documents: 1, imported: 1, unchanged: 0, added: 1, kept: 1, removed: 1 });
     expect(out.imported_sources[0]).toEqual({ source: SPEC, chunks: 2, added: 1, kept: 1, removed: 1 });
@@ -1102,7 +1260,7 @@ describe("import_chunks", () => {
     expect(wrong.error.message).toContain("test/embed@r1");
     expect(await s.call("import_chunks", { collection: "docs", model: "test/embed", file })).toMatchObject({ error: { kind: "input" } });
     expect(await s.call("import_chunks", { collection: "nope", model: MODEL, file })).toMatchObject({ error: { kind: "not_found" } });
-    expect(await s.call("import_chunks", { collection: "docs", model: MODEL, file, prefix: "https://example.org/" })).toMatchObject({ error: { kind: "input" } });
+    expect(await s.call("import_chunks", { collection: "docs", model: MODEL, file, prefix: "url:https://example.org/" })).toMatchObject({ error: { kind: "input" } });
     await s.call("snapshot_collections", { copies: [{ from: "docs", name: "frozen" }] });
     expect(await s.call("import_chunks", { collection: "frozen", model: MODEL, file })).toMatchObject({ error: { kind: "input" } });
     expect(s.store.rows()).toEqual([]);
@@ -1110,7 +1268,7 @@ describe("import_chunks", () => {
 
   it("refuses a local-only collection that is embedded at a remote provider, as indexing does", async () => {
     const s = await connected({ localOnly: new Set(["private"]) });
-    await s.call("create_collection", { name: "private" });
+    await s.call("create_collection", { name: "private", source_kind: "url" });
     expect(await s.call("import_chunks", { collection: "private", model: MODEL, file: attach([doc(SPEC, specChunks)]) })).toMatchObject({ documents: 1, added: 2 });
     await s.store.setProvider("private", { provider: "cloudflare", provider_model: "@cf/test/embed" });
     expect(await s.call("import_chunks", { collection: "private", model: MODEL, file: attach([doc(GUIDE, guideChunks)]) })).toMatchObject({ error: { kind: "input" } });
@@ -1118,8 +1276,8 @@ describe("import_chunks", () => {
 
   describe("a file with a wrong line", () => {
     const good = doc(GUIDE, guideChunks);
-    const withVector = (vector: unknown) => JSON.stringify({ source: SPEC, chunks: [{ location: "Part 1", body: "Some text.", vector }] });
-    const withEmbedding = (embedding: unknown) => JSON.stringify({ source: SPEC, chunks: [{ location: "Part 1", body: "Some text.", embedding }] });
+    const withVector = (vector: unknown) => JSON.stringify({ ref: SPEC, chunks: [{ location: "Part 1", body: "Some text.", vector }] });
+    const withEmbedding = (embedding: unknown) => JSON.stringify({ ref: SPEC, chunks: [{ location: "Part 1", body: "Some text.", embedding }] });
     const zeros = (n: number) => Array.from({ length: n }, () => 0);
     const cases: readonly (readonly [string, string, RegExp])[] = [
       ["a vector of the wrong dimension", withVector(base64Of(unit("garden path").slice(0, 63))), /line 2: chunk 1: "vector" holds 252 bytes/u],
@@ -1130,20 +1288,27 @@ describe("import_chunks", () => {
       ["an infinite vector", withVector(base64Of([Number.POSITIVE_INFINITY, ...zeros(63)])), /not a finite number/u],
       ["an embedding with a string in it", withEmbedding(["1", ...zeros(63)]), /"embedding" must hold only numbers/u],
       ["a vector that is not base64", withVector("not base64!"), /not standard base64/u],
-      ["both encodings", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "b", vector: "AAAA", embedding: [1] }] }), /exactly one of "vector"/u],
-      ["neither encoding", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "b" }] }), /exactly one of "vector"/u],
-      ["a source that is a path", doc("/srv/docs/a.md", guideChunks), /line 2: "source" "\/srv\/docs\/a.md" starts with \//u],
-      ["a source with a newline", doc("https://example.org/a\nb", guideChunks), /"source" holds a control character/u],
-      ["a source with a DEL", doc("https://example.org/a\u007fb", guideChunks), /"source" holds a control character/u],
-      ["a location with a tab", JSON.stringify({ source: SPEC, chunks: [{ location: "a\tb", body: "text", embedding: unit("garden path") }] }), /line 2: chunk 1: "location" holds a control character/u],
-      ["an empty source", doc("", guideChunks), /"source" must be a non-empty string/u],
-      ["a source with white space around it", doc(" https://example.org/a", guideChunks), /white space/u],
-      ["the same source twice", doc(GUIDE, guideChunks), /line 2: source "https:\/\/example.org\/guide" is the one on line 1/u],
-      ["no chunks", JSON.stringify({ source: SPEC, chunks: [] }), /at least one chunk/u],
-      ["an empty body", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "  ", embedding: unit("garden path") }] }), /"body" must be a string with some text/u],
-      ["a body with a NUL character", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "a\u0000b", embedding: unit("garden path") }] }), /NUL/u],
-      ["an unknown key", JSON.stringify({ source: SPEC, chunks: [], text: "x" }), /unknown key "text"/u],
-      ["an unknown chunk key", JSON.stringify({ source: SPEC, chunks: [{ location: "a", body: "b", embedding: unit("garden path"), score: 1 }] }), /chunk 1: unknown key "score"/u],
+      ["both encodings", JSON.stringify({ ref: SPEC, chunks: [{ location: "a", body: "b", vector: "AAAA", embedding: [1] }] }), /exactly one of "vector"/u],
+      ["neither encoding", JSON.stringify({ ref: SPEC, chunks: [{ location: "a", body: "b" }] }), /exactly one of "vector"/u],
+      ["a reference that is a path", doc("/srv/docs/a.md", guideChunks), /line 2: "\/srv\/docs\/a.md" is not a url reference: those read url:<https URL>/u],
+      ["a reference of another kind", doc("notes:shared/a.md", guideChunks), /line 2: "notes:shared\/a.md" is not a url reference/u],
+      ["an address that is not https", doc("url:http://example.org/a", guideChunks), /the URL is https/u],
+      ["a version that is not a sha256", JSON.stringify({ ref: SPEC, version: "v1", chunks: [chunk(guideChunks[0] as Spec)] }), /version/u],
+      ["a metadata key the kind does not have", doc(SPEC, guideChunks, { meta: { author: "someone" } }), /author/u],
+      ["a published day that is not one", doc(SPEC, guideChunks, { meta: { published: "2026-02-30" } }), /published/u],
+      ["validity on a kind with one version per reference", doc(SPEC, guideChunks, { valid_from: "2026-01-01" }), /valid_from/u],
+      ["a source that is not the document's key", doc(SPEC, guideChunks, { source: "https://example.org/spec" }), /"source" is "https:\/\/example.org\/spec", and this document's key is "url:https:\/\/example.org\/spec"/u],
+      ["a reference with a newline", doc("url:https://example.org/a\nb", guideChunks), /no control character/u],
+      ["a reference with a DEL", doc("url:https://example.org/a\u007fb", guideChunks), /no control character/u],
+      ["a location with a tab", JSON.stringify({ ref: SPEC, chunks: [{ location: "a\tb", body: "text", embedding: unit("garden path") }] }), /line 2: chunk 1: "location" holds a control character/u],
+      ["an empty reference", doc("", guideChunks), /ref is required: a reference such as url:<https URL>/u],
+      ["a reference with white space around it", doc(" url:https://example.org/a", guideChunks), /white space/u],
+      ["the same reference twice", doc(GUIDE, guideChunks), /line 2: "url:https:\/\/example.org\/guide" is the document on line 1/u],
+      ["no chunks", JSON.stringify({ ref: SPEC, chunks: [] }), /at least one chunk/u],
+      ["an empty body", JSON.stringify({ ref: SPEC, chunks: [{ location: "a", body: "  ", embedding: unit("garden path") }] }), /"body" must be a string with some text/u],
+      ["a body with a NUL character", JSON.stringify({ ref: SPEC, chunks: [{ location: "a", body: "a\u0000b", embedding: unit("garden path") }] }), /NUL/u],
+      ["an unknown key", JSON.stringify({ ref: SPEC, chunks: [], text: "x" }), /unknown key "text"/u],
+      ["an unknown chunk key", JSON.stringify({ ref: SPEC, chunks: [{ location: "a", body: "b", embedding: unit("garden path"), score: 1 }] }), /chunk 1: unknown key "score"/u],
       ["a sha256 that is not one", doc(SPEC, specChunks, { sha256: "abc" }), /"sha256" must be 64 hex/u],
       ["a line that is not JSON", "{ nope", /line 2: not valid JSON/u],
       ["a line that is not an object", "[1]", /not a JSON object/u],
@@ -1186,29 +1351,26 @@ describe("import_chunks", () => {
   describe("prune", () => {
     it("removes only the documents under the prefix that the file no longer holds", async () => {
       const s = await ready();
-      const A = "https://example.org/docs/a";
-      const B = "https://example.org/docs/b";
-      const C = "https://example.org/docs/b/c";
-      await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc(B, guideChunks), doc(C, specChunks), doc("https://example.org/other/x", guideChunks)]) });
-      await s.call("index_path", { collection: "docs", path: s.inbox });
-      const files = (await s.call("list_sources", { collection: "docs" })).total;
-      expect(files).toBe(7);
+      const A = "url:https://example.org/docs/a";
+      const B = "url:https://example.org/docs/b";
+      const C = "url:https://example.org/docs/b/c";
+      await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc(B, guideChunks), doc(C, specChunks), doc("url:https://example.org/other/x", guideChunks)]) });
+      expect((await s.call("list_sources", { collection: "docs" })).total).toBe(4);
       // b goes, a stays; c, below b, is in the file and stays too.
-      const out = await s.call("import_chunks", { collection: "docs", model: MODEL, prune: true, prefix: "https://example.org/docs/", file: attach([doc(A, guideChunks), doc(C, specChunks)]) });
+      const out = await s.call("import_chunks", { collection: "docs", model: MODEL, prune: true, prefix: "url:https://example.org/docs/", file: attach([doc(A, guideChunks), doc(C, specChunks)]) });
       expect(out).toMatchObject({ documents: 2, unchanged: 2, imported: 0, pruned: 1, pruned_sources: [B] });
       const left = (await s.call("list_sources", { collection: "docs" })).sources.map((x: { source: string }) => x.source);
       expect(left).toContain(A);
       expect(left).toContain(C);
-      expect(left).toContain("https://example.org/other/x");
+      expect(left).toContain("url:https://example.org/other/x");
       expect(left).not.toContain(B);
-      expect(left.filter((x: string) => x.startsWith("/"))).toHaveLength(3);
     });
 
     it("does not run for a file with a wrong line, nor when the call is cancelled, and needs a long prefix that is not a path", async () => {
       const s = await ready();
-      const A = "https://example.org/docs/a";
+      const A = "url:https://example.org/docs/a";
       await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks)]) });
-      const bad = await s.call("import_chunks", { collection: "docs", model: MODEL, prune: true, prefix: "https://example.org/docs/", file: attach([doc(SPEC, specChunks), "{"]) });
+      const bad = await s.call("import_chunks", { collection: "docs", model: MODEL, prune: true, prefix: "url:https://example.org/docs/", file: attach([doc(SPEC, specChunks), "{"]) });
       expect(bad).toMatchObject({ error: { kind: "input" } });
       expect((await s.call("list_sources", { collection: "docs" })).total).toBe(1);
       const file = attach([doc(SPEC, specChunks)]);
@@ -1226,28 +1388,35 @@ describe("import_chunks", () => {
     const s = await ready();
     await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(SPEC, specChunks), doc(GUIDE, guideChunks)]) });
     const embedded = s.embedded.length;
+    // A page index_path reads says what it is in its frontmatter; the files without one are refused, naming why.
+    const page = join(s.inbox, "page.md");
+    await writeFile(page, "---\nrag:\n  ref: url:https://example.org/page\n  meta:\n    title: The page\n---\n# Page\n\nThe gate of the garden closes at nine.");
     const indexed = await s.call("index_path", { collection: "docs", path: s.inbox, prune: true, force: true });
-    expect(indexed).toMatchObject({ indexed: 3, sources_pruned: 0 });
-    const afterwards = await s.call("index_path", { collection: "docs", path: s.inbox, recursive: false, prune: true });
-    expect(afterwards).toMatchObject({ sources_pruned: 0 });
-    expect((await s.call("list_sources", { collection: "docs", prefix: "https://" })).total).toBe(2);
+    expect(indexed).toMatchObject({ indexed: 1, sources_pruned: 0 });
+    expect(indexed.failed).toBeGreaterThan(0);
+    const afterwards = await s.call("index_path", { collection: "docs", path: page, prune: true });
+    expect(afterwards).toMatchObject({ unchanged: 1, sources_pruned: 0 });
+    expect((await s.call("list_sources", { collection: "docs", prefix: "url:" })).total).toBe(3);
     expect(s.embedded.length).toBeGreaterThan(embedded);
     expect(s.embedded.join(" ")).not.toContain("valve regulates");
 
     expect(await s.call("remove_source", { collection: "docs", path: SPEC })).toMatchObject({ path: SPEC, documents_removed: 1 });
     expect(await s.call("remove_source", { collection: "docs", path: SPEC })).toMatchObject({ documents_removed: 0 });
-    expect((await s.call("list_sources", { collection: "docs", prefix: "https://" })).sources.map((x: { source: string }) => x.source)).toEqual([GUIDE]);
+    expect((await s.call("list_sources", { collection: "docs", prefix: "url:" })).sources.map((x: { source: string }) => x.source)).toEqual([GUIDE, "url:https://example.org/page"]);
     expect(s.store.rows().some((r) => r.source === SPEC)).toBe(false);
+    // The page is removed by the file it was read from, as a file collection's documents are.
+    expect(await s.call("remove_source", { collection: "docs", path: page })).toMatchObject({ documents_removed: 1 });
+    expect((await s.call("list_sources", { collection: "docs" })).sources.map((x: { source: string }) => x.source)).toEqual([GUIDE]);
   });
 
   it("removes an imported document by its exact source only, never what is under it or what starts like it", async () => {
     const s = await ready();
-    const A = "https://example.org/docs/a";
-    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc(`${A}/b`, guideChunks), doc("https://example.org/docs/ab", guideChunks)]) });
-    expect(await s.call("remove_source", { collection: "docs", path: "https:" })).toMatchObject({ documents_removed: 0 });
+    const A = "url:https://example.org/docs/a";
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc(`${A}/b`, guideChunks), doc("url:https://example.org/docs/ab", guideChunks)]) });
+    expect(await s.call("remove_source", { collection: "docs", path: "url:" })).toMatchObject({ documents_removed: 0 });
     expect(await s.call("remove_source", { collection: "docs", path: `${A}/` })).toMatchObject({ documents_removed: 0 });
     expect(await s.call("remove_source", { collection: "docs", path: A })).toMatchObject({ documents_removed: 1 });
-    expect((await s.call("list_sources", { collection: "docs" })).sources.map((x: { source: string }) => x.source)).toEqual([`${A}/b`, "https://example.org/docs/ab"]);
+    expect((await s.call("list_sources", { collection: "docs" })).sources.map((x: { source: string }) => x.source)).toEqual([`${A}/b`, "url:https://example.org/docs/ab"]);
   });
 
   describe("force", () => {
@@ -1255,7 +1424,7 @@ describe("import_chunks", () => {
       const s = await ready();
       const file = attach([doc(SPEC, specChunks)]);
       await s.call("import_chunks", { collection: "docs", model: MODEL, file });
-      const remade = JSON.stringify({ source: SPEC, chunks: specChunks.map((c) => ({ location: c.location, body: c.body, embedding: unit("something else entirely") })) });
+      const remade = JSON.stringify({ ref: SPEC, chunks: specChunks.map((c) => ({ location: c.location, body: c.body, embedding: unit("something else entirely") })) });
       // Without force the document is passed over, and the stored vectors stay.
       const plain = await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([remade]) });
       expect(plain).toMatchObject({ unchanged: 1, imported: 0 });
@@ -1271,8 +1440,8 @@ describe("import_chunks", () => {
 
   it("does not prune when the call is cancelled during its last document", async () => {
     const s = await ready();
-    const A = "https://example.org/docs/a";
-    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc("https://example.org/docs/b", guideChunks)]) });
+    const A = "url:https://example.org/docs/a";
+    await s.call("import_chunks", { collection: "docs", model: MODEL, file: attach([doc(A, guideChunks), doc("url:https://example.org/docs/b", guideChunks)]) });
     const abort = new AbortController();
     const bytes = Buffer.from(`${doc(A, specChunks)}\n`);
     const deps = {
@@ -1282,7 +1451,7 @@ describe("import_chunks", () => {
       localOnly: new Set<string>(),
       models: () => [],
     } as unknown as Deps;
-    const out = await inCall({ signal: abort.signal }, () => importChunks(deps, { collection: "docs", file: { path: "x" }, model: MODEL, force: false, prune: true, prefix: "https://example.org/docs/" }));
+    const out = await inCall({ signal: abort.signal }, () => importChunks(deps, { collection: "docs", file: { path: "x" }, model: MODEL, force: false, prune: true, prefix: "url:https://example.org/docs/" }));
     expect(out).toMatchObject({ imported: 1, pruned: 0, prune_skipped: "the call was cancelled", cancelled: true });
     expect((await s.call("list_sources", { collection: "docs" })).total).toBe(2);
   });

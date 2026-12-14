@@ -3,7 +3,18 @@ import type { FeedEvent, ListedNote } from "../../domain/follow.js";
 /** One note as the notes server holds it now. */
 export type NoteState =
   | { readonly found: false }
-  | { readonly found: true; readonly archived: boolean; readonly content: string; readonly sha256: string; readonly version: number };
+  | {
+      readonly found: true;
+      readonly archived: boolean;
+      readonly content: string;
+      readonly sha256: string;
+      readonly version: number;
+      /** When it last changed, by the notes server's clock. */
+      readonly updatedAt: string;
+      /** Its frontmatter's type (or metadata.type) and name, as the notes server reads them. */
+      readonly type?: string | undefined;
+      readonly name?: string | undefined;
+    };
 
 /** A page of live notes, without their text. */
 export type NotePage = { readonly items: readonly ListedNote[]; readonly nextCursor: number; readonly hasMore: boolean };

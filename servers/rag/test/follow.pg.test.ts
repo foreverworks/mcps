@@ -41,7 +41,7 @@ declare module "vitest" {
 
 const adminUrl = inject("ragTestDatabaseUrl");
 const REPO = join(import.meta.dirname, "..", "..", "..");
-const ROOT = "/data/notes/memory";
+const ROOT = "notes:shared/memory";
 const WRITER = "token-writer-0123456789abcdef";
 const FOLLOWER = "token-follower-0123456789abcdef";
 
@@ -153,7 +153,7 @@ describe.skipIf(adminUrl === "")("a collection kept in step with a real notes se
         url: notesUrl,
         token_file: tokenFile,
         reconcile_minutes: 60,
-        follows: [{ layer: "shared", prefix: "memory/", recursive: false, collection: "memory", source_root: ROOT, description: "Memory notes, followed" }],
+        follows: [{ layer: "shared", prefix: "memory/", recursive: false, collection: "memory", description: "Memory notes, followed" }],
       }),
     );
     deps = {

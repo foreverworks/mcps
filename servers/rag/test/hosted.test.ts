@@ -297,19 +297,19 @@ describe("the whole server on Workers AI alone", () => {
     const health = await s.call("health");
     expect(health.ok).toBe(false);
     expect(health.problems).toEqual(expect.arrayContaining([expect.stringContaining("RAG_LOCAL_ONLY_COLLECTIONS lists collections whose text must never leave this machine")]));
-    const made = await s.call("create_collection", { name: "journal" });
+    const made = await s.call("create_collection", { source_kind: "file", name: "journal" });
     expect(made.error).toMatchObject({ kind: "config", variable: "RAG_LOCAL_ONLY_COLLECTIONS" });
     expect(s.ai.runs).toEqual([]);
   });
 
   it("makes a collection with its dimension from the settings and no call, recorded at Workers AI without a probe", async () => {
     const s = await running();
-    const made = await s.call("create_collection", { name: "docs", description: "leases" });
+    const made = await s.call("create_collection", { source_kind: "file", name: "docs", description: "leases" });
     expect(made).toMatchObject({ created: true, embedding_model: "default", collection: { model: "@cf/baai/bge-m3", dimension: 64, provider: "cloudflare", provider_model: "@cf/baai/bge-m3" } });
     expect(made.collection.provider_probe).toBeUndefined();
     expect(s.ai.runs).toEqual([]);
-    expect((await s.call("create_collection", { name: "docs", description: "leases" })).created).toBe(false);
-    const local = await s.call("create_collection", { name: "more", embedding_provider: "local" });
+    expect((await s.call("create_collection", { source_kind: "file", name: "docs", description: "leases" })).created).toBe(false);
+    const local = await s.call("create_collection", { source_kind: "file", name: "more", embedding_provider: "local" });
     expect(local.error).toMatchObject({ kind: "config", variable: "RAG_EMBED_URL" });
     expect(s.ai.runs).toEqual([]);
   });
@@ -318,12 +318,12 @@ describe("the whole server on Workers AI alone", () => {
     const dir = await mkdtemp(join(tmpdir(), "rag-token-"));
     await writeFile(join(dir, "token"), "\n");
     const s = await running({ env: { RAG_CLOUDFLARE_API_TOKEN: undefined, RAG_CLOUDFLARE_API_TOKEN_FILE: join(dir, "token") } });
-    expect((await s.call("create_collection", { name: "docs" })).error).toMatchObject({ kind: "config", variable: "RAG_CLOUDFLARE_API_TOKEN_FILE" });
+    expect((await s.call("create_collection", { source_kind: "file", name: "docs" })).error).toMatchObject({ kind: "config", variable: "RAG_CLOUDFLARE_API_TOKEN_FILE" });
   });
 
   it("indexes and searches through Workers AI: chunks and questions embedded there, candidates scored there, nothing probed", async () => {
     const s = await running();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     const indexed = await s.call("index_path", { collection: "docs", path: s.inbox });
     expect(indexed).toMatchObject({ indexed: 3, failed: 0, embedding: { embedding_model: "default", provider: "cloudflare", model: "@cf/baai/bge-m3" } });
     expect(indexed.embedding.tokens).toBeGreaterThan(0);
@@ -357,7 +357,7 @@ describe("the whole server on Workers AI alone", () => {
     const largeFile = join(s.inbox, "large.txt");
     const text = Array.from({ length: 6_000 }, (_, i) => `Section ${String(i).padStart(5, "0")} records the invoice payment date and amount for this customer.`).join("\n\n");
     await writeFile(largeFile, text);
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
 
     const indexed = await s.call("index_path", { collection: "docs", path: largeFile });
     expect(indexed).toMatchObject({ indexed: 1, failed: 0 });
@@ -378,7 +378,7 @@ describe("the whole server on Workers AI alone", () => {
 
   it("scores candidates with a Clef decision model when one is chosen, by the setting or for one call", async () => {
     const s = await running({ env: { RAG_CLOUDFLARE_RERANK_MODEL: "@cf/cloudflare/clef-flash" } });
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const found = await s.call("search", { ...alone(QUESTION), limit: 2 });
     expect(found.inference.at(-1)).toMatchObject({ stage: "rerank", provider: "cloudflare", model: "@cf/cloudflare/clef-flash" });
@@ -395,8 +395,8 @@ describe("the whole server on Workers AI alone", () => {
     const s = await running({ env: { RAG_EMBED_IDENTITY: identity } });
     // As a server with local endpoints leaves it: recorded as local, with the local endpoint's model and revision.
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "built-locally", description: "", model: identity, dimension: 64, provider: "local", provider_model: identity });
-    const same = await s.call("create_collection", { name: "built-locally" });
+    await s.store.createCollection({ name: "built-locally", description: "", source_kind: "file", model: identity, dimension: 64, provider: "local", provider_model: identity });
+    const same = await s.call("create_collection", { source_kind: "file", name: "built-locally" });
     expect(same).toMatchObject({ created: false, collection: { provider: "local", model: identity } });
     expect(s.ai.runs).toEqual([]);
 
@@ -410,16 +410,16 @@ describe("the whole server on Workers AI alone", () => {
 
     // Recording it at Workers AI changes the record alone: nothing is embedded again, and nothing is probed.
     const runs = s.ai.runs.length;
-    const moved = await s.call("create_collection", { name: "built-locally", embedding_provider: "cloudflare" });
+    const moved = await s.call("create_collection", { source_kind: "file", name: "built-locally", embedding_provider: "cloudflare" });
     expect(moved).toMatchObject({ switched: { from: "local", to: "cloudflare" }, collection: { provider: "cloudflare", provider_model: "@cf/baai/bge-m3" } });
     expect(s.ai.runs.length).toBe(runs);
-    expect((await s.call("create_collection", { name: "built-locally", embedding_provider: "local" })).error).toMatchObject({ kind: "config", variable: "RAG_EMBED_URL" });
+    expect((await s.call("create_collection", { source_kind: "file", name: "built-locally", embedding_provider: "local" })).error).toMatchObject({ kind: "config", variable: "RAG_EMBED_URL" });
   });
 
   it("refuses that collection, naming both identities, while the server reports another", async () => {
     const s = await running();
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "built-locally", description: "", model: "BAAI/bge-m3@0123abc", dimension: 64, provider: "local", provider_model: "BAAI/bge-m3@0123abc" });
+    await s.store.createCollection({ name: "built-locally", description: "", source_kind: "file", model: "BAAI/bge-m3@0123abc", dimension: 64, provider: "local", provider_model: "BAAI/bge-m3@0123abc" });
     for (const refused of [await s.call("search", { ...alone(QUESTION) }), await s.call("index_path", { collection: "built-locally", path: s.inbox })]) {
       expect(refused.error).toMatchObject({ kind: "mismatch" });
       expect(refused.error.message).toContain("BAAI/bge-m3@0123abc");
@@ -431,7 +431,7 @@ describe("the whole server on Workers AI alone", () => {
   it("surfaces Workers AI's own error for a question, never a missing local endpoint", async () => {
     const ai = workersAi();
     const s = await running({ ai });
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const spent = workersAi({ "@cf/baai/bge-m3": SPENT });
     vi.stubGlobal("fetch", spent.handler);
@@ -445,7 +445,7 @@ describe("the whole server on Workers AI alone", () => {
 
   it("keeps the fused order and says why when the rerank fails, with Workers AI's error and no local rerank", async () => {
     const s = await running();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const spent = workersAi({ "@cf/baai/bge-reranker-base": SPENT });
     vi.stubGlobal("fetch", spent.handler);
@@ -463,7 +463,7 @@ describe("the whole server on Workers AI alone", () => {
 
   it("does not send a question to Workers AI when the call asks for local inference, since nothing local can answer it", async () => {
     const s = await running();
-    await s.call("create_collection", { name: "docs" });
+    await s.call("create_collection", { source_kind: "file", name: "docs" });
     await s.call("index_path", { collection: "docs", path: s.inbox });
     const runs = s.ai.runs.length;
     const refused = await s.call("search", { ...alone(QUESTION), local_inference: true });
@@ -502,7 +502,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
   /** A collection a local twin built and Workers AI embeds from now on, recorded at the identity that is configured. */
   const withCollection = async (s: Awaited<ReturnType<typeof running>>) => {
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "docs", description: "", model: IDENTITY, dimension: 64, provider: "cloudflare", provider_model: "@cf/baai/bge-m3" });
+    await s.store.createCollection({ name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "cloudflare", provider_model: "@cf/baai/bge-m3" });
     return s.call("index_path", { collection: "docs", path: s.inbox });
   };
 
@@ -540,7 +540,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: true, serves: { model_id: "example/embed", model_sha: "rev1" } });
     const s = await running({ env: CONFIGURED, ai: both(workersAi({ "@cf/baai/bge-m3": SPENT }), local) });
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "docs", description: "", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
+    await s.store.createCollection({ name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
     // Local collection, local endpoint up: its chunks are embedded there, and Workers AI is not asked.
     expect(await s.call("index_path", { collection: "docs", path: s.inbox })).toMatchObject({ indexed: 3, embedding: { provider: "local" } });
     const found = await s.call("search", { ...alone(QUESTION), collections: ["docs"], limit: 1 });
@@ -552,7 +552,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: true, serves: { model_id: "example/other", model_sha: "rev9" } });
     const s = await running({ env: CONFIGURED, ai: both(workersAi({ "@cf/baai/bge-m3": SPENT }), local) });
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "docs", description: "", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
+    await s.store.createCollection({ name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
     const found = await s.call("search", { ...alone(QUESTION), collections: ["docs"], limit: 1 });
     expect(found.error).toMatchObject({ kind: "mismatch" });
     expect(found.error.message).toContain("RAG_EMBED_IDENTITY");

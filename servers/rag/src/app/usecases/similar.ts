@@ -1,7 +1,9 @@
 import { fail, notFound } from "../../domain/errors.js";
 import { rank, SAMPLE_CHUNKS } from "../../domain/similar.js";
+import { passes } from "../../domain/sources/where.js";
 import type { Deps } from "../ports.js";
-import { findCollection } from "./collections.js";
+import { documentNamed, findCollection } from "./collections.js";
+import { documentFields, filterFor } from "./search.js";
 
 export type SimilarArgs = {
   readonly collection: string;
@@ -9,6 +11,10 @@ export type SimilarArgs = {
   readonly limit: number;
   readonly minScore: number;
   readonly candidates: number;
+  /** Conditions on the found documents' metadata, as search takes them. */
+  readonly where?: unknown;
+  /** The day whose versions a kind with intervals is compared at; today when not given. */
+  readonly asOf?: string | undefined;
 };
 
 /**
@@ -19,26 +25,37 @@ export type SimilarArgs = {
  * the source (domain/similar.ts). A source or a candidate of more than
  * SAMPLE_CHUNKS chunks is compared by that many spread evenly through it, and
  * the reply says which (`sampled`, for the source and for each result).
+ * `where` and `as_of` keep the found documents that pass them, as search does,
+ * before the best are taken.
  */
-export const similar = async (deps: Pick<Deps, "store">, args: SimilarArgs) => {
-  await findCollection(deps, args.collection);
-  if ((await deps.store.document(args.collection, args.source)) === undefined)
-    return fail(notFound(`"${args.source}" is not indexed in collection "${args.collection}"; list_sources shows what is`));
-  const found = await deps.store.similar({ collection: args.collection, source: args.source, candidates: args.candidates, sample: SAMPLE_CHUNKS });
+export const similar = async (deps: Pick<Deps, "store"> & { readonly now?: (() => Date) | undefined }, args: SimilarArgs) => {
+  const collection = await findCollection(deps, args.collection);
+  const document = await documentNamed(deps, args.collection, args.source);
+  if (document === undefined) return fail(notFound(`"${args.source}" is not indexed in collection "${args.collection}"; list_sources shows what is`));
+  const source = document.source;
+  const filter = filterFor([collection], args.where, args.asOf, deps.now?.() ?? new Date());
+  const found = await deps.store.similar({ collection: args.collection, source, candidates: args.candidates, sample: SAMPLE_CHUNKS });
+  const infos = await deps.store.documentInfos(args.collection, found.documents.map((d) => d.source));
+  const kept = filter === undefined ? found.documents : found.documents.filter((d) => { const info = infos.get(d.source); return info !== undefined && passes(info, filter); });
   return {
     collection: args.collection,
-    source: args.source,
+    source,
+    ...documentFields(document),
     chunks: found.chunks,
     compared: found.compared,
     sampled: found.compared < found.chunks,
-    results: rank(found.documents, { minScore: args.minScore, limit: args.limit }).map((d) => ({
-      source: d.source,
-      score: d.score,
-      forward: d.forward,
-      backward: d.backward,
-      chunks: d.chunks,
-      sampled: d.sampled,
-      best: { value: d.best.value, chunk: d.best.chunk.id, location: d.best.chunk.location, source_chunk: d.best.sourceChunk.id, source_location: d.best.sourceChunk.location },
-    })),
+    results: rank(kept, { minScore: args.minScore, limit: args.limit }).map((d) => {
+      const info = infos.get(d.source);
+      return {
+        source: d.source,
+        ...(info === undefined ? {} : documentFields(info)),
+        score: d.score,
+        forward: d.forward,
+        backward: d.backward,
+        chunks: d.chunks,
+        sampled: d.sampled,
+        best: { value: d.best.value, chunk: d.best.chunk.id, location: d.best.chunk.location, source_chunk: d.best.sourceChunk.id, source_location: d.best.sourceChunk.location },
+      };
+    }),
   };
 };

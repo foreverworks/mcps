@@ -14,8 +14,6 @@ export type Follow = {
   /** Whether notes in folders below the prefix belong to it too. */
   readonly recursive: boolean;
   readonly collection: string;
-  /** The absolute folder that note paths are rooted at in the collection's sources, without a trailing "/". */
-  readonly sourceRoot: string;
 };
 
 /** What the notes server says of a change (its change feed's `change` event). */
@@ -41,20 +39,19 @@ const below = (follow: Follow, path: string): string | undefined => {
   return kindOf(rest) === undefined ? undefined : rest;
 };
 
-/**
- * The source a note is stored under: the follow's root and the note's path below its prefix. It is the string
- * index_path gives for the same file in a folder mirrored under that root, so a file pass and the feed write one document.
- */
+/** The key every note of a layer is stored under starts with this; a follow's own notes, with this and its prefix. */
+export const layerKey = (layer: string): string => `notes:${layer}/`;
+
+/** The source a note is stored under: its reference as the notes kind writes it, notes:<layer>/<path> (domain/sources/notes.ts). */
 export const sourceFor = (follow: Follow, layer: string, path: string): string | undefined => {
   if (layer !== follow.layer) return undefined;
-  const rest = below(follow, path);
-  return rest === undefined ? undefined : `${follow.sourceRoot}/${rest}`;
+  return below(follow, path) === undefined ? undefined : `${layerKey(layer)}${path}`;
 };
 
 /** The note path a source stands for in a follow (sourceFor's inverse), or undefined for a source that is not one the follow writes. */
 export const pathOfSource = (follow: Follow, source: string): string | undefined => {
-  if (!source.startsWith(`${follow.sourceRoot}/`)) return undefined;
-  const path = follow.prefix + source.slice(follow.sourceRoot.length + 1);
+  if (!source.startsWith(layerKey(follow.layer))) return undefined;
+  const path = source.slice(layerKey(follow.layer).length);
   return sourceFor(follow, follow.layer, path) === source ? path : undefined;
 };
 
@@ -111,15 +108,20 @@ export const planBatch = (follows: readonly Follow[], events: readonly FeedEvent
 };
 
 /** A note as the server lists it. */
-export type ListedNote = { readonly path: string; readonly sha256: string };
+export type ListedNote = { readonly path: string; readonly sha256: string; readonly version: number };
 
-/** A document as the collection stores it, with how its text was read. */
-export type StoredDocument = { readonly source: string; readonly sha256: string; readonly extraction: string };
+/** A document as the collection stores it, with how its text was read and the version it was described with (none since a migration). */
+export type StoredDocument = { readonly source: string; readonly sha256: string; readonly extraction: string; readonly version?: string | undefined };
 
 export type ReconcilePlan = {
-  /** Notes to read and index: not stored, stored with another sha256, or stored read another way than indexing would read them now. */
+  /**
+   * Notes to read and index: not stored, stored with another sha256, read another way than indexing would read
+   * them now, or described with another version (a note whose text is the same gets its description written anew).
+   */
   readonly index: readonly { readonly path: string; readonly source: string }[];
   readonly unchanged: number;
+  /** The sources of the unchanged ones, which the comparison confirms. */
+  readonly confirmed: readonly string[];
   /** Stored documents under the follow that no listed note covers. Empty whenever `refused` is set. */
   readonly prune: readonly { readonly path: string; readonly source: string }[];
   /** Why nothing is pruned, when something would have been. */
@@ -145,28 +147,29 @@ export const planReconcile = (
   wantedExtraction: (source: string) => string,
 ): ReconcilePlan => {
   const have = new Map(stored.map((d) => [d.source, d]));
-  const covered = new Map<string, string>();
+  const covered = new Map<string, ListedNote>();
   for (const note of notes) {
     const source = sourceFor(follow, follow.layer, note.path);
-    if (source !== undefined) covered.set(source, note.sha256);
+    if (source !== undefined) covered.set(source, note);
   }
-  const index = [...covered]
-    .filter(([source, sha]) => {
-      const doc = have.get(source);
-      return doc === undefined || doc.sha256 !== sha || doc.extraction !== wantedExtraction(source);
-    })
-    .map(([source]) => ({ path: pathOfSource(follow, source) ?? "", source }));
+  const changed = (source: string, note: ListedNote): boolean => {
+    const doc = have.get(source);
+    return doc === undefined || doc.sha256 !== note.sha256 || doc.extraction !== wantedExtraction(source) || doc.version !== String(note.version);
+  };
+  const index = [...covered].filter(([source, note]) => changed(source, note)).map(([source]) => ({ path: pathOfSource(follow, source) ?? "", source }));
+  const confirmed = [...covered].filter(([source, note]) => !changed(source, note)).map(([source]) => source);
   const candidates = stored.flatMap((d) => {
     const path = pathOfSource(follow, d.source);
     return path === undefined || covered.has(d.source) ? [] : [{ path, source: d.source }];
   });
   const owned = stored.filter((d) => pathOfSource(follow, d.source) !== undefined).length;
-  const base = { index, unchanged: covered.size - index.length };
+  const base = { index, unchanged: confirmed.length, confirmed };
+  const root = `${layerKey(follow.layer)}${follow.prefix}`;
   if (candidates.length === 0) return { ...base, prune: [] };
   if (!listingComplete) return { ...base, prune: [], refused: `the listing did not complete, so none of the ${candidates.length} documents that no note covers were removed` };
   if (covered.size === 0)
-    return { ...base, prune: [], refused: `the server lists no note for this follow while the collection holds ${owned} documents under ${follow.sourceRoot}, so none were removed` };
+    return { ...base, prune: [], refused: `the server lists no note for this follow while the collection holds ${owned} documents under ${root}, so none were removed` };
   if (candidates.length > MASS_REMOVAL_FLOOR && candidates.length > owned * MASS_REMOVAL_SHARE)
-    return { ...base, prune: [], refused: `${candidates.length} of the ${owned} documents under ${follow.sourceRoot} are covered by no note, which is more than half: none were removed (is source_root a folder this follow owns?)` };
+    return { ...base, prune: [], refused: `${candidates.length} of the ${owned} documents under ${root} are covered by no note, which is more than half: none were removed` };
   return { ...base, prune: candidates };
 };

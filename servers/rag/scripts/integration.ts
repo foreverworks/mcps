@@ -24,6 +24,9 @@ import { makeSources } from "../src/infra/sources.js";
 import { makeStore } from "../src/infra/store.js";
 import { fakeEmbed, fakeRerankScore } from "../test/memoryStore.js";
 
+/** The key a file collection stores a file under. */
+const key = (path: string): string => `file:${path}`;
+
 const main = async (): Promise<void> => {
   const folder = await mkdtemp(join(tmpdir(), "rag-it-"));
   await cp(join(import.meta.dirname, "..", "test", "fixtures"), folder, { recursive: true });
@@ -68,10 +71,10 @@ const main = async (): Promise<void> => {
     ((await (await pool()).query("SELECT 1 FROM pg_class WHERE relname = 'rag_hnsw_' || left(md5($1), 16)", [collection])).rowCount ?? 0) > 0;
   try {
     console.log("health:", JSON.stringify(await checkHealth(deps)).slice(0, 400));
-    assert.equal((await createCollection(deps, { name, description: "integration" })).created, true);
+    assert.equal((await createCollection(deps, { sourceKind: "file", name, description: "integration" })).created, true);
     // The provider columns: moved to the remote provider (probe passes) and back, recorded both ways.
-    assert.equal((await createCollection(deps, { name, provider: "cloudflare" })).collection.provider, "cloudflare");
-    assert.equal((await createCollection(deps, { name, provider: "local" })).collection.provider_model, "fake/bow@1");
+    assert.equal((await createCollection(deps, { sourceKind: "file", name, provider: "cloudflare" })).collection.provider, "cloudflare");
+    assert.equal((await createCollection(deps, { sourceKind: "file", name, provider: "local" })).collection.provider_model, "fake/bow@1");
     const first = await indexPath(deps, { collection: name, path: folder, recursive: true, ocr: true, force: false, prune: false, maxFiles: 50, language: undefined });
     console.log("index:", JSON.stringify(first));
     assert.equal(first.failed, 0);
@@ -80,10 +83,10 @@ const main = async (): Promise<void> => {
     const garden = await search(deps, { query: "Când se udă serele dimineața?", limit: 3, candidates: 10, rerank: true, maxChars: 400 });
     console.log("search (ro):", JSON.stringify(garden.results[0]));
     // Both scans hold the garden page; stamped.pdf also carries a page number, which must not stop its OCR.
-    assert.ok([join(folder, "scan.pdf"), join(folder, "stamped.pdf")].includes(garden.results[0]?.source ?? ""));
-    assert.ok(garden.results.some((r) => r.source === join(folder, "stamped.pdf")));
+    assert.ok([key(join(folder, "scan.pdf")), key(join(folder, "stamped.pdf"))].includes(garden.results[0]?.source ?? ""));
+    assert.ok(garden.results.some((r) => r.source === key(join(folder, "stamped.pdf"))));
     const repairs = await search(deps, { query: "who pays major repairs structure", limit: 3, candidates: 10, rerank: true, maxChars: 400 });
-    assert.equal(repairs.results[0]?.source, join(folder, "lease.md"));
+    assert.equal(repairs.results[0]?.source, key(join(folder, "lease.md")));
     assert.equal(repairs.results[0]?.location, "Lease > Repairs");
     // Stored vectors copied at one MVCC snapshot, independent of later source mutation.
     await snapshotCollections(deps, [{ from: name, name: frozen }]);
@@ -97,7 +100,7 @@ const main = async (): Promise<void> => {
     await assert.rejects(deps.store.snapshotCollections([{ from: name, name: `${name}-rollback` }, { from: `${name}-missing`, name: `${name}-rollback-other` }]));
     assert.ok(!(await deps.store.collectionInfos()).some((r) => r.name.startsWith(`${name}-rollback`)));
     const scoped = await search(deps, { query: "lamp", sourcePrefix: join(folder, "text"), limit: 5, candidates: 10, rerank: false, maxChars: 200 });
-    assert.ok(scoped.results.length > 0 && scoped.results.every((r) => r.source.startsWith(join(folder, "text"))));
+    assert.ok(scoped.results.length > 0 && scoped.results.every((r) => r.source.startsWith(key(join(folder, "text")))));
     const around = await expand(deps, { collection: name, id: repairs.results[0]?.id ?? "", before: 2, after: 2 });
     assert.ok(around.chunks.some((c) => "hit" in c));
 
@@ -133,8 +136,8 @@ const main = async (): Promise<void> => {
     await writeFile(lease, "# Lease\n\n## Repairs\n\nMajor repairs to the structure are paid by the landlord in full.\n\n## Keys\n\nBoth keys go back at the end, cut or not.\n");
     const raced = await indexPath(racing, { collection: name, path: lease, recursive: true, ocr: true, force: false, prune: false, maxFiles: 50, language: undefined });
     assert.equal(raced.failed, 0);
-    assert.equal((await deps.store.range(name, lease, 0, 100)).length, (await deps.store.document(name, lease))?.chunks);
-    assert.equal((await deps.store.document(name, lease))?.chunks, 2);
+    assert.equal((await deps.store.range(name, key(lease), 0, 100)).length, (await deps.store.document(name, key(lease)))?.chunks);
+    assert.equal((await deps.store.document(name, key(lease)))?.chunks, 2);
 
     // NUL in a text file, a subfolder left alone by a prune that is not recursive, a folder removed by a path with extra slashes.
     await writeFile(join(folder, "meter.txt"), "Meter reading\u0000 taken in January.");
@@ -145,7 +148,7 @@ const main = async (): Promise<void> => {
     await rm(join(folder, "meter.txt"));
     const flat = await indexPath(deps, { collection: name, path: folder, recursive: false, ocr: true, force: false, prune: true, maxFiles: 50, language: undefined });
     assert.equal(flat.sources_pruned, 1);
-    assert.ok((await deps.store.document(name, join(folder, "sub", "inner.md"))) !== undefined);
+    assert.ok((await deps.store.document(name, key(join(folder, "sub", "inner.md")))) !== undefined);
     assert.equal((await removeSource(deps, { collection: name, path: `${folder}//sub/` })).documents_removed, 1);
 
     // The language is part of how a file was read: a change reads it again and keeps every embedding.
@@ -153,19 +156,19 @@ const main = async (): Promise<void> => {
     assert.deepEqual([relang.indexed + relang.skipped, relang.failed, relang.chunks_embedded > 0], [5, 0, true]);
 
     // A second model's collection: its own index, searched with its own model beside the first.
-    assert.equal((await createCollection(deps, { name: other, embeddingModel: "salted" })).collection.model, "fake/salted@2");
+    assert.equal((await createCollection(deps, { sourceKind: "file", name: other, embeddingModel: "salted" })).collection.model, "fake/salted@2");
     assert.ok((await ownIndex(name)) && (await ownIndex(other)));
     const salted = await indexPath(deps, { collection: other, path: folder, recursive: true, ocr: true, force: false, prune: false, maxFiles: 50, language: undefined });
     assert.equal(salted.failed, 0);
     const both = await search(deps, { query: "who pays major repairs structure", collections: [name, other], limit: 6, candidates: 12, rerank: true, maxChars: 200 });
     console.log("search (two models):", JSON.stringify("embedding_models" in both ? both.embedding_models : undefined));
-    assert.deepEqual(new Set(both.results.slice(0, 2).map((r) => `${r.collection} ${r.source}`)), new Set([`${name} ${lease}`, `${other} ${lease}`]));
+    assert.deepEqual(new Set(both.results.slice(0, 2).map((r) => `${r.collection} ${r.source}`)), new Set([`${name} ${key(lease)}`, `${other} ${key(lease)}`]));
 
     // A collection made before each had an index of its own: create_collection builds it, then the shared one goes.
     await (await pool()).query(`DROP INDEX ${(await (await pool()).query("SELECT 'rag_hnsw_' || left(md5($1), 16) AS i", [other])).rows[0].i}`);
     assert.deepEqual((await checkHealth(deps)).database, { ok: true, ...(await deps.store.status()) });
     assert.ok((await deps.store.status()).unindexed.includes(other));
-    assert.equal((await createCollection(deps, { name: other })).vector_index, "built: the collection had none of its own");
+    assert.equal((await createCollection(deps, { sourceKind: "file", name: other })).vector_index, "built: the collection had none of its own");
     assert.ok(await ownIndex(other));
     console.log("integration: ok");
   } finally {

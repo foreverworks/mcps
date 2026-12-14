@@ -15,7 +15,7 @@ import { eventsUrl } from "../src/infra/notesFeed.js";
 import { makeSources } from "../src/infra/sources.js";
 import { sleep } from "./followHarness.js";
 
-const follow = (over: Partial<Follow> = {}): Follow => ({ layer: "shared", prefix: "memory/", recursive: false, collection: "memory", sourceRoot: "/data/notes/memory", ...over });
+const follow = (over: Partial<Follow> = {}): Follow => ({ layer: "shared", prefix: "memory/", recursive: false, collection: "memory", ...over });
 
 const event = (seq: number, path: string, over: Partial<FeedEvent> = {}): FeedEvent => ({
   seq,
@@ -30,9 +30,9 @@ const event = (seq: number, path: string, over: Partial<FeedEvent> = {}): FeedEv
 });
 
 describe("which notes a follow covers, and under which source", () => {
-  it("roots a note at the folder below the prefix", () => {
-    expect(sourceFor(follow(), "shared", "memory/a.md")).toBe("/data/notes/memory/a.md");
-    expect(sourceFor(follow({ prefix: "", recursive: true }), "shared", "memory/a.md")).toBe("/data/notes/memory/memory/a.md");
+  it("stores a note under its reference, notes:<layer>/<path>", () => {
+    expect(sourceFor(follow(), "shared", "memory/a.md")).toBe("notes:shared/memory/a.md");
+    expect(sourceFor(follow({ prefix: "", recursive: true }), "shared", "memory/a.md")).toBe("notes:shared/memory/a.md");
   });
 
   it("covers only its layer, its prefix and a format the server reads", () => {
@@ -45,8 +45,8 @@ describe("which notes a follow covers, and under which source", () => {
 
   it("leaves the folders below to a recursive follow", () => {
     expect(sourceFor(follow({ recursive: false }), "shared", "memory/sub/a.md")).toBeUndefined();
-    expect(sourceFor(follow({ recursive: true }), "shared", "memory/sub/deeper/a.md")).toBe("/data/notes/memory/sub/deeper/a.md");
-    expect(sourceFor(follow({ recursive: false, prefix: "" }), "shared", "top.md")).toBe("/data/notes/memory/top.md");
+    expect(sourceFor(follow({ recursive: true }), "shared", "memory/sub/deeper/a.md")).toBe("notes:shared/memory/sub/deeper/a.md");
+    expect(sourceFor(follow({ recursive: false, prefix: "" }), "shared", "top.md")).toBe("notes:shared/top.md");
     expect(sourceFor(follow({ recursive: false, prefix: "" }), "shared", "sub/top.md")).toBeUndefined();
   });
 
@@ -57,34 +57,35 @@ describe("which notes a follow covers, and under which source", () => {
 
   it("gives back the note's path from its source, and nothing for a source the follow does not write", () => {
     const f = follow({ recursive: true });
-    expect(pathOfSource(f, "/data/notes/memory/sub/a.md")).toBe("memory/sub/a.md");
-    expect(pathOfSource(f, "/data/notes/other/a.md")).toBeUndefined();
-    expect(pathOfSource(f, "/data/notes/memory.md")).toBeUndefined();
-    expect(pathOfSource(follow({ recursive: false }), "/data/notes/memory/sub/a.md")).toBeUndefined();
+    expect(pathOfSource(f, "notes:shared/memory/sub/a.md")).toBe("memory/sub/a.md");
+    expect(pathOfSource(f, "notes:shared/other/a.md")).toBeUndefined();
+    expect(pathOfSource(f, "notes:shared/memory.md")).toBeUndefined();
+    expect(pathOfSource(f, "notes:private/memory/a.md")).toBeUndefined();
+    expect(pathOfSource(f, "/data/notes/memory/a.md")).toBeUndefined();
+    expect(pathOfSource(follow({ recursive: false }), "notes:shared/memory/sub/a.md")).toBeUndefined();
   });
 
-  it("gives the source string index_path gives for the same files in the same folder", async () => {
+  it("covers the files a folder walk would list, under the reference of each", async () => {
     const root = await mkdtemp(join(tmpdir(), "rag-follow-root-"));
     const paths = ["memory/a.md", "memory/b.md", "memory/sub/c.md", "memory/sub/deeper/d.md", "memory/.hidden.md", "memory/notes.bin", "memory/e.txt", "other/f.md"];
     for (const path of paths) {
       await mkdir(dirname(join(root, path)), { recursive: true });
       await writeFile(join(root, path), "text");
     }
-    // The follow's root is the folder as index_path sees it: its real path.
     const { realpath } = await import("node:fs/promises");
     const real = await realpath(root);
     for (const recursive of [true, false]) {
-      const f = follow({ sourceRoot: `${real}/memory`, recursive });
+      const f = follow({ recursive });
       const sources = makeSources([real], { maxBytes: 1024 * 1024 });
       const listing = await sources.list(`${real}/memory`, { recursive, limit: 1000, readable: (name) => kindOf(name) !== undefined });
       const fromFeed = paths.map((p) => sourceFor(f, "shared", p)).filter((s): s is string => s !== undefined);
-      expect([...fromFeed].sort(), `recursive ${recursive}`).toEqual([...listing.files].sort());
+      expect([...fromFeed].sort(), `recursive ${recursive}`).toEqual(listing.files.map((file) => `notes:shared/${file.slice(real.length + 1)}`).sort());
     }
   });
 });
 
 describe("what a burst of changes asks for", () => {
-  const follows = [follow(), follow({ collection: "other", sourceRoot: "/data/other" })];
+  const follows = [follow(), follow({ collection: "other" })];
 
   it("asks once for a note changed many times, with the newest change's time, and keeps the cursor at the last event", () => {
     const planned = planBatch([follow()], [event(3, "memory/a.md"), event(4, "memory/b.md"), event(5, "memory/a.md"), event(6, "memory/a.md")]);
@@ -103,12 +104,12 @@ describe("what a burst of changes asks for", () => {
 
   it("touches the old path of a rename as well as the new one", () => {
     const planned = planBatch([follow()], [event(1, "memory/new.md", { kind: "renamed", from_path: "memory/old.md" })]);
-    expect(planned.work.map((w) => w.source).sort()).toEqual(["/data/notes/memory/new.md", "/data/notes/memory/old.md"]);
+    expect(planned.work.map((w) => w.source).sort()).toEqual(["notes:shared/memory/new.md", "notes:shared/memory/old.md"]);
   });
 
   it("covers a rename out of the follow, and into it, by the one path it covers", () => {
-    expect(planBatch([follow()], [event(1, "elsewhere/new.md", { kind: "renamed", from_path: "memory/old.md" })]).work.map((w) => w.source)).toEqual(["/data/notes/memory/old.md"]);
-    expect(planBatch([follow()], [event(1, "memory/new.md", { kind: "renamed", from_path: "elsewhere/old.md" })]).work.map((w) => w.source)).toEqual(["/data/notes/memory/new.md"]);
+    expect(planBatch([follow()], [event(1, "elsewhere/new.md", { kind: "renamed", from_path: "memory/old.md" })]).work.map((w) => w.source)).toEqual(["notes:shared/memory/old.md"]);
+    expect(planBatch([follow()], [event(1, "memory/new.md", { kind: "renamed", from_path: "elsewhere/old.md" })]).work.map((w) => w.source)).toEqual(["notes:shared/memory/new.md"]);
   });
 
   it("ignores a note no follow covers, and still moves the cursor past it", () => {
@@ -121,8 +122,8 @@ describe("what a burst of changes asks for", () => {
   it("asks once for each follow that covers the note", () => {
     const planned = planBatch(follows, [event(1, "memory/a.md")]);
     expect(planned.work.map((w) => [w.follow, w.source])).toEqual([
-      [0, "/data/notes/memory/a.md"],
-      [1, "/data/other/a.md"],
+      [0, "notes:shared/memory/a.md"],
+      [1, "notes:shared/memory/a.md"],
     ]);
   });
 
@@ -135,16 +136,16 @@ describe("what a full comparison does", () => {
   const f = follow({ recursive: true });
   const WANTED = "v2 eng";
   const wanted = () => WANTED;
-  const doc = (path: string, sha256: string, extraction = WANTED) => ({ source: sourceFor(f, "shared", path) as string, sha256, extraction });
+  const doc = (path: string, sha256: string, extraction = WANTED, version: string | undefined = "1") => ({ source: sourceFor(f, "shared", path) as string, sha256, extraction, version });
 
   it("indexes what is missing or differs, passes over what is the same, and removes what no note covers", () => {
     const plan = planReconcile(
       f,
       [
-        { path: "memory/same.md", sha256: "a" },
-        { path: "memory/changed.md", sha256: "b2" },
-        { path: "memory/new.md", sha256: "c" },
-        { path: "other/outside.md", sha256: "x" },
+        { path: "memory/same.md", sha256: "a", version: 1 },
+        { path: "memory/changed.md", sha256: "b2", version: 1 },
+        { path: "memory/new.md", sha256: "c", version: 1 },
+        { path: "other/outside.md", sha256: "x", version: 1 },
       ],
       [doc("memory/same.md", "a"), doc("memory/changed.md", "b1"), doc("memory/gone.md", "d")],
       true,
@@ -157,7 +158,7 @@ describe("what a full comparison does", () => {
   });
 
   it("never removes when the listing did not complete", () => {
-    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a" }], [doc("memory/a.md", "a"), doc("memory/gone.md", "d")], false, wanted);
+    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a", version: 1 }], [doc("memory/a.md", "a"), doc("memory/gone.md", "d")], false, wanted);
     expect(plan.prune).toEqual([]);
     expect(plan.refused).toMatch(/did not complete/u);
   });
@@ -169,34 +170,48 @@ describe("what a full comparison does", () => {
   });
 
   it("is quiet for an empty listing and an empty collection", () => {
-    expect(planReconcile(f, [], [], true, wanted)).toEqual({ index: [], unchanged: 0, prune: [] });
+    expect(planReconcile(f, [], [], true, wanted)).toEqual({ index: [], unchanged: 0, confirmed: [], prune: [] });
   });
 
   it("leaves alone documents under the root that the follow would never write", () => {
     const flat = follow({ recursive: false });
-    const plan = planReconcile(flat, [{ path: "memory/a.md", sha256: "a" }], [{ source: "/data/notes/memory/a.md", sha256: "a", extraction: WANTED }, { source: "/data/notes/memory/sub/deep.md", sha256: "z", extraction: WANTED }, { source: "/data/notes/memory/.x.md", sha256: "z", extraction: WANTED }], true, wanted);
+    const plan = planReconcile(flat, [{ path: "memory/a.md", sha256: "a", version: 1 }], [{ source: "notes:shared/memory/a.md", sha256: "a", extraction: WANTED, version: "1" }, { source: "notes:shared/memory/sub/deep.md", sha256: "z", extraction: WANTED }, { source: "notes:shared/memory/.x.md", sha256: "z", extraction: WANTED }], true, wanted);
     expect(plan.prune).toEqual([]);
   });
 
+  it("reads a note again when its version moved though its text is the same, and confirms the ones that are the same", () => {
+    const plan = planReconcile(
+      f,
+      [{ path: "memory/a.md", sha256: "a", version: 2 }, { path: "memory/b.md", sha256: "b", version: 1 }, { path: "memory/c.md", sha256: "c", version: 1 }],
+      [doc("memory/a.md", "a"), doc("memory/b.md", "b"), { ...doc("memory/c.md", "c"), version: undefined }],
+      true,
+      wanted,
+    );
+    // c was migrated: stored with no version, so its description is written by the indexing that follows.
+    expect(plan.index.map((i) => i.path).sort()).toEqual(["memory/a.md", "memory/c.md"]);
+    expect(plan.confirmed).toEqual(["notes:shared/memory/b.md"]);
+    expect(plan.unchanged).toBe(1);
+  });
+
   it("indexes a note again when it was read another way than indexing reads it now, though its text is the same", () => {
-    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a" }, { path: "memory/b.md", sha256: "b" }], [doc("memory/a.md", "a", "v1 eng"), doc("memory/b.md", "b")], true, wanted);
+    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a", version: 1 }, { path: "memory/b.md", sha256: "b", version: 1 }], [doc("memory/a.md", "a", "v1 eng"), doc("memory/b.md", "b")], true, wanted);
     expect(plan.index.map((i) => i.path)).toEqual(["memory/a.md"]);
     expect(plan.unchanged).toBe(1);
   });
 
   it("refuses to remove most of what is stored, when there are more than a handful", () => {
     const stored = Array.from({ length: 20 }, (_, i) => doc(`memory/n${i}.md`, "x"));
-    const keep = stored.slice(0, 9).map((_, i) => ({ path: `memory/n${i}.md`, sha256: "x" }));
+    const keep = stored.slice(0, 9).map((_, i) => ({ path: `memory/n${i}.md`, sha256: "x", version: 1 }));
     const plan = planReconcile(f, keep, stored, true, wanted);
     expect(plan.prune).toEqual([]);
-    expect(plan.refused).toMatch(/11 of the 20 documents.*more than half.*owns/u);
+    expect(plan.refused).toMatch(/11 of the 20 documents under notes:shared\/memory\/.*more than half/u);
     // Half or fewer goes, and so does any number up to a handful.
-    expect(planReconcile(f, stored.slice(0, 10).map((_, i) => ({ path: `memory/n${i}.md`, sha256: "x" })), stored, true, wanted).prune).toHaveLength(10);
-    expect(planReconcile(f, [{ path: "memory/n0.md", sha256: "x" }], stored.slice(0, 8), true, wanted).prune).toHaveLength(7);
+    expect(planReconcile(f, stored.slice(0, 10).map((_, i) => ({ path: `memory/n${i}.md`, sha256: "x", version: 1 })), stored, true, wanted).prune).toHaveLength(10);
+    expect(planReconcile(f, [{ path: "memory/n0.md", sha256: "x", version: 1 }], stored.slice(0, 8), true, wanted).prune).toHaveLength(7);
   });
 
   it("indexes a note once however often the listing repeats it", () => {
-    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a" }, { path: "memory/a.md", sha256: "a" }], [], true, wanted);
+    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a", version: 1 }, { path: "memory/a.md", sha256: "a", version: 1 }], [], true, wanted);
     expect(plan.index).toHaveLength(1);
   });
 });
@@ -232,14 +247,16 @@ describe("the configuration file", () => {
       url: "http://notes.example.com:8525/mcp",
       tokenFile: "/run/secrets/notes-token",
       reconcileMinutes: 30,
-      follows: [{ layer: "shared", prefix: "memory/", recursive: false, collection: "memory", sourceRoot: "/data/notes/memory", description: "Shared memory", embeddingProvider: "local" }],
+      follows: [{ layer: "shared", prefix: "memory/", recursive: false, collection: "memory", sourceRootIgnored: "/data/notes/memory/", description: "Shared memory", embeddingProvider: "local" }],
     });
   });
 
   it("defaults the full pass to an hour, the prefix to the whole layer and recursive to what index_path does", () => {
-    const config = parseFollowConfig(JSON.stringify({ url: good.url, token_file: good.token_file, follows: [{ layer: "shared", collection: "memory", source_root: "/data/n" }] }));
+    const config = parseFollowConfig(JSON.stringify({ url: good.url, token_file: good.token_file, follows: [{ layer: "shared", collection: "memory" }] }));
     expect(config.reconcileMinutes).toBe(60);
-    expect(config.follows[0]).toEqual({ layer: "shared", prefix: "", recursive: true, collection: "memory", sourceRoot: "/data/n" });
+    expect(config.follows[0]).toEqual({ layer: "shared", prefix: "", recursive: true, collection: "memory" });
+    // source_root is accepted for one release and nothing uses it; health names it.
+    expect(parseFollowConfig(JSON.stringify({ url: good.url, token_file: good.token_file, follows: [{ layer: "shared", collection: "memory", source_root: "data/n" }] })).follows[0]?.sourceRootIgnored).toBe("data/n");
   });
 
   it("names what is wrong, and the variable", () => {
@@ -253,18 +270,19 @@ describe("the configuration file", () => {
     expect(refusal({ ...good, follows: [{ ...good.follows[0], prefix: "/memory/" }] })).toMatch(/follows.0.prefix/u);
     expect(refusal({ ...good, follows: [{ ...good.follows[0], layer: "a:b" }] })).toMatch(/follows.0.layer/u);
     expect(refusal({ ...good, follows: [{ ...good.follows[0], collection: "Memory!" }] })).toMatch(/follows.0.collection/u);
-    expect(refusal({ ...good, follows: [{ ...good.follows[0], source_root: "data/notes" }] })).toMatch(/source_root "data\/notes" is not an absolute folder/u);
-    expect(refusal({ ...good, follows: [{ ...good.follows[0], source_root: "/" }] })).toMatch(/source_root/u);
+    expect(refusal({ ...good, follows: [{ ...good.follows[0], source_root: "" }] })).toMatch(/source_root/u);
     expect(refusal({ ...good, follows: [{ ...good.follows[0], embedding_provider: "elsewhere" }] })).toMatch(/embedding_provider/u);
     expect(refusal({ ...good, reconcile_minutes: 0 })).toMatch(/reconcile_minutes/u);
   });
 
   it("refuses two follows that would remove each other's documents", () => {
-    const a = { layer: "shared", prefix: "a/", collection: "memory", source_root: "/data/notes" };
-    expect(refusal({ ...good, follows: [a, { ...a, prefix: "b/" }] })).toMatch(/one inside the other/u);
-    expect(refusal({ ...good, follows: [a, { ...a, prefix: "b/", source_root: "/data/notes/b" }] })).toMatch(/one inside the other/u);
-    expect(refusal({ ...good, follows: [a, { ...a, prefix: "b/", source_root: "/data/other" }] })).toBe("");
-    expect(refusal({ ...good, follows: [a, { ...a, prefix: "b/", collection: "elsewhere" }] })).toBe("");
+    const a = { layer: "shared", prefix: "a/", collection: "memory" };
+    expect(refusal({ ...good, follows: [a, { ...a }] })).toMatch(/one inside the other/u);
+    expect(refusal({ ...good, follows: [a, { ...a, prefix: "a/sub/" }] })).toMatch(/one inside the other/u);
+    expect(refusal({ ...good, follows: [a, { ...a, prefix: "" }] })).toMatch(/one inside the other/u);
+    expect(refusal({ ...good, follows: [a, { ...a, prefix: "b/" }] })).toBe("");
+    expect(refusal({ ...good, follows: [a, { ...a, layer: "private" }] })).toBe("");
+    expect(refusal({ ...good, follows: [a, { ...a, collection: "elsewhere" }] })).toBe("");
   });
 
   it("is read from the file RAG_FOLLOW_FILE names, and the notes server's host must be reachable", async () => {
