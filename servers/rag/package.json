@@ -68,6 +68,12 @@
         "type": "file",
         "required": false,
         "description": "Path of a JSON file naming a notes server and the collections to keep in step with its notes as they change."
+      },
+      "RAG_SOURCE_MIGRATION_FILE": {
+        "title": "Source migration plan",
+        "type": "file",
+        "required": false,
+        "description": "Path of a JSON plan that gives collections made before source kinds their kind at start, in place, keeping their embeddings."
       }
     }
   },
@@ -115,6 +121,7 @@
     "@foreverworks/mcp-kit": "^0.4.0",
     "pg": "8.23.1",
     "pg-connection-string": "2.14.1",
+    "yaml": "2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
