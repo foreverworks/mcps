@@ -37,4 +37,6 @@ export const NOTES: SourceKind = {
   ]),
   original: (parts) => ({ server: "notes", tool: "get", args: { layer: parts["layer"], path: parts["path"] } }),
   staleAfterDays: 2,
+  // A versioning of `latest` stores a note under its reference, so its key starts with its layer's prefix.
+  partition: { name: "layer", of: (parts) => parts["layer"] ?? "", keyPrefix: (layer) => `notes:${layer}/` },
 };

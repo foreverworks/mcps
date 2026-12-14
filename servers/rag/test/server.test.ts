@@ -11,6 +11,8 @@ import { checkPolicy, connectInMemory, guard, idempotentWrites, inCall, McpServe
 import { describe, expect, it } from "vitest";
 
 import { makeQueryInference } from "../src/app/inference.js";
+import { accessDeps } from "./accessDeps.js";
+import { SYSTEM_SCOPE } from "../src/app/systemScope.js";
 import { importChunks } from "../src/app/usecases/importing.js";
 import type { Deps, EmbeddingModel, RemoteEmbedder, RemoteReranker, Reranker, Store } from "../src/app/ports.js";
 import { asAppError, fail } from "../src/domain/errors.js";
@@ -104,6 +106,7 @@ const connected = async (
   };
   const models = over.models?.(first) ?? [first];
   const deps: Deps = {
+    ...accessDeps(),
     localOnly: over.localOnly ?? new Set(),
     localOnlyInvalid: over.localOnlyInvalid ?? [],
     namedOnly: over.namedOnly ?? new Set(),
@@ -147,7 +150,7 @@ describe("the tool surface", () => {
     const { tools } = await client.listTools();
     await expect(`${JSON.stringify(tools, null, 2)}\n`).toMatchFileSnapshot("./tools.snapshot.json");
     expect(() => checkPolicy("rag", (s) => registerAll(s, buildDeps({})), POLICY)).not.toThrow();
-    expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual(["expand", "health", "list_collections", "list_sources", "read_document", "search", "similar"]);
+    expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual(["expand", "export_collection", "health", "list_collections", "list_sources", "read_document", "search", "similar"]);
     // It reads this server's own index and nothing outside it, which the other readers (health, search) do not claim.
     expect(tools.find((t) => t.name === "similar")?.annotations).toEqual({ title: "Find similar documents", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
   });
@@ -292,11 +295,11 @@ describe("index, search, read", () => {
     const s = await connected({
       wrapStore: (store) => ({
         ...store,
-        chunkIds: async (collection, source) => {
-          const ids = await store.chunkIds(collection, source);
+        chunkIds: async (scope, collection, source) => {
+          const ids = await store.chunkIds(scope, collection, source);
           if (race) {
             race = false;
-            await store.removeSources(collection, source);
+            await store.removeSources(scope, collection, source);
           }
           return ids;
         },
@@ -343,7 +346,7 @@ describe("index, search, read", () => {
 
   it("leaves the index as it was when a write is repeated", async () => {
     const s = await connected();
-    expect(idempotentWrites(POLICY)).toEqual(["create_collection", "import_chunks", "index_path", "remove_source"]);
+    expect(idempotentWrites(POLICY)).toEqual(["create_collection", "import_chunks", "import_collection", "index_path", "remove_source"]);
     for (let i = 0; i < 2; i += 1) {
       await s.call("create_collection", { source_kind: "file", name: "docs", description: "same" });
       await s.call("index_path", { collection: "docs", path: s.inbox });
@@ -985,7 +988,7 @@ describe("token-bounded remote indexing", () => {
     expect(indexed.failed_files[0]?.error).toMatch(/chunk 1 estimates \d+ tokens, exceeding Workers AI's 1-token request budget/u);
     expect(indexed.chunks_embedded).toBe(0);
     expect(sent).toEqual([]);
-    expect((await s.store.documents("docs", { limit: 20, offset: 0 })).total).toBe(0);
+    expect((await s.store.documents(SYSTEM_SCOPE, "docs", { limit: 20, offset: 0 })).total).toBe(0);
   });
 });
 
@@ -1134,7 +1137,7 @@ describe("source kinds", () => {
       status: () => ({ file: "/srv/rag/migration.json", running: false, entries: [{ collection: "old", source_kind: "file", rule: "prefix", status: "failed" as const, error: '1 of the 2 sources cannot be given a file reference; the first, "notes/a.md": it does not start with "/"', at: "2026-01-01T00:00:00.000Z" }] }),
     };
     const s = await connected({ migration });
-    await s.store.createCollection({ name: "old", description: "", source_kind: null as unknown as string, model: "test/embed@r1", dimension: 64, provider: "local", provider_model: "test/embed@r1" });
+    await s.store.createCollection(SYSTEM_SCOPE, { name: "old", description: "", source_kind: null as unknown as string, model: "test/embed@r1", dimension: 64, provider: "local", provider_model: "test/embed@r1" });
     const health = await s.call("health");
     expect(health.source_migration).toMatchObject({ file: "/srv/rag/migration.json", entries: [{ collection: "old", status: "failed" }] });
     expect(health.problems).toContain('source migration of old to file (prefix): 1 of the 2 sources cannot be given a file reference; the first, "notes/a.md": it does not start with "/"');
@@ -1270,7 +1273,7 @@ describe("import_chunks", () => {
     const s = await connected({ localOnly: new Set(["private"]) });
     await s.call("create_collection", { name: "private", source_kind: "url" });
     expect(await s.call("import_chunks", { collection: "private", model: MODEL, file: attach([doc(SPEC, specChunks)]) })).toMatchObject({ documents: 1, added: 2 });
-    await s.store.setProvider("private", { provider: "cloudflare", provider_model: "@cf/test/embed" });
+    await s.store.setProvider(SYSTEM_SCOPE, "private", { provider: "cloudflare", provider_model: "@cf/test/embed" });
     expect(await s.call("import_chunks", { collection: "private", model: MODEL, file: attach([doc(GUIDE, guideChunks)]) })).toMatchObject({ error: { kind: "input" } });
   });
 
@@ -1451,7 +1454,7 @@ describe("import_chunks", () => {
       localOnly: new Set<string>(),
       models: () => [],
     } as unknown as Deps;
-    const out = await inCall({ signal: abort.signal }, () => importChunks(deps, { collection: "docs", file: { path: "x" }, model: MODEL, force: false, prune: true, prefix: "url:https://example.org/docs/" }));
+    const out = await inCall({ signal: abort.signal }, () => importChunks(deps, SYSTEM_SCOPE, { collection: "docs", file: { path: "x" }, model: MODEL, force: false, prune: true, prefix: "url:https://example.org/docs/" }));
     expect(out).toMatchObject({ imported: 1, pruned: 0, prune_skipped: "the call was cancelled", cancelled: true });
     expect((await s.call("list_sources", { collection: "docs" })).total).toBe(2);
   });

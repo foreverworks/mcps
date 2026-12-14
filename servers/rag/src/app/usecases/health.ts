@@ -1,5 +1,7 @@
 import { configError, describeFailure, fail } from "../../domain/errors.js";
 import { CLOUDFLARE_RERANK_MODELS } from "../../domain/provider.js";
+import { rightsReport } from "../../domain/rights.js";
+import { canRead, type Scope, seesLayer } from "../../domain/scope.js";
 import { sourceKindNamed } from "../../domain/sources/index.js";
 import type { Deps, EmbeddingModel, Verification } from "../ports.js";
 import { LOCAL_ENDPOINT_TIMEOUT_MS, modelId } from "../configured.js";
@@ -69,9 +71,13 @@ export const sourcesReport = (rows: readonly Verification[], now: Date) => {
  * is configured) is described from its configuration and answers nothing: ok
  * then also means the provider's settings are all there, which is read without
  * calling it, so health spends none of the provider's units.
+ *
+ * It says only what the caller's scope reads: the collections it reads and the counts of what it sees there,
+ * the follows into those collections of layers it sees, the migration entries of those collections. An
+ * administrator sees all of it, and the clients the rights file names.
  */
-export const checkHealth = async (deps: Deps) => {
-  const [database, models, rerank, tools, providers, existing, verification] = await Promise.all([
+export const checkHealth = async (deps: Deps, scope: Scope) => {
+  const [rawDatabase, models, rerank, tools, providers, existing, verification] = await Promise.all([
     part(() => deps.store.status()),
     part(async () => ({ list: await Promise.all(deps.models().map(async (m) => ({ m, described: await part(() => describeModel(m)), local: await localEndpoint(m) }))) })),
     part(async () => {
@@ -82,21 +88,30 @@ export const checkHealth = async (deps: Deps) => {
     }),
     deps.extractor.tools(),
     Promise.all(Object.entries(deps.providers).map(async ([name, p]) => ({ name, missing: await p.missing() }))),
-    part(async () => ({ names: (await deps.store.collectionInfos()).map((c) => c.name) })),
-    part(async () => ({ rows: await deps.store.verification() })),
+    part(async () => ({ names: (await deps.store.collectionInfos(scope)).map((c) => c.name) })),
+    part(async () => ({ rows: await deps.store.verification(scope) })),
   ]);
+  // The tables' own state names collections: an administrator sees it whole, anyone else only what it reads.
+  const database = !rawDatabase.ok || scope.admin
+    ? rawDatabase
+    : { ...rawDatabase, collections: existing.ok ? existing.names.length : 0, unindexed: rawDatabase.unindexed.filter((name) => canRead(scope, name)) };
   const sources = verification.ok ? sourcesReport(verification.rows, deps.now()) : undefined;
-  const migration = deps.migration?.status();
+  const fullMigration = deps.migration?.status();
+  const migration = fullMigration === undefined || scope.admin ? fullMigration : { ...fullMigration, entries: fullMigration.entries.filter((e) => canRead(scope, e.collection)) };
   const migrationProblems = (migration?.entries ?? []).flatMap((e) =>
     e.status === "failed" ? [`source migration of ${e.collection} to ${e.source_kind} (${e.rule}): ${e.error}`] : e.status === "missing" ? [`source migration: RAG_SOURCE_MIGRATION_FILE names collection ${e.collection}, which does not exist`] : [],
   );
-  const localOnly = [...deps.localOnly].sort();
+  const localOnly = [...deps.localOnly].filter((name) => scope.admin || canRead(scope, name)).sort();
   // Informational: a collection can be created later and is covered from then on. Left out when the database did not answer.
   const unknown = existing.ok ? localOnly.filter((name) => !existing.names.includes(name)) : [];
-  const namedOnly = [...deps.namedOnly].sort();
+  const namedOnly = [...deps.namedOnly].filter((name) => scope.admin || canRead(scope, name)).sort();
+  // Settings that name no collection are the operator's to read.
+  const localOnlyInvalid = scope.admin ? deps.localOnlyInvalid : [];
+  const namedOnlyInvalid = scope.admin ? deps.namedOnlyInvalid : [];
   const namedUnknown = existing.ok ? namedOnly.filter((name) => !existing.names.includes(name)) : [];
   const list = models.ok ? models.list : [];
-  const follow = deps.follower?.status();
+  const fullFollow = deps.follower?.status();
+  const follow = fullFollow === undefined || scope.admin ? fullFollow : { ...fullFollow, follows: fullFollow.follows.filter((f) => canRead(scope, f.collection) && seesLayer(scope, f.layer)) };
   // A follow that is not connected and says why: connecting for the first time, or after a clean end, has no error to report yet.
   const unfollowed = (follow?.follows ?? []).filter((f) => (!f.connected && f.last_error !== undefined) || f.indexing_failing === true);
   // The local endpoint of a configured model matters to health only when every question is embedded there.
@@ -137,8 +152,8 @@ export const checkHealth = async (deps: Deps) => {
     ...(verification.ok ? [] : [`sources: ${verification.error}`]),
     ...migrationProblems,
     ...unconfigured.map(({ name, missing }) => `${name}: ${missing.join(", ")} not set, and it is the only provider here that embeds or reranks`),
-    ...deps.localOnlyInvalid.map((entry) => `RAG_LOCAL_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it protects nothing`),
-    ...deps.namedOnlyInvalid.map((entry) => `RAG_NAMED_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it matches nothing`),
+    ...localOnlyInvalid.map((entry) => `RAG_LOCAL_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it protects nothing`),
+    ...namedOnlyInvalid.map((entry) => `RAG_NAMED_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it matches nothing`),
     ...(database.ok && database.unindexed.length > 0
       ? [`collections without a vector index of their own, searched through the shared one: ${database.unindexed.join(", ")}; create_collection with each name builds it`]
       : []),
@@ -146,11 +161,13 @@ export const checkHealth = async (deps: Deps) => {
       .filter(([, v]) => v.startsWith("missing"))
       .map(([name, v]) => `${name}: ${v}`),
   ];
-  const ok = database.ok && database.vector !== undefined && models.ok && list.every((x) => x.described.ok && (x.local === undefined || x.local.ok || !localNeeded)) && rerank.ok && unfollowed.length === 0 && unconfigured.length === 0 && deps.localOnlyInvalid.length === 0 && deps.namedOnlyInvalid.length === 0;
+  const ok = database.ok && database.vector !== undefined && models.ok && list.every((x) => x.described.ok && (x.local === undefined || x.local.ok || !localNeeded)) && rerank.ok && unfollowed.length === 0 && unconfigured.length === 0 && localOnlyInvalid.length === 0 && namedOnlyInvalid.length === 0;
   const first = embedding_models[0];
   return {
     ok,
     ...(problems.length === 0 ? {} : { problems }),
+    // Whether RAG_RIGHTS_FILE gives each client its own rights.
+    ...rightsReport(deps.rights, scope),
     database,
     // The default model, which create_collection uses when none is named.
     embed: first ?? { ok: false, error: models.ok ? "no embedding model" : models.error },
@@ -169,11 +186,11 @@ export const checkHealth = async (deps: Deps) => {
     // Whose questions and passages stay on this machine even when a remote query provider is configured.
     local_only_collections: localOnly,
     ...(unknown.length === 0 ? {} : { local_only_unknown: unknown }),
-    ...(deps.localOnlyInvalid.length === 0 ? {} : { local_only_invalid: deps.localOnlyInvalid }),
+    ...(localOnlyInvalid.length === 0 ? {} : { local_only_invalid: localOnlyInvalid }),
     // Which a search reads only when it names them.
     named_only_collections: namedOnly,
     ...(namedUnknown.length === 0 ? {} : { named_only_unknown: namedUnknown }),
-    ...(deps.namedOnlyInvalid.length === 0 ? {} : { named_only_invalid: deps.namedOnlyInvalid }),
+    ...(namedOnlyInvalid.length === 0 ? {} : { named_only_invalid: namedOnlyInvalid }),
     roots: deps.sources.roots,
     language: deps.settings.language,
   };

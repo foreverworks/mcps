@@ -13,6 +13,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import type { Deps } from "../src/app/ports.js";
+import { SYSTEM_SCOPE } from "../src/app/systemScope.js";
 import { importChunks } from "../src/app/usecases/importing.js";
 import { similar } from "../src/app/usecases/similar.js";
 import { asAppError, remedyFor } from "../src/domain/errors.js";
@@ -71,7 +72,7 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
     for (const { collection, source, candidates } of similarSources()) {
       for (const k of candidates) {
         const args = { collection: NAMES[collection], source, limit: 50, minScore: 0, candidates: k };
-        expect(await similar({ store: store() }, args), `${source} with ${k} candidates`).toEqual(await similar({ store: memory }, args));
+        expect(await similar({ store: store() }, SYSTEM_SCOPE, args), `${source} with ${k} candidates`).toEqual(await similar({ store: memory }, SYSTEM_SCOPE, args));
       }
     }
   });
@@ -83,7 +84,7 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
       await holder.query("BEGIN");
       await holder.query("LOCK TABLE rag_chunk IN ACCESS EXCLUSIVE MODE");
       const slow = makeStore(pool, { similarTimeoutMs: 300 });
-      const error = await slow.similar({ collection: NAMES.docs, source: "/data/notes/pricing.md", candidates: 10, sample: 64 }).then(
+      const error = await slow.similar(SYSTEM_SCOPE, { collection: NAMES.docs, source: "/data/notes/pricing.md", candidates: 10, sample: 64 }).then(
         () => undefined,
         (thrown: unknown) => asAppError(thrown),
       );
@@ -96,7 +97,7 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
       holder.release();
     }
     // The connection the cancelled call used went back to the pool in working order.
-    expect((await similar({ store: store() }, { collection: NAMES.docs, source: "/data/notes/pricing.md", limit: 1, minScore: 0, candidates: 10 })).results).toHaveLength(1);
+    expect((await similar({ store: store() }, SYSTEM_SCOPE, { collection: NAMES.docs, source: "/data/notes/pricing.md", limit: 1, minScore: 0, candidates: 10 })).results).toHaveLength(1);
   });
 
   it("probes the collection's own HNSW index once per compared chunk, not a scan of the table", async () => {
@@ -115,7 +116,7 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
 
   it("imports documents with their vectors, keeps the stored vector of an unchanged chunk, and prunes exactly the sources it names", async () => {
     const MODEL = "test/model@1";
-    await store().createCollection({ name: "imports", description: "", source_kind: "url", model: MODEL, dimension: DIMENSION, provider: "local", provider_model: MODEL });
+    await store().createCollection(SYSTEM_SCOPE, { name: "imports", description: "", source_kind: "url", model: MODEL, dimension: DIMENSION, provider: "local", provider_model: MODEL });
     const vector = (index: number) => Array.from({ length: DIMENSION }, (_, i) => (i === index ? 1 : 0));
     const file = (docs: Record<string, { body: string; at: number }[]>) => {
       const bytes = Buffer.from(Object.entries(docs).map(([ref, chunks]) => JSON.stringify({ ref, chunks: chunks.map((c) => ({ location: "Part", body: c.body, embedding: vector(c.at) })) })).join("\n"));
@@ -123,25 +124,25 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
     };
     const run = (docs: Record<string, { body: string; at: number }[]>, extra: { prune: boolean; prefix?: string; force?: boolean }) => {
       const deps = { store: store(), sources: file(docs), now: () => new Date(), localOnly: new Set<string>() } as unknown as Deps;
-      return importChunks(deps, { collection: "imports", file: { path: "x" }, model: MODEL, force: false, ...extra });
+      return importChunks(deps, SYSTEM_SCOPE, { collection: "imports", file: { path: "x" }, model: MODEL, force: false, ...extra });
     };
     const A = "url:https://example.org/docs/a";
     const B = "url:https://example.org/docs/b";
     const C = "url:https://example.org/docs/b/c";
     const first = await run({ [A]: [{ body: "alpha text", at: 0 }], [B]: [{ body: "beta text", at: 1 }], [C]: [{ body: "gamma text", at: 2 }] }, { prune: false });
     expect(first).toMatchObject({ documents: 3, imported: 3, added: 3 });
-    expect((await store().nearest({ collections: ["imports"] }, vector(1), 1))[0]?.value).toBeCloseTo(1, 5);
-    expect((await store().matching({ collections: ["imports"] }, "gamma", 5)).length).toBe(1);
+    expect((await store().nearest(SYSTEM_SCOPE, { collections: ["imports"] }, vector(1), 1))[0]?.value).toBeCloseTo(1, 5);
+    expect((await store().matching(SYSTEM_SCOPE, { collections: ["imports"] }, "gamma", 5)).length).toBe(1);
     // B goes, though C sits below it and stays; A changes one chunk and keeps the other with the vector it has.
     const second = await run({ [A]: [{ body: "alpha text", at: 3 }, { body: "alpha more", at: 3 }], [C]: [{ body: "gamma text", at: 2 }] }, { prune: true, prefix: "url:https://example.org/docs/" });
     expect(second).toMatchObject({ documents: 2, imported: 1, unchanged: 1, added: 1, kept: 1, removed: 0, pruned: 1, pruned_sources: [B] });
-    const left = await store().documents("imports", { limit: 10, offset: 0 });
+    const left = await store().documents(SYSTEM_SCOPE, "imports", { limit: 10, offset: 0 });
     expect(left.rows.map((r) => [r.source, r.kind, r.chunks])).toEqual([[A, "import", 2], [C, "import", 1]]);
-    const [kept] = await store().nearest({ collections: ["imports"] }, vector(0), 1);
-    expect((await store().chunks([{ collection: "imports", id: kept?.id ?? "" }]))[0]?.body).toBe("alpha text");
+    const [kept] = await store().nearest(SYSTEM_SCOPE, { collections: ["imports"] }, vector(0), 1);
+    expect((await store().chunks(SYSTEM_SCOPE, [{ collection: "imports", id: kept?.id ?? "" }]))[0]?.body).toBe("alpha text");
     // force gives every chunk the file's vector, the stored one too.
     const third = await run({ [A]: [{ body: "alpha text", at: 4 }, { body: "alpha more", at: 4 }] }, { prune: false, force: true });
     expect(third).toMatchObject({ imported: 1, added: 0, kept: 0, rewritten: 2 });
-    expect((await store().nearest({ collections: ["imports"] }, vector(4), 5)).filter((h) => h.value > 0.99)).toHaveLength(2);
+    expect((await store().nearest(SYSTEM_SCOPE, { collections: ["imports"] }, vector(4), 5)).filter((h) => h.value > 0.99)).toHaveLength(2);
   });
 });

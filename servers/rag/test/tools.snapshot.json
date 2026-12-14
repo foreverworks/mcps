@@ -2,7 +2,7 @@
   {
     "name": "create_collection",
     "title": "Create a collection",
-    "description": "Make a named collection of one kind of source (source_kind: file (file:<absolute path>), notes (notes:<layer>/<path>), github-issue (github-issue:<owner>/<repo>#<number>), legislatie (legislatie:<act>/<unit>), onrc (onrc:<entity>/<operation>), url (url:<https URL>)), to index documents into, embedded by one of the server's embedding models (embedding_model, the default unless named); it records that model's revision and dimension, and only that model can search or grow it later. Creating one that exists with the same description is a no-op, except that a collection made before each had a vector index of its own gets it built (minutes for a large one; search and indexing go on meanwhile). The first collection also creates the tables. embedding_provider says where its chunks are embedded when indexed: local (the server's own embed endpoint, the default) or a remote service running the same model, which is faster for a large corpus and sends the documents' text there. A remote provider is accepted only after it embeds probe texts as the local endpoint does (cosine at least 0.999). Naming another provider for an existing collection moves it there, with the same probe; chunks already embedded stay, as both providers' vectors are alike. A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with.",
+    "description": "Make a named collection of one kind of source (source_kind: file (file:<absolute path>), notes (notes:<layer>/<path>), github-issue (github-issue:<owner>/<repo>#<number>), legislatie (legislatie:<act>/<unit>), onrc (onrc:<entity>/<operation>), url (url:<https URL>)), to index documents into, embedded by one of the server's embedding models (embedding_model, the default unless named); it records that model's revision and dimension, and only that model can search or grow it later. Creating one that exists with the same description is a no-op, except that a collection made before each had a vector index of its own gets it built (minutes for a large one; search and indexing go on meanwhile). The first collection also creates the tables. embedding_provider says where its chunks are embedded when indexed: local (the server's own embed endpoint, the default) or a remote service running the same model, which is faster for a large corpus and sends the documents' text there. A remote provider is accepted only after it embeds probe texts as the local endpoint does (cosine at least 0.999). Naming another provider for an existing collection moves it there, with the same probe; chunks already embedded stay, as both providers' vectors are alike. A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with. Only an administrator of the server may create collections.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -63,7 +63,7 @@
   {
     "name": "drop_collection",
     "title": "Drop a collection",
-    "description": "Delete a collection and everything indexed in it (documents, chunks, embeddings). The source files are not touched; indexing them again rebuilds it. Acts outside the computer: the client asks the user to approve each call.",
+    "description": "Delete a collection and everything indexed in it (documents, chunks, embeddings). The source files are not touched; indexing them again rebuilds it. Only an administrator of the server may drop a collection. Acts outside the computer: the client asks the user to approve each call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -142,9 +142,44 @@
     }
   },
   {
+    "name": "export_collection",
+    "title": "Export a collection with its embeddings",
+    "description": "Write a collection to a file, to move it to another server without embedding anything again: its description and embedding model, then every document (its key, reference, kind, version, metadata, validity, sha256, size and how its text was read) with every chunk's text and stored vector, as gzipped JSON lines (.jsonl.gz) in this server's outbox. Only the documents this client may read are written. The reply names the file with its path, sha256 and size, and counts the documents and chunks. import_collection reads the file on the other server. Nothing is embedded and nothing is spent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "collection": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "A collection's name, as list_collections shows it."
+        },
+        "prefix": {
+          "description": "Only documents whose key starts with this (notes:main/projects/); a path (/srv/docs/) also matches the files read from under it. Default: the whole collection.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "collection"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Export a collection with its embeddings",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
     "name": "health",
     "title": "Health",
-    "description": "Whether search and indexing can work: the database (its vector and unaccent extensions, the tables and their vector dimension, how many collections, and any without a vector index of its own), each embedding model by name with its endpoint's model, revision and dimension, the prompt its questions get and its counterpart at each remote provider (the first is the default), the rerank endpoint (model), and the text extractors found on PATH (pdftotext, ocrmypdf, tesseract with its languages, pandoc), plus the folders it may index from, the local-only collections (searched and indexed on this machine only), and whether each remote embedding provider is configured (read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. `sources` gives each collection's kind of source, its documents no feeder has confirmed since a migration and the oldest confirmation (a problem when older than the kind allows); a collection with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. Run this before concluding the server is broken.",
+    "description": "Whether search and indexing can work: the database (its vector and unaccent extensions, the tables and their vector dimension, how many collections, and any without a vector index of its own), each embedding model by name with its endpoint's model, revision and dimension, the prompt its questions get and its counterpart at each remote provider (the first is the default), the rerank endpoint (model), and the text extractors found on PATH (pdftotext, ocrmypdf, tesseract with its languages, pandoc), plus the folders it may index from, the local-only collections (searched and indexed on this machine only), and whether each remote embedding provider is configured (read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. `sources` gives each collection's kind of source, its documents no feeder has confirmed since a migration and the oldest confirmation (a problem when older than the kind allows); a collection with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. `rights` says whether each client has rights of its own (on) or every client may do everything (off). Collections, counts and follows are only those this client may read. Run this before concluding the server is broken.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -239,6 +274,82 @@
     }
   },
   {
+    "name": "import_collection",
+    "title": "Import an exported collection",
+    "description": "Read a file export_collection wrote into an existing collection of this server, keeping every vector, so nothing is embedded again. The collection must be embedded with the same model, revision and dimension as the exported one (list_collections shows them); otherwise nothing is written. Each document is checked by the collection's own kind of source. rekey rewrites the start of each document's reference on the way in, for example from file:/srv/notes/ to notes:main/, which moves files indexed from a folder into a collection kept in step with a notes server: its metadata then comes from the new reference (a note's layer and path) and from what was exported (when it changed), and its version is marked unknown, so the notes follower describes it again without embedding its unchanged text. A document already stored with the same sha256 is skipped. A document the kind refuses, or one this client may not write, is refused and named by its line, and the rest go on. The reply counts the documents added, skipped and refused.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "description": "a file in /srv/rag/inbox (copy it there with cp; a bare name is taken from /srv/rag/inbox). Read byte for byte.",
+              "type": "string"
+            },
+            "content_base64": {
+              "description": "The file's bytes as standard base64, as a script that read the file wrote them. Needs sha256.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "Hex SHA-256 of the source file, as sha256sum prints it: required with content_base64, checked with path. A mismatch fails as checksum_mismatch and nothing is stored.",
+              "type": "string"
+            },
+            "filename": {
+              "type": "string"
+            }
+          },
+          "description": "The .jsonl.gz file export_collection wrote: { path } or { content_base64, sha256 }. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/rag/inbox and give its path, or have a script that read the file send content_base64 with its sha256."
+        },
+        "collection": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The collection to import into, as list_collections shows it: it must exist, and this client must be allowed to write it."
+        },
+        "rekey": {
+          "description": "Rewrite the start of each document's reference. A document whose reference does not start with from is refused.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "What each reference starts with now, as list_sources shows it (file:/srv/notes/)."
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "description": "What it starts with instead (notes:main/)."
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "file",
+        "collection"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Import an exported collection",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
     "name": "index_path",
     "title": "Index a file or folder",
     "description": "Index one file or every file of a folder (under /srv/rag/inbox) into a collection. Reads pdf, png, jpg, jpeg, tif, tiff, bmp, webp, docx, odt, rtf, epub, html, htm, md, markdown, txt, text, csv; PDF pages without a text layer and images are OCRed in the given language. Text is cut into chunks of about 1200 characters that never cross a page or a heading, each with a stable id and its location; only chunks not stored already are embedded, and a file whose sha256 is unchanged (and was read the same way) is passed over, so running it again only redoes what changed. Links are never followed. One file's failure is reported and the rest go on. Chunks are embedded where the collection says (create_collection's embedding_provider); the reply says how many requests and texts, and for a remote provider the tokens and neurons it reported. Slow when local: about 1-2 chunks of that size per second on a CPU, and OCR a few seconds per page. In a file collection each file is a document under file:<path>. A collection of another kind reads markdown files only, each describing its document in YAML frontmatter under the key rag (ref, version, meta, and valid_from and valid_to for a kind with intervals), which is checked against the kind and not indexed; a file without a valid one is refused and named. A file whose text is unchanged and whose description changed only has its description written (described).",
@@ -309,7 +420,7 @@
   {
     "name": "list_collections",
     "title": "List collections",
-    "description": "Every collection with its description, its source_kind and that kind's reference form, versions and metadata fields (what search's where can filter), the embedding model it was built with, where its chunks are embedded (provider and that provider's model), what a remote provider has cost it (tokens, neurons), and how many documents and chunks it holds. A collection made before kinds shows legacy.",
+    "description": "Every collection with its description, its source_kind and that kind's reference form, versions and metadata fields (what search's where can filter), the embedding model it was built with, where its chunks are embedded (provider and that provider's model), what a remote provider has cost it (tokens, neurons), and how many documents and chunks it holds. A collection made before kinds shows legacy. Only the collections this client may read are listed, and only what it may see in them is counted.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -498,7 +609,7 @@
           "description": "Required: three other phrasings of the same question (at least two, at most four), written before searching, in the terms the documents use: a keyword version, and rewordings in other words (for legal texts, the law's own terms for the situation; for a question in another language than the documents, a translation into theirs). Each is retrieved like the query, the candidates merged, and the reranker reads them against the query. Phrase the question, never guess its answer."
         },
         "collections": {
-          "description": "Where to search. Default: every regular collection, excluding snapshots, local-only collections and collections searched only when named (health lists both); name a collection to search it. A scope that holds a local-only collection is always searched with local inference, whatever local_inference, inference_timeout_ms and reranker_model say, and the reply lists those under local_only.",
+          "description": "Where to search. Default: every regular collection this client may read, excluding snapshots, local-only collections and collections searched only when named (health lists both); name a collection to search it. A scope that holds a local-only collection is always searched with local inference, whatever local_inference, inference_timeout_ms and reranker_model say, and the reply lists those under local_only.",
           "maxItems": 50,
           "type": "array",
           "items": {
@@ -667,7 +778,7 @@
   {
     "name": "snapshot_collections",
     "title": "Freeze collections for comparison",
-    "description": "Copy collections, documents and stored vectors in one database snapshot, without re-embedding or sending text elsewhere. Destinations must not exist. Copies are frozen and excluded from default searches; name them explicitly in search. Useful for comparing retrieval settings on an identical corpus while indexing continues. drop_collection removes a snapshot.",
+    "description": "Copy collections, documents and stored vectors in one database snapshot, without re-embedding or sending text elsewhere. Destinations must not exist. Copies are frozen and excluded from default searches; name them explicitly in search. Useful for comparing retrieval settings on an identical corpus while indexing continues. drop_collection removes a snapshot. Only an administrator of the server may snapshot.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -1,4 +1,4 @@
-import type { McpServer } from "@foreverworks/mcp-kit";
+import { requestContext, type McpServer } from "@foreverworks/mcp-kit";
 import { z } from "zod";
 
 import type { Deps } from "../app/ports.js";
@@ -8,6 +8,7 @@ import { indexPath, listSources, removeSource } from "../app/usecases/indexing.j
 import { importChunks, MIN_PREFIX_CHARS } from "../app/usecases/importing.js";
 import { expand, readDocument, search } from "../app/usecases/search.js";
 import { similar } from "../app/usecases/similar.js";
+import { exportCollection, importCollection } from "../app/usecases/transfer.js";
 import { SUPPORTED_EXTENSIONS } from "../domain/kinds.js";
 import { CLOUDFLARE_RERANK_MODELS, MIN_PROBE_COSINE, PROVIDERS } from "../domain/provider.js";
 import { MAX_IMPORT_DOCUMENTS, NORM_RANGE } from "../domain/importChunks.js";
@@ -47,6 +48,10 @@ export const ALSO_HOW =
 
 /** The whole tool surface. */
 export const registerAll = (server: McpServer, deps: Deps): void => {
+  // The calling client's scope, from the name its token has (RAG_RIGHTS_FILE): every call reads it afresh.
+  const scope = () => deps.scopeOf(requestContext.getStore()?.client ?? "stdio");
+  // Writes take turns server-wide (RAG_WRITE_CONCURRENCY); reads never wait on them.
+  const writing = <T>(work: () => Promise<T>): Promise<T> => deps.writeSlots(work);
   const roots = deps.sources.roots.length === 0 ? "no folder is configured yet (health says so)" : `under ${deps.sources.roots.join(" or ")}`;
 
   server.registerTool(
@@ -62,10 +67,11 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "(read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, " +
         "when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. `sources` gives each collection's kind of " +
         "source, its documents no feeder has confirmed since a migration and the oldest confirmation (a problem when older than the kind allows); a collection " +
-        "with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. Run this before concluding the server is broken.",
+        "with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. `rights` says whether each client has rights of its own " +
+        "(on) or every client may do everything (off). Collections, counts and follows are only those this client may read. Run this before concluding the server is broken.",
       inputSchema: {},
     },
-    handled(() => checkHealth(deps)),
+    handled(() => checkHealth(deps, scope())),
   );
 
   server.registerTool(
@@ -75,10 +81,11 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       description:
         "Every collection with its description, its source_kind and that kind's reference form, versions and metadata fields (what search's where " +
         "can filter), the embedding model it was built with, where its chunks are embedded (provider and that provider's " +
-        "model), what a remote provider has cost it (tokens, neurons), and how many documents and chunks it holds. A collection made before kinds shows legacy.",
+        "model), what a remote provider has cost it (tokens, neurons), and how many documents and chunks it holds. A collection made before kinds shows legacy. " +
+        "Only the collections this client may read are listed, and only what it may see in them is counted.",
       inputSchema: {},
     },
-    handled(() => listCollections(deps)),
+    handled(() => listCollections(deps, scope())),
   );
 
   server.registerTool(
@@ -94,7 +101,8 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         `service running the same model, which is faster for a large corpus and sends the documents' text there. A remote provider is accepted only after it ` +
         `embeds probe texts as the local endpoint does (cosine at least ${MIN_PROBE_COSINE}). Naming another ` +
         "provider for an existing collection moves it there, with the same probe; chunks already embedded stay, as both providers' vectors are alike. " +
-        "A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with.",
+        "A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with. " +
+        "Only an administrator of the server may create collections.",
       inputSchema: {
         name: z.string().trim().describe("Lowercase letters, digits, - and _, at most 63 characters."),
         source_kind: z
@@ -117,27 +125,27 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe("Where indexing embeds this collection's chunks. Default: local for a new collection (the remote service on a server with no local embed endpoint), unchanged for an existing one."),
       },
     },
-    handled((a) => createCollection(deps, { name: a.name, sourceKind: a.source_kind, description: a.description, provider: a.embedding_provider, embeddingModel: a.embedding_model })),
+    handled((a) => createCollection(deps, scope(), { name: a.name, sourceKind: a.source_kind, description: a.description, provider: a.embedding_provider, embeddingModel: a.embedding_model })),
   );
 
   server.registerTool(
     "snapshot_collections",
     {
       title: "Freeze collections for comparison",
-      description: "Copy collections, documents and stored vectors in one database snapshot, without re-embedding or sending text elsewhere. Destinations must not exist. Copies are frozen and excluded from default searches; name them explicitly in search. Useful for comparing retrieval settings on an identical corpus while indexing continues. drop_collection removes a snapshot.",
+      description: "Copy collections, documents and stored vectors in one database snapshot, without re-embedding or sending text elsewhere. Destinations must not exist. Copies are frozen and excluded from default searches; name them explicitly in search. Useful for comparing retrieval settings on an identical corpus while indexing continues. drop_collection removes a snapshot. Only an administrator of the server may snapshot.",
       inputSchema: { copies: z.array(z.object({ from: collection, name: collection }).strict()).min(1).max(50) },
     },
-    handled((a) => snapshotCollections(deps, a.copies)),
+    handled((a) => snapshotCollections(deps, scope(), a.copies)),
   );
 
   server.registerTool(
     "drop_collection",
     {
       title: "Drop a collection",
-      description: "Delete a collection and everything indexed in it (documents, chunks, embeddings). The source files are not touched; indexing them again rebuilds it.",
+      description: "Delete a collection and everything indexed in it (documents, chunks, embeddings). The source files are not touched; indexing them again rebuilds it. Only an administrator of the server may drop a collection.",
       inputSchema: { name: collection },
     },
-    handled((a) => dropCollection(deps, a.name)),
+    handled((a) => dropCollection(deps, scope(), a.name)),
   );
 
   server.registerTool(
@@ -177,7 +185,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe("Files read in this call; unchanged files are passed over without counting, so calling again goes on with the rest."),
       },
     },
-    handled((a) => indexPath(deps, { collection: a.collection, path: a.path, recursive: a.recursive, language: a.language, ocr: a.ocr, force: a.force, prune: a.prune, maxFiles: a.max_files })),
+    handled((a) => writing(() => indexPath(deps, scope(), { collection: a.collection, path: a.path, recursive: a.recursive, language: a.language, ocr: a.ocr, force: a.force, prune: a.prune, maxFiles: a.max_files }))),
   );
 
   server.registerTool(
@@ -212,7 +220,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe(`For prune: the document keys it may remove start with this (at least ${MIN_PREFIX_CHARS} characters, never starting with /, e.g. legislatie:12345/). Keys outside it are never touched.`),
       },
     },
-    handled((a) => importChunks(deps, { collection: a.collection, file: fileSourceOf(a.file), model: a.model, force: a.force, prune: a.prune, prefix: a.prefix })),
+    handled((a) => writing(() => importChunks(deps, scope(), { collection: a.collection, file: fileSourceOf(a.file), model: a.model, force: a.force, prune: a.prune, prefix: a.prefix }))),
   );
 
   server.registerTool(
@@ -229,7 +237,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe("The absolute path of a file it was read from (list_sources shows it as origin), or a folder above several; or a document's key (source) exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."),
       },
     },
-    handled((a) => removeSource(deps, a)),
+    handled((a) => writing(() => removeSource(deps, scope(), a))),
   );
 
   server.registerTool(
@@ -248,7 +256,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         offset: z.number().int().min(0).default(0),
       },
     },
-    handled((a) => listSources(deps, { collection: a.collection, prefix: a.prefix, where: a.where, asOf: a.as_of, limit: a.limit, offset: a.offset })),
+    handled((a) => listSources(deps, scope(), { collection: a.collection, prefix: a.prefix, where: a.where, asOf: a.as_of, limit: a.limit, offset: a.offset })),
   );
 
   server.registerTool(
@@ -279,7 +287,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
               "situation; for a question in another language than the documents, a translation into theirs). Each is retrieved like " +
               "the query, the candidates merged, and the reranker reads them against the query. Phrase the question, never guess its answer.",
           ),
-        collections: z.array(collection).max(50).optional().describe("Where to search. Default: every regular collection, excluding snapshots, local-only collections and collections searched only when named (health lists both); name a collection to search it. A scope that holds a local-only collection is always searched with local inference, whatever local_inference, inference_timeout_ms and reranker_model say, and the reply lists those under local_only."),
+        collections: z.array(collection).max(50).optional().describe("Where to search. Default: every regular collection this client may read, excluding snapshots, local-only collections and collections searched only when named (health lists both); name a collection to search it. A scope that holds a local-only collection is always searched with local inference, whatever local_inference, inference_timeout_ms and reranker_model say, and the reply lists those under local_only."),
         source_prefix: z.string().optional().describe("Only documents whose key starts with this (notes:main/projects/); a path (/srv/docs/) also matches the files read from under it. End a folder with /."),
         where,
         as_of: asOf,
@@ -297,7 +305,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       },
     },
     handled((a) =>
-      search(a.local_inference ? { ...deps, inference: undefined } : a.inference_timeout_ms === undefined && a.reranker_model === undefined ? deps : { ...deps, inference: deps.inferenceForOptions?.({ timeoutMs: a.inference_timeout_ms, rerankModel: a.reranker_model }) ?? deps.inference }, { query: a.query, also: a.also, collections: a.collections, sourcePrefix: a.source_prefix, where: a.where, asOf: a.as_of, preferRecent: a.prefer_recent, limit: a.limit, candidates: a.candidates, rerank: a.rerank, maxChars: a.max_chars }),
+      search(a.local_inference ? { ...deps, inference: undefined } : a.inference_timeout_ms === undefined && a.reranker_model === undefined ? deps : { ...deps, inference: deps.inferenceForOptions?.({ timeoutMs: a.inference_timeout_ms, rerankModel: a.reranker_model }) ?? deps.inference }, scope(), { query: a.query, also: a.also, collections: a.collections, sourcePrefix: a.source_prefix, where: a.where, asOf: a.as_of, preferRecent: a.prefer_recent, limit: a.limit, candidates: a.candidates, rerank: a.rerank, maxChars: a.max_chars }),
     ),
   );
 
@@ -313,7 +321,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         after: z.number().int().min(0).max(20).default(1),
       },
     },
-    handled((a) => expand(deps, a)),
+    handled((a) => expand(deps, scope(), a)),
   );
 
   server.registerTool(
@@ -343,7 +351,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       },
       annotations: { openWorldHint: false },
     },
-    handled((a) => similar(deps, { collection: a.collection, source: a.source, limit: a.limit, minScore: a.min_score, candidates: a.candidates, where: a.where, asOf: a.as_of })),
+    handled((a) => similar(deps, scope(), { collection: a.collection, source: a.source, limit: a.limit, minScore: a.min_score, candidates: a.candidates, where: a.where, asOf: a.as_of })),
   );
 
   server.registerTool(
@@ -358,6 +366,51 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         max_chars: z.number().int().min(500).max(100_000).default(20_000),
       },
     },
-    handled((a) => readDocument(deps, { collection: a.collection, source: a.source, from: a.from, maxChars: a.max_chars })),
+    handled((a) => readDocument(deps, scope(), { collection: a.collection, source: a.source, from: a.from, maxChars: a.max_chars })),
+  );
+  server.registerTool(
+    "export_collection",
+    {
+      title: "Export a collection with its embeddings",
+      description:
+        "Write a collection to a file, to move it to another server without embedding anything again: its description and embedding model, then every " +
+        "document (its key, reference, kind, version, metadata, validity, sha256, size and how its text was read) with every chunk's text and stored vector, " +
+        "as gzipped JSON lines (.jsonl.gz) in this server's outbox. Only the documents this client may read are written. The reply names the file with its " +
+        "path, sha256 and size, and counts the documents and chunks. import_collection reads the file on the other server. Nothing is embedded and nothing is spent.",
+      inputSchema: {
+        collection,
+        prefix: z.string().optional().describe("Only documents whose key starts with this (notes:main/projects/); a path (/srv/docs/) also matches the files read from under it. Default: the whole collection."),
+      },
+    },
+    handled((a) => exportCollection(deps, scope(), { collection: a.collection, prefix: a.prefix })),
+  );
+
+  server.registerTool(
+    "import_collection",
+    {
+      title: "Import an exported collection",
+      description:
+        "Read a file export_collection wrote into an existing collection of this server, keeping every vector, so nothing is embedded again. The " +
+        "collection must be embedded with the same model, revision and dimension as the exported one (list_collections shows them); otherwise nothing is " +
+        "written. Each document is checked by the collection's own kind of source. rekey rewrites the start of each document's reference on the way in, " +
+        "for example from file:/srv/notes/ to notes:main/, which moves files indexed from a folder into a collection kept in step with a notes server: its " +
+        "metadata then comes from the new reference (a note's layer and path) and from what was exported (when it changed), and its version is marked " +
+        "unknown, so the notes follower describes it again without embedding its unchanged text. A document already stored with the same sha256 is skipped. " +
+        "A document the kind refuses, or one this client may not write, is refused and named by its line, and the rest go on. The reply counts the " +
+        "documents added, skipped and refused.",
+      inputSchema: {
+        file: fileArg("The .jsonl.gz file export_collection wrote", deps.sources.read),
+        collection: collection.describe("The collection to import into, as list_collections shows it: it must exist, and this client must be allowed to write it."),
+        rekey: z
+          .object({
+            from: z.string().min(1).max(2000).describe("What each reference starts with now, as list_sources shows it (file:/srv/notes/)."),
+            to: z.string().min(1).max(2000).describe("What it starts with instead (notes:main/)."),
+          })
+          .strict()
+          .optional()
+          .describe("Rewrite the start of each document's reference. A document whose reference does not start with from is refused."),
+      },
+    },
+    handled((a) => writing(() => importCollection(deps, scope(), { file: fileSourceOf(a.file), collection: a.collection, rekey: a.rekey }))),
   );
 };

@@ -23,4 +23,6 @@ export const POLICY: ToolPolicy = {
   expand: { access: "read" },
   read_document: { access: "read" },
   similar: { access: "read" },
+  export_collection: { access: "read" },
+  import_collection: { access: "write", idempotent: true },
 };

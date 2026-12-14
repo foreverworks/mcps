@@ -9,6 +9,7 @@ import type {
   DescriptionToStore,
   DocumentInfo,
   DocumentRow,
+  ExportedDocument,
   Hit,
   MigrationOutcome,
   SaveResult,
@@ -18,8 +19,9 @@ import type {
   Verification,
 } from "../app/ports.js";
 import { chunkId } from "../domain/chunk.js";
-import { asAppError, fail, inputError } from "../domain/errors.js";
+import { asAppError, fail, inputError, type AppError } from "../domain/errors.js";
 import type { ProbeResult } from "../domain/provider.js";
+import { adminRefusal, PARTITIONED_KINDS, partitionPrefixes, partitionRefusal, readable, type Scope, writeRefusal } from "../domain/scope.js";
 import type { Meta } from "../domain/sources/kind.js";
 import type { DocumentFilter } from "../domain/sources/where.js";
 import type { ChunkRef } from "../domain/similar.js";
@@ -250,6 +252,60 @@ const scopeSql = (scope: Pick<SearchScope, "sourcePrefixes" | "filter">, next: n
   return { text: parts.map((p) => ` AND ${p}`).join(""), values: [...(prefix?.values ?? []), ...(filter?.values ?? [])] };
 };
 
+/** A LIKE pattern matching what starts with `prefix`: its \\, % and _ escaped (backslash is LIKE's escape character). */
+const likePrefix = (prefix: string): string => `${prefix.replace(/[\\%_]/gu, "\\$&")}%`;
+
+/**
+ * What a scope lets a statement read (or, with `grant` write, change) of rows whose collection and key are the
+ * columns `collection` and `source` of `alias`: the collections it reads (or writes), and in a collection whose
+ * kind is partitioned (domain/sources/kind.ts) only the keys of the partitions it sees. Each condition starts
+ * with AND; its values are pushed onto `values` and numbered after what is there. Empty for a scope that sees
+ * everything, so an administrator's query is the query it always was.
+ */
+const access = (scope: Scope, alias: string, values: unknown[], grant: "read" | "write" = "read"): string => {
+  const param = (value: unknown): string => {
+    values.push(value);
+    return `$${values.length}`;
+  };
+  const parts: string[] = [];
+  const allowed = grant === "read" ? readable(scope) : scope.write;
+  if (!allowed.all) parts.push(`${alias}.collection = ANY(${param([...allowed.names])}::text[])`);
+  const prefixes = partitionPrefixes(scope);
+  if (prefixes !== undefined) {
+    const kinds = param(PARTITIONED_KINDS.map((k) => k.name));
+    parts.push(
+      `(NOT EXISTS (SELECT 1 FROM rag_collection pc WHERE pc.name = ${alias}.collection AND pc.source_kind = ANY(${kinds}::text[])) OR ${alias}.source LIKE ANY(${param(prefixes.map(likePrefix))}::text[]))`,
+    );
+  }
+  return parts.map((p) => ` AND ${p}`).join("");
+};
+
+/** The collections a scope reads, as a condition on the collection name column `column`. */
+const collectionAccess = (scope: Scope, column: string, values: unknown[]): string => {
+  const allowed = readable(scope);
+  if (allowed.all) return "";
+  values.push([...allowed.names]);
+  return ` AND ${column} = ANY($${values.length}::text[])`;
+};
+
+/** Refuses a write the scope may not make to a collection: not_found when it cannot read it, forbidden when it only reads it. */
+const requireWrite = (scope: Scope, collection: string): void => {
+  const refused = writeRefusal(scope, collection);
+  if (refused !== undefined) fail(refused);
+};
+
+/** Refuses what only an administrator does. */
+const requireAdmin = (scope: Scope, what: string): void => {
+  const refused = adminRefusal(scope, what);
+  if (refused !== undefined) fail(refused);
+};
+
+/** Refuses a write of a document in a partition the scope does not see. */
+const requirePartition = (scope: Scope, d: { readonly source_kind: string; readonly ref: string }): void => {
+  const refused: AppError | undefined = partitionRefusal(scope, d.source_kind, d.ref);
+  if (refused !== undefined) fail(refused);
+};
+
 type InfoSql = { source_kind: string | null; ref: string | null; source_version: string | null; meta: Meta | null; valid_from: string | null; valid_to: string | null };
 
 const INFO_COLUMNS = "d.source_kind, d.ref, d.source_version, d.meta, d.valid_from::text AS valid_from, d.valid_to::text AS valid_to";
@@ -445,7 +501,8 @@ const sampled = (position: string, count: string): string =>
 const flat = (column: string): string => `subvector(${column}, 1, vector_dims(${column}))`;
 
 /**
- * `similar`, in one statement, for the parameters: $1 collection, $2 source, $3 how many nearest chunks each
+ * `similar`, in one statement, for the parameters (and, for a partial scope, its conditions on the source's own
+ * chunks and on every candidate, with their parameters from $5): $1 collection, $2 source, $3 how many nearest chunks each
  * compared chunk contributes, $4 the most chunks of a document that are compared (domain/similar.ts holds
  * the rules this follows; a document of more chunks is sampled by the integer arithmetic samplePositions
  * uses).
@@ -467,10 +524,10 @@ const flat = (column: string): string => `subvector(${column}, 1, vector_dims(${
  * `compared` hold flat copies (`subvector` over the whole vector), `kept` drives the cross join and
  * `compared` is its small inner side (`OFFSET 0` keeps the planner from flattening that back).
  */
-export const SIMILAR_SQL = `
+export const similarSql = (scoped: { readonly own: string; readonly near: string } = { own: "", near: "" }): string => `
 WITH own AS (
-  SELECT id, location, ${flat("embedding")} AS embedding, row_number() OVER (ORDER BY ordinal, id) - 1 AS pos, count(*) OVER () AS n
-  FROM rag_chunk WHERE collection = $1 AND source = $2
+  SELECT o.id, o.location, ${flat("o.embedding")} AS embedding, row_number() OVER (ORDER BY o.ordinal, o.id) - 1 AS pos, count(*) OVER () AS n
+  FROM rag_chunk o WHERE o.collection = $1 AND o.source = $2${scoped.own}
 ), compared AS (
   SELECT id, location, embedding, pos FROM own WHERE ${sampled("pos", "n")}
 ), found AS (
@@ -480,7 +537,7 @@ WITH own AS (
     FROM compared s
     CROSS JOIN LATERAL (
       SELECT c.source FROM rag_chunk c
-      WHERE c.collection = $1 AND c.source <> $2
+      WHERE c.collection = $1 AND c.source <> $2${scoped.near}
       ORDER BY c.embedding <=> s.embedding LIMIT $3::int
     ) AS near
   ) AS d
@@ -522,6 +579,9 @@ LEFT JOIN best t ON t.doc = f.doc
 LEFT JOIN compared bs ON bs.pos = t.spos
 LEFT JOIN ranked rk ON rk.doc = t.doc AND rk.pos = t.kpos
 LEFT JOIN rag_chunk ck ON ck.collection = $1 AND ck.id = rk.id`;
+
+/** `similar` for a scope that sees everything: the statement the plan test reads. */
+export const SIMILAR_SQL = similarSql();
 
 type SimilarSql = {
   chunks: string;
@@ -569,7 +629,8 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
   };
 
   return {
-    snapshotCollections: async (copies) => {
+    snapshotCollections: async (scope, copies) => {
+      requireAdmin(scope, "snapshot_collections");
       const db = await pool();
       await ready(db);
       await inTransaction(db, async (client) => {
@@ -625,28 +686,36 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       ensured = dimension;
     },
 
-    collections: async () => {
+    collections: async (scope) => {
       const db = await pool();
       if (!(await ready(db))) return [];
+      const values: unknown[] = [];
+      const documents = access(scope, "d", values);
+      const chunks = access(scope, "k", values);
+      const named = collectionAccess(scope, "c.name", values);
       const rows = await query<CollectionSql & { documents: string; chunks: string }>(
         db,
         `SELECT ${COLLECTION_COLUMNS},
-           (SELECT count(*) FROM rag_document d WHERE d.collection = c.name) AS documents,
-           (SELECT count(*) FROM rag_chunk k WHERE k.collection = c.name) AS chunks
-         FROM rag_collection c ORDER BY c.name`,
+           (SELECT count(*) FROM rag_document d WHERE d.collection = c.name${documents}) AS documents,
+           (SELECT count(*) FROM rag_chunk k WHERE k.collection = c.name${chunks}) AS chunks
+         FROM rag_collection c WHERE true${named} ORDER BY c.name`,
+        values,
       );
       return rows.rows.map((r): CollectionRow => ({ ...collectionOf(r), documents: Number(r.documents), chunks: Number(r.chunks) }));
     },
 
-    collectionInfos: async () => {
+    collectionInfos: async (scope) => {
       const db = await pool();
       if (!(await ready(db))) return [];
-      const rows = await query<CollectionSql>(db, `SELECT ${COLLECTION_COLUMNS} FROM rag_collection c ORDER BY c.name`);
+      const values: unknown[] = [];
+      const named = collectionAccess(scope, "c.name", values);
+      const rows = await query<CollectionSql>(db, `SELECT ${COLLECTION_COLUMNS} FROM rag_collection c WHERE true${named} ORDER BY c.name`, values);
       return rows.rows.map(collectionOf);
     },
 
-    createCollection: async (row) =>
-      inTransaction(await pool(), async (client) => {
+    createCollection: async (scope, row) => {
+      requireAdmin(scope, "create_collection");
+      return inTransaction(await pool(), async (client) => {
         const out = await query(
           client,
           `INSERT INTO rag_collection (name, description, model, dimension, provider, provider_model, provider_probe, source_kind)
@@ -656,9 +725,11 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         // Empty, so made at once; a leftover of a dropped namesake would hold none of its rows either.
         if ((out.rowCount ?? 0) > 0) await query(client, indexSql(row.name, false));
         return (out.rowCount ?? 0) > 0;
-      }),
+      });
+    },
 
-    ensureIndex: async (name) => {
+    ensureIndex: async (scope, name) => {
+      requireAdmin(scope, "create_collection");
       const db = await pool();
       const state = await query<{ valid: boolean }>(db, INDEX_STATE, [indexOf(name)]);
       let built = false;
@@ -677,7 +748,8 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       return built;
     },
 
-    setProvider: async (name, setting) => {
+    setProvider: async (scope, name, setting) => {
+      requireAdmin(scope, "create_collection");
       const out = await query(await pool(), "UPDATE rag_collection SET provider = $2, provider_model = $3, provider_probe = $4::jsonb WHERE name = $1", [
         name,
         setting.provider,
@@ -687,13 +759,15 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       return (out.rowCount ?? 0) > 0;
     },
 
-    addSpent: async (name, usage) => {
+    addSpent: async (scope, name, usage) => {
+      requireWrite(scope, name);
       if (usage.tokens === 0 && usage.neurons === 0) return;
       await query(await pool(), "UPDATE rag_collection SET spent_tokens = spent_tokens + $2, spent_neurons = spent_neurons + $3 WHERE name = $1", [name, usage.tokens, usage.neurons]);
     },
 
-    dropCollection: async (name) =>
-      inTransaction(await pool(), async (client) => {
+    dropCollection: async (scope, name) => {
+      requireAdmin(scope, "drop_collection");
+      return inTransaction(await pool(), async (client) => {
         const counts = await query<{ documents: string; chunks: string }>(
           client,
           `SELECT (SELECT count(*) FROM rag_document WHERE collection = $1) AS documents,
@@ -704,20 +778,27 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         if ((gone.rowCount ?? 0) === 0) return undefined;
         await query(client, `DROP INDEX IF EXISTS ${indexOf(name)}`);
         return { documents: Number(counts.rows[0]?.documents ?? 0), chunks: Number(counts.rows[0]?.chunks ?? 0) };
-      }),
+      });
+    },
 
-    document: async (collection, source) => {
-      const r = await query<DocumentSql>(await pool(), `SELECT ${DOCUMENT_COLUMNS} FROM rag_document d WHERE d.collection = $1 AND d.source = $2`, [collection, source]);
+    document: async (scope, collection, source) => {
+      const values: unknown[] = [collection, source];
+      const seen = access(scope, "d", values);
+      const r = await query<DocumentSql>(await pool(), `SELECT ${DOCUMENT_COLUMNS} FROM rag_document d WHERE d.collection = $1 AND d.source = $2${seen}`, values);
       return r.rows[0] === undefined ? undefined : documentOf(r.rows[0]);
     },
 
-    chunkIds: async (collection, source) => {
-      const r = await query<{ id: string }>(await pool(), "SELECT id FROM rag_chunk WHERE collection = $1 AND source = $2", [collection, source]);
+    chunkIds: async (scope, collection, source) => {
+      const values: unknown[] = [collection, source];
+      const seen = access(scope, "c", values);
+      const r = await query<{ id: string }>(await pool(), `SELECT c.id FROM rag_chunk c WHERE c.collection = $1 AND c.source = $2${seen}`, values);
       return new Set(r.rows.map((x) => x.id));
     },
 
-    saveDocument: async (collection, document, chunks) =>
-      inTransaction(await pool(), async (client): Promise<SaveResult> => {
+    saveDocument: async (scope, collection, document, chunks) => {
+      requireWrite(scope, collection);
+      requirePartition(scope, document);
+      return inTransaction(await pool(), async (client): Promise<SaveResult> => {
         await query(client, "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [collection, document.source]);
         // The chunks to keep were read before this lock; another call may have removed them since.
         const keep = chunks.filter((c) => c.embedding === undefined).map((c) => c.id);
@@ -778,30 +859,42 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
           added += inserted.rows.filter((r) => r.inserted).length;
         }
         return { saved: true, added, kept: keep.length, removed: removed.rowCount ?? 0 };
-      }),
-
-    describeDocument: async (collection, source, d) =>
-      inTransaction(await pool(), async (client) => {
-        await query(client, "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [collection, source]);
-        await refuseOverlap(client, collection, source, d);
-        const r = await query(
-          client,
-          `UPDATE rag_document SET source_kind = $3, ref = $4, source_version = $5, meta = $6::jsonb, valid_from = $7::date, valid_to = $8::date,
-             origin = coalesce($9, origin), verified = now() WHERE collection = $1 AND source = $2`,
-          [collection, source, d.source_kind, d.ref, d.version, JSON.stringify(d.meta), d.valid_from ?? null, d.valid_to ?? null, d.origin ?? null],
-        );
-        return (r.rowCount ?? 0) > 0;
-      }),
-
-    verifyDocuments: async (collection, sources) => {
-      if (sources.length === 0) return;
-      await query(await pool(), "UPDATE rag_document SET verified = now() WHERE collection = $1 AND source = ANY($2::text[])", [collection, [...sources]]);
+      });
     },
 
-    adoptUnversioned: async (collection, ref, key) => {
+    describeDocument: async (scope, collection, source, d) => {
+      requireWrite(scope, collection);
+      requirePartition(scope, d);
+      return inTransaction(await pool(), async (client) => {
+        await query(client, "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [collection, source]);
+        await refuseOverlap(client, collection, source, d);
+        const values: unknown[] = [collection, source, d.source_kind, d.ref, d.version, JSON.stringify(d.meta), d.valid_from ?? null, d.valid_to ?? null, d.origin ?? null];
+        const seen = access(scope, "d", values, "write");
+        const r = await query(
+          client,
+          `UPDATE rag_document d SET source_kind = $3, ref = $4, source_version = $5, meta = $6::jsonb, valid_from = $7::date, valid_to = $8::date,
+             origin = coalesce($9, origin), verified = now() WHERE d.collection = $1 AND d.source = $2${seen}`,
+          values,
+        );
+        return (r.rowCount ?? 0) > 0;
+      });
+    },
+
+    verifyDocuments: async (scope, collection, sources) => {
+      requireWrite(scope, collection);
+      if (sources.length === 0) return;
+      const values: unknown[] = [collection, [...sources]];
+      const seen = access(scope, "d", values, "write");
+      await query(await pool(), `UPDATE rag_document d SET verified = now() WHERE d.collection = $1 AND d.source = ANY($2::text[])${seen}`, values);
+    },
+
+    adoptUnversioned: async (scope, collection, ref, key) => {
+      requireWrite(scope, collection);
       const db = await pool();
       // Most writes find nothing to adopt: asked first, outside a transaction, so they cost one indexed read.
-      const there = await query(db, "SELECT 1 FROM rag_document WHERE collection = $1 AND source = $2 AND ref = $2 AND source_version IS NULL", [collection, ref]);
+      const values: unknown[] = [collection, ref];
+      const seen = access(scope, "d", values, "write");
+      const there = await query(db, `SELECT 1 FROM rag_document d WHERE d.collection = $1 AND d.source = $2 AND d.ref = $2 AND d.source_version IS NULL${seen}`, values);
       if (there.rows.length === 0) return false;
       return inTransaction(db, async (client) => {
         await query(client, "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [collection, key]);
@@ -819,7 +912,8 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       });
     },
 
-    migrateCollection: async (name, sourceKind, rekey): Promise<MigrationOutcome> => {
+    migrateCollection: async (scope, name, sourceKind, rekey): Promise<MigrationOutcome> => {
+      requireAdmin(scope, "a source migration");
       const db = await pool();
       if (!(await ready(db))) return { status: "missing" };
       const outcome = await inTransaction(db, async (client): Promise<MigrationOutcome> => {
@@ -858,17 +952,21 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       return outcome;
     },
 
-    verification: async () => {
+    verification: async (scope) => {
       const db = await pool();
       if (!(await ready(db))) return [];
+      const values: unknown[] = [];
+      const a = access(scope, "d", values);
+      const named = collectionAccess(scope, "c.name", values);
       // Past versions of a kind with intervals are history: nothing confirms them again, and they are not counted.
       const r = await query<{ name: string; snapshot: boolean; source_kind: string | null; documents: string; never_verified: string; oldest_verified: Date | null }>(
         db,
         `SELECT c.name, c.snapshot, c.source_kind,
-           (SELECT count(*) FROM rag_document d WHERE d.collection = c.name) AS documents,
-           (SELECT count(*) FROM rag_document d WHERE d.collection = c.name AND d.verified IS NULL AND (d.valid_to IS NULL OR d.valid_to > current_date)) AS never_verified,
-           (SELECT min(d.verified) FROM rag_document d WHERE d.collection = c.name AND (d.valid_to IS NULL OR d.valid_to > current_date)) AS oldest_verified
-         FROM rag_collection c ORDER BY c.name`,
+           (SELECT count(*) FROM rag_document d WHERE d.collection = c.name${a}) AS documents,
+           (SELECT count(*) FROM rag_document d WHERE d.collection = c.name AND d.verified IS NULL AND (d.valid_to IS NULL OR d.valid_to > current_date)${a}) AS never_verified,
+           (SELECT min(d.verified) FROM rag_document d WHERE d.collection = c.name AND (d.valid_to IS NULL OR d.valid_to > current_date)${a}) AS oldest_verified
+         FROM rag_collection c WHERE true${named} ORDER BY c.name`,
+        values,
       );
       return r.rows.map(
         (x): Verification => ({
@@ -882,53 +980,90 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       );
     },
 
-    removeSources: async (collection, path) => {
+    removeSources: async (scope, collection, path) => {
+      requireWrite(scope, collection);
       // What index_path read from that path; a document stored before kinds is its own path.
+      const values: unknown[] = [collection, path];
+      const seen = access(scope, "d", values, "write");
       const r = await query(
         await pool(),
-        "DELETE FROM rag_document WHERE collection = $1 AND (coalesce(origin, source) = $2 OR left(coalesce(origin, source), length($2) + 1) = $2 || '/')",
-        [collection, path],
+        `DELETE FROM rag_document d WHERE d.collection = $1 AND (coalesce(d.origin, d.source) = $2 OR left(coalesce(d.origin, d.source), length($2) + 1) = $2 || '/')${seen}`,
+        values,
       );
       return r.rowCount ?? 0;
     },
 
-    removeDocuments: async (collection, sources) => {
-      const r = await query(await pool(), "DELETE FROM rag_document WHERE collection = $1 AND source = ANY($2::text[])", [collection, [...sources]]);
+    removeDocuments: async (scope, collection, sources) => {
+      requireWrite(scope, collection);
+      const values: unknown[] = [collection, [...sources]];
+      const seen = access(scope, "d", values, "write");
+      const r = await query(await pool(), `DELETE FROM rag_document d WHERE d.collection = $1 AND d.source = ANY($2::text[])${seen}`, values);
       return r.rowCount ?? 0;
     },
 
-    prune: async (collection, folder, { present, recursive }) => {
+    prune: async (scope, collection, folder, { present, recursive }) => {
+      requireWrite(scope, collection);
       // The part of the path below the folder, from its leading slash: '/.' in it means a dot-named part.
+      const values: unknown[] = [collection, folder, [...present], recursive];
+      const seen = access(scope, "d", values, "write");
       const r = await query(
         await pool(),
-        `DELETE FROM rag_document WHERE collection = $1 AND left(coalesce(origin, source), length($2) + 1) = $2 || '/'
-           AND NOT (coalesce(origin, source) = ANY($3::text[]))
-           AND position('/.' in substr(coalesce(origin, source), length($2) + 1)) = 0
-           AND ($4 OR position('/' in substr(coalesce(origin, source), length($2) + 2)) = 0)`,
-        [collection, folder, [...present], recursive],
+        `DELETE FROM rag_document d WHERE d.collection = $1 AND left(coalesce(d.origin, d.source), length($2) + 1) = $2 || '/'
+           AND NOT (coalesce(d.origin, d.source) = ANY($3::text[]))
+           AND position('/.' in substr(coalesce(d.origin, d.source), length($2) + 1)) = 0
+           AND ($4 OR position('/' in substr(coalesce(d.origin, d.source), length($2) + 2)) = 0)${seen}`,
+        values,
       );
       return r.rowCount ?? 0;
     },
 
-    documents: async (collection, { prefixes, filter, limit, offset }) => {
+    documents: async (scope, collection, { prefixes, filter, limit, offset }) => {
       const db = await pool();
       const prefix = prefixSql("d.source", prefixes, 2);
       const filtered = filter === undefined ? undefined : filterSql(filter, 2 + (prefix?.values.length ?? 0));
-      const where = ["d.collection = $1", ...(prefix === undefined ? [] : [prefix.text]), ...(filtered === undefined ? [] : [filtered.text])].join(" AND ");
-      const values = [collection, ...(prefix?.values ?? []), ...(filtered?.values ?? [])];
+      const values: unknown[] = [collection, ...(prefix?.values ?? []), ...(filtered?.values ?? [])];
+      const seen = access(scope, "d", values);
+      const where = ["d.collection = $1", ...(prefix === undefined ? [] : [prefix.text]), ...(filtered === undefined ? [] : [filtered.text])].join(" AND ") + seen;
       const total = await query<{ n: string }>(db, `SELECT count(*) AS n FROM rag_document d WHERE ${where}`, values);
       const page = values.length;
       const rows = await query<DocumentSql>(db, `SELECT ${DOCUMENT_COLUMNS} FROM rag_document d WHERE ${where} ORDER BY d.source LIMIT $${page + 1} OFFSET $${page + 2}`, [...values, limit, offset]);
       return { total: Number(total.rows[0]?.n ?? 0), rows: rows.rows.map(documentOf) };
     },
 
-    documentInfos: async (collection, sources) => {
+    documentInfos: async (scope, collection, sources) => {
       if (sources.length === 0) return new Map();
-      const r = await query<InfoSql & { source: string }>(await pool(), `SELECT d.source, ${INFO_COLUMNS} FROM rag_document d WHERE d.collection = $1 AND d.source = ANY($2::text[])`, [
-        collection,
-        [...sources],
-      ]);
+      const values: unknown[] = [collection, [...sources]];
+      const seen = access(scope, "d", values);
+      const r = await query<InfoSql & { source: string }>(await pool(), `SELECT d.source, ${INFO_COLUMNS} FROM rag_document d WHERE d.collection = $1 AND d.source = ANY($2::text[])${seen}`, values);
       return new Map(r.rows.map((x) => [x.source, infoOf(x)]));
+    },
+
+    exportDocuments: async (scope, collection, { prefixes, after, limit }) => {
+      const db = await pool();
+      const prefix = prefixSql("d.source", prefixes, 4);
+      const values: unknown[] = [collection, after ?? null, limit, ...(prefix?.values ?? [])];
+      const seen = access(scope, "d", values);
+      const docs = await query<DocumentSql>(
+        db,
+        `SELECT ${DOCUMENT_COLUMNS} FROM rag_document d WHERE d.collection = $1 AND ($2::text IS NULL OR d.source > $2::text)${prefix === undefined ? "" : ` AND ${prefix.text}`}${seen}
+         ORDER BY d.source LIMIT $3`,
+        values,
+      );
+      if (docs.rows.length === 0) return [];
+      const sources = docs.rows.map((r) => r.source);
+      // The vectors as their text, read back into numbers exactly: pgvector prints each float4 so that it parses to the same value.
+      const chunks = await query<{ source: string; ordinal: number; location: string; body: string; embedding: string }>(
+        db,
+        "SELECT source, ordinal, location, body, embedding::text AS embedding FROM rag_chunk WHERE collection = $1 AND source = ANY($2::text[]) ORDER BY source, ordinal, id",
+        [collection, sources],
+      );
+      const bySource = new Map<string, ExportedDocument["chunkRows"][number][]>();
+      for (const c of chunks.rows) {
+        const list = bySource.get(c.source) ?? [];
+        list.push({ ordinal: c.ordinal, location: c.location, body: c.body, embedding: JSON.parse(c.embedding) as number[] });
+        bySource.set(c.source, list);
+      }
+      return docs.rows.map((r): ExportedDocument => ({ ...documentOf(r), chunkRows: bySource.get(r.source) ?? [] }));
     },
 
     followCursor: async (feed, layer) => {
@@ -955,19 +1090,22 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       await query(db, "DELETE FROM rag_follow_cursor WHERE feed = $1 AND layer = $2", [feed, layer]);
     },
 
-    nearest: async (scope, embedding, limit) =>
+    nearest: async (scope, search, embedding, limit) =>
       inTransaction(await pool(), async (client) => {
         await tuneHnsw(client);
         // One collection per query, so the planner proves its partial index applies; their cosines compare, as one model embedded them all.
+        // The scope is a filter on the index scan: the iterative scan keeps reading the graph until `limit` rows pass it.
         const hits: Hit[] = [];
-        for (const collection of scope.collections) {
-          const more = scopeSql(scope, 4);
+        for (const collection of search.collections) {
+          const more = scopeSql(search, 4);
+          const values: unknown[] = [vectorText(embedding), collection, limit, ...more.values];
+          const seen = access(scope, "c", values);
           const r = await query<{ collection: string; id: string; value: number }>(
             client,
             `SELECT c.collection, c.id, 1 - (c.embedding <=> $1::vector) AS value FROM rag_chunk c
-             WHERE c.collection = $2${more.text}
+             WHERE c.collection = $2${more.text}${seen}
              ORDER BY c.embedding <=> $1::vector LIMIT $3`,
-            [vectorText(embedding), collection, limit, ...more.values],
+            values,
           );
           hits.push(...r.rows.map((x): Hit => ({ collection: x.collection, id: x.id, value: Number(x.value) })));
         }
@@ -975,12 +1113,15 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         return hits.sort((a, b) => b.value - a.value).slice(0, limit);
       }),
 
-    similar: async (scope) => {
+    similar: async (scope, search) => {
       try {
         return await inTransaction(await pool(), async (client) => {
           await tuneHnsw(client);
           await query(client, `SET LOCAL statement_timeout = ${Math.trunc(similarTimeoutMs)}`);
-          const r = await query<SimilarSql>(client, SIMILAR_SQL, [scope.collection, scope.source, scope.candidates, scope.sample]);
+          const values: unknown[] = [search.collection, search.source, search.candidates, search.sample];
+          const own = access(scope, "o", values);
+          const near = access(scope, "c", values);
+          const r = await query<SimilarSql>(client, similarSql({ own, near }), values);
           return {
             chunks: Number(r.rows[0]?.chunks ?? 0),
             compared: Number(r.rows[0]?.compared ?? 0),
@@ -1010,7 +1151,7 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       }
     },
 
-    matching: async (scope: SearchScope, text, limit) =>
+    matching: async (scope, search: SearchScope, text, limit) =>
       inTransaction(await pool(), async (client) => {
         // The full-text half is bounded: a question whose every word is frequent still matches most of a
         // large collection, and ranking every match can take tens of seconds. Past the bound the
@@ -1020,7 +1161,9 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
         // stop words of Postgres's english and romanian configurations left out ("the", "when": they match
         // nearly every passage and rank nothing):
         // a question rarely shares all its words with the passage that answers it.
-        const more = scopeSql(scope, 4);
+        const more = scopeSql(search, 4);
+        const values: unknown[] = [text, search.collections, limit, ...more.values];
+        const seen = access(scope, "c", values);
         const r = await query<{ collection: string; id: string; value: number }>(
           client,
           `WITH q AS (
@@ -1031,32 +1174,38 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
                AND to_tsvector('romanian', t.lexeme) <> ''::tsvector)
            SELECT c.collection, c.id, ts_rank(c.fts, q.tsq) AS value
            FROM rag_chunk c, q
-           WHERE q.tsq IS NOT NULL AND c.fts @@ q.tsq AND c.collection = ANY($2::text[])${more.text}
+           WHERE q.tsq IS NOT NULL AND c.fts @@ q.tsq AND c.collection = ANY($2::text[])${more.text}${seen}
            ORDER BY value DESC, c.id LIMIT $3`,
-          [text, scope.collections, limit, ...more.values],
+          values,
         );
         return r.rows.map((x) => ({ collection: x.collection, id: x.id, value: Number(x.value) }));
       }),
 
-    chunks: async (keys) => {
+    chunks: async (scope, keys) => {
       if (keys.length === 0) return [];
+      const values: unknown[] = [keys.map((k) => k.collection), keys.map((k) => k.id)];
+      const seen = access(scope, "c", values);
       const r = await query<ChunkSql & InfoSql>(
         await pool(),
         `SELECT c.collection, c.source, c.id, c.ordinal, c.location, c.body, ${INFO_COLUMNS}
          FROM rag_chunk c JOIN unnest($1::text[], $2::text[]) AS k(collection, id) ON c.collection = k.collection AND c.id = k.id
-         JOIN rag_document d ON d.collection = c.collection AND d.source = c.source`,
-        [keys.map((k) => k.collection), keys.map((k) => k.id)],
+         JOIN rag_document d ON d.collection = c.collection AND d.source = c.source
+         WHERE true${seen}`,
+        values,
       );
       return r.rows.map(
         (x): ChunkWithDocument => ({ collection: x.collection, source: x.source, id: x.id, ordinal: x.ordinal, location: x.location, body: x.body, document: infoOf(x) }),
       );
     },
 
-    range: async (collection, source, from, to): Promise<readonly StoredChunk[]> => {
+    range: async (scope, collection, source, from, to): Promise<readonly StoredChunk[]> => {
+      const values: unknown[] = [collection, source, from, to];
+      const seen = access(scope, "c", values);
       const r = await query<ChunkSql>(
         await pool(),
-        "SELECT collection, source, id, ordinal, location, body FROM rag_chunk WHERE collection = $1 AND source = $2 AND ordinal BETWEEN $3 AND $4 ORDER BY ordinal",
-        [collection, source, from, to],
+        `SELECT c.collection, c.source, c.id, c.ordinal, c.location, c.body FROM rag_chunk c
+         WHERE c.collection = $1 AND c.source = $2 AND c.ordinal BETWEEN $3 AND $4${seen} ORDER BY c.ordinal`,
+        values,
       );
       return r.rows;
     },

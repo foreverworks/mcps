@@ -11,6 +11,8 @@ import type { Rekeyed } from "../domain/sources/migration.js";
 import type { DocumentFilter } from "../domain/sources/where.js";
 import type { Provider, ProbeResult, RemoteProvider, Usage } from "../domain/provider.js";
 import type { Compared } from "../domain/similar.js";
+import type { Rights } from "../domain/rights.js";
+import type { Scope } from "../domain/scope.js";
 
 /**
  * What a model endpoint says it serves. `dimension` is the length of its vectors when the endpoint knows
@@ -282,75 +284,99 @@ export type StoreStatus = {
   readonly unindexed: readonly string[];
 };
 
+/** A document as export_collection writes it: its row and every chunk with its stored embedding, in reading order. */
+export type ExportedDocument = DocumentRow & {
+  readonly chunkRows: readonly { readonly ordinal: number; readonly location: string; readonly body: string; readonly embedding: readonly number[] }[];
+};
+
+/**
+ * The index. Every method that reads or writes a collection's documents or chunks takes the caller's scope
+ * first (domain/scope.ts), and the store applies it in its own queries: a collection the scope cannot read is
+ * not there, a document of a partition it does not see is not there, and a write it may not make is refused
+ * (not_found for a collection it cannot read, forbidden for one it reads). The use cases pass the scope and
+ * decide nothing about access. `status`, `ensureSchema` and the follow cursors read no collection's data.
+ */
 export type Store = {
-  /** Atomically copies collections, documents and stored vectors, without re-embedding. Refuses existing destinations. */
-  readonly snapshotCollections: (copies: readonly { readonly from: string; readonly name: string }[]) => Promise<void>;
+  /** Atomically copies collections, documents and stored vectors, without re-embedding. Refuses existing destinations. An administrator's. */
+  readonly snapshotCollections: (scope: Scope, copies: readonly { readonly from: string; readonly name: string }[]) => Promise<void>;
   readonly status: () => Promise<StoreStatus>;
   /** Creates the extensions it may and the tables, for vectors of this dimension; a no-op when they exist. */
   readonly ensureSchema: (dimension: number) => Promise<void>;
-  readonly collections: () => Promise<readonly CollectionRow[]>;
-  /** The collections as recorded, without the counts: what a call checks before it works on one. */
-  readonly collectionInfos: () => Promise<readonly CollectionInfo[]>;
-  /** Records a collection and makes its own (empty) vector index; false when one by that name exists. */
-  readonly createCollection: (row: { readonly name: string; readonly description: string; readonly source_kind: string; readonly model: string; readonly dimension: number } & ProviderSetting) => Promise<boolean>;
+  /** The collections the scope reads, each counting only the documents and chunks the scope sees. */
+  readonly collections: (scope: Scope) => Promise<readonly CollectionRow[]>;
+  /** The collections the scope reads, as recorded, without the counts: what a call checks before it works on one. */
+  readonly collectionInfos: (scope: Scope) => Promise<readonly CollectionInfo[]>;
+  /** Records a collection and makes its own (empty) vector index; false when one by that name exists. An administrator's. */
+  readonly createCollection: (scope: Scope, row: { readonly name: string; readonly description: string; readonly source_kind: string; readonly model: string; readonly dimension: number } & ProviderSetting) => Promise<boolean>;
   /**
    * Builds the vector index of a collection made before each had its own, which takes minutes for a large
-   * one, and then drops the index all collections shared once none relies on it. Whether it built one.
+   * one, and then drops the index all collections shared once none relies on it. Whether it built one. An administrator's.
    */
-  readonly ensureIndex: (name: string) => Promise<boolean>;
-  /** Sets where an existing collection's chunks are embedded; false when there is no such collection. */
-  readonly setProvider: (name: string, setting: ProviderSetting) => Promise<boolean>;
-  /** Adds what a remote provider reported for indexing into the collection. */
-  readonly addSpent: (name: string, usage: Usage) => Promise<void>;
-  /** Removes the collection and everything indexed in it; how many documents and chunks went. */
-  readonly dropCollection: (name: string) => Promise<{ readonly documents: number; readonly chunks: number } | undefined>;
-  readonly document: (collection: string, source: string) => Promise<DocumentRow | undefined>;
-  readonly chunkIds: (collection: string, source: string) => Promise<ReadonlySet<string>>;
+  readonly ensureIndex: (scope: Scope, name: string) => Promise<boolean>;
+  /** Sets where an existing collection's chunks are embedded; false when there is no such collection. An administrator's. */
+  readonly setProvider: (scope: Scope, name: string, setting: ProviderSetting) => Promise<boolean>;
+  /** Adds what a remote provider reported for indexing into the collection; needs write on it. */
+  readonly addSpent: (scope: Scope, name: string, usage: Usage) => Promise<void>;
+  /** Removes the collection and everything indexed in it; how many documents and chunks went. An administrator's. */
+  readonly dropCollection: (scope: Scope, name: string) => Promise<{ readonly documents: number; readonly chunks: number } | undefined>;
+  readonly document: (scope: Scope, collection: string, source: string) => Promise<DocumentRow | undefined>;
+  readonly chunkIds: (scope: Scope, collection: string, source: string) => Promise<ReadonlySet<string>>;
   /**
    * Writes a document and its chunks in one transaction under the document's lock: chunks it no longer has are
    * removed, and it counts as confirmed now. A version with an interval that overlaps another stored version
-   * of its reference is refused.
+   * of its reference is refused, and so is a document of a partition the scope does not see.
    */
-  readonly saveDocument: (collection: string, document: DocumentToStore, chunks: readonly ChunkToStore[]) => Promise<SaveResult>;
+  readonly saveDocument: (scope: Scope, collection: string, document: DocumentToStore, chunks: readonly ChunkToStore[]) => Promise<SaveResult>;
   /** Writes a stored document's description anew and confirms it, its text and chunks unchanged; false when it is not stored. */
-  readonly describeDocument: (collection: string, source: string, description: DescriptionToStore) => Promise<boolean>;
+  readonly describeDocument: (scope: Scope, collection: string, source: string, description: DescriptionToStore) => Promise<boolean>;
   /** Records that feeders confirmed these documents unchanged now. */
-  readonly verifyDocuments: (collection: string, sources: readonly string[]) => Promise<void>;
+  readonly verifyDocuments: (scope: Scope, collection: string, sources: readonly string[]) => Promise<void>;
   /**
    * Gives a document migrated from before kinds, stored under its bare reference with no version, the key of a
    * version of that reference, its chunk ids made again for that key and its embeddings kept: so the first
    * version a feeder writes reuses what was there. Whether there was one.
    */
-  readonly adoptUnversioned: (collection: string, ref: string, key: string) => Promise<boolean>;
+  readonly adoptUnversioned: (scope: Scope, collection: string, ref: string, key: string) => Promise<boolean>;
   /**
    * Gives a collection made before kinds its kind, in one transaction: every source renamed as `rekey` says,
    * each chunk id made again with `chunkId` for its new key, the embeddings kept. Refused, changing nothing,
    * when `rekey` cannot name a source or two sources get one name. Once no collection is left without a kind,
-   * the kind and reference columns become required.
+   * the kind and reference columns become required. An administrator's.
    */
   readonly migrateCollection: (
+    scope: Scope,
     name: string,
     sourceKind: string,
     rekey: (source: string) => { readonly ok: true; readonly value: Rekeyed } | { readonly ok: false; readonly error: string },
   ) => Promise<MigrationOutcome>;
-  /** Per collection, what feeders have confirmed. */
-  readonly verification: () => Promise<readonly Verification[]>;
+  /** Per collection the scope reads, what feeders have confirmed of the documents it sees. */
+  readonly verification: (scope: Scope) => Promise<readonly Verification[]>;
   /** Removes the documents read from the path or from under it as a folder (or, before kinds, stored under it); how many went. */
-  readonly removeSources: (collection: string, path: string) => Promise<number>;
+  readonly removeSources: (scope: Scope, collection: string, path: string) => Promise<number>;
   /** Removes exactly these sources, nothing under them; how many documents went. */
-  readonly removeDocuments: (collection: string, sources: readonly string[]) => Promise<number>;
+  readonly removeDocuments: (scope: Scope, collection: string, sources: readonly string[]) => Promise<number>;
   /**
    * Removes the sources in a folder that are not among `present`: every level
    * below it, or only its own files when not recursive. Paths with a part that
    * starts with a dot are left alone, since a folder walk never lists them.
    */
-  readonly prune: (collection: string, folder: string, options: { readonly present: ReadonlySet<string>; readonly recursive: boolean }) => Promise<number>;
+  readonly prune: (scope: Scope, collection: string, folder: string, options: { readonly present: ReadonlySet<string>; readonly recursive: boolean }) => Promise<number>;
   readonly documents: (
+    scope: Scope,
     collection: string,
     options: { readonly prefixes?: readonly string[] | undefined; readonly filter?: DocumentFilter | undefined; readonly limit: number; readonly offset: number },
   ) => Promise<{ readonly total: number; readonly rows: readonly DocumentRow[] }>;
-  /** What these documents of a collection are; a source not stored is left out. */
-  readonly documentInfos: (collection: string, sources: readonly string[]) => Promise<ReadonlyMap<string, DocumentInfo>>;
+  /** What these documents of a collection are; a source not stored (or not seen) is left out. */
+  readonly documentInfos: (scope: Scope, collection: string, sources: readonly string[]) => Promise<ReadonlyMap<string, DocumentInfo>>;
+  /**
+   * A page of a collection's documents in key order, after the key `after`, each with every chunk and its stored
+   * embedding: what export_collection writes.
+   */
+  readonly exportDocuments: (
+    scope: Scope,
+    collection: string,
+    options: { readonly prefixes?: readonly string[] | undefined; readonly after?: string | undefined; readonly limit: number },
+  ) => Promise<readonly ExportedDocument[]>;
   /** The last change a followed feed sent that was handled (app/follow), kept per feed address and layer; undefined when there is none. Makes its own table. */
   readonly followCursor: (feed: string, layer: string) => Promise<number | undefined>;
   /** Keeps a feed's cursor; one that is not past the kept one changes nothing, so a late write never moves it back. */
@@ -358,18 +384,18 @@ export type Store = {
   /** Forgets a feed's cursor, for a feed that no longer holds the events it points at. */
   readonly clearFollowCursor: (feed: string, layer: string) => Promise<void>;
   /** Nearest by cosine, over collections embedded by one model; value is the cosine similarity. */
-  readonly nearest: (scope: SearchScope, embedding: readonly number[], limit: number) => Promise<readonly Hit[]>;
+  readonly nearest: (scope: Scope, search: SearchScope, embedding: readonly number[], limit: number) => Promise<readonly Hit[]>;
   /**
    * The documents of the collection that hold one of the nearest chunks (outside the source) of any compared
    * chunk of the source, each scored exactly against it (domain/similar.ts). Nothing is dropped or ordered
-   * here; the use case ranks them.
+   * here; the use case ranks them. Only what the scope sees is a candidate.
    */
-  readonly similar: (scope: SimilarScope) => Promise<SimilarFound>;
+  readonly similar: (scope: Scope, search: SimilarScope) => Promise<SimilarFound>;
   /** Full-text matches of any word of the query; value is the rank. */
-  readonly matching: (scope: SearchScope, query: string, limit: number) => Promise<readonly Hit[]>;
-  readonly chunks: (keys: readonly { readonly collection: string; readonly id: string }[]) => Promise<readonly ChunkWithDocument[]>;
+  readonly matching: (scope: Scope, search: SearchScope, query: string, limit: number) => Promise<readonly Hit[]>;
+  readonly chunks: (scope: Scope, keys: readonly { readonly collection: string; readonly id: string }[]) => Promise<readonly ChunkWithDocument[]>;
   /** The chunks of one document from ordinal `from` to `to` inclusive, in order. */
-  readonly range: (collection: string, source: string, from: number, to: number) => Promise<readonly StoredChunk[]>;
+  readonly range: (scope: Scope, collection: string, source: string, from: number, to: number) => Promise<readonly StoredChunk[]>;
 };
 
 export type Settings = {
@@ -449,7 +475,21 @@ export type SourceMigration = {
   readonly status: () => MigrationStatus;
 };
 
+/** Where export_collection writes its files (RAG_OUTBOX_DIR): the file streamed in whole, then reported by path, sha256 and size and linked in the call's result. */
+export type Outbox = {
+  readonly save: (name: string, lines: AsyncIterable<string | Uint8Array>) => Promise<{ readonly path: string; readonly sha256: string; readonly size: number }>;
+};
+
+/** Runs write work at most RAG_WRITE_CONCURRENCY at a time, server-wide, the rest waiting in turn; reads never pass through it. */
+export type WriteSlots = <T>(work: () => Promise<T>) => Promise<T>;
+
 export type Deps = {
+  /** The scope of a client by its name (RAG_RIGHTS_FILE; every right for everyone without one). */
+  readonly scopeOf: (client: string) => Scope;
+  /** The rights file as read, for health; undefined when RAG_RIGHTS_FILE is unset. */
+  readonly rights?: Rights | undefined;
+  readonly writeSlots: WriteSlots;
+  readonly outbox: Outbox;
   /** Present only when RAG_SOURCE_MIGRATION_FILE names a plan. */
   readonly migration?: SourceMigration | undefined;
   /** Present only when RAG_FOLLOW_FILE names a configuration. */

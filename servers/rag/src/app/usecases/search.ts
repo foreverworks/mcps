@@ -3,6 +3,7 @@ import { asAppError, describeFailure, fail, inputError } from "../../domain/erro
 import { sourceKindNamed } from "../../domain/sources/index.js";
 import { preferRecent } from "../../domain/sources/recency.js";
 import { parseWhere, type DocumentFilter } from "../../domain/sources/where.js";
+import { notIndexed, type Scope } from "../../domain/scope.js";
 import type { CollectionInfo, Deps, DocumentInfo, EmbeddingModel, Hit, InferenceTrace, SearchScope } from "../ports.js";
 import { documentNamed, findCollection, modelFor, originalOf, pathPrefixes } from "./collections.js";
 
@@ -59,7 +60,7 @@ const byModel = async (deps: Deps, collections: readonly CollectionInfo[]) => {
 };
 
 /** The ranked lists of one phrasing: each model's nearest chunks, then the full-text matches. */
-const listsFor = async (deps: Deps, groups: Awaited<ReturnType<typeof byModel>>, names: readonly string[], scope: Omit<SearchScope, "collections">, phrasing: string, inference: InferenceTrace[]) => {
+const listsFor = async (deps: Deps, access: Scope, groups: Awaited<ReturnType<typeof byModel>>, names: readonly string[], scope: Omit<SearchScope, "collections">, phrasing: string, inference: InferenceTrace[]) => {
   // The full-text half gives up past its time bound (a question of only frequent words over a large
   // collection); the vector half then stands alone and the reply says so.
   let textTimedOut = false;
@@ -75,10 +76,10 @@ const listsFor = async (deps: Deps, groups: Awaited<ReturnType<typeof byModel>>,
         if (vector === undefined) return fail({ kind: "model", endpoint: "embed", message: `no vector for the query from ${model.name}` });
         const odd = collections.find((c) => c.dimension !== vector.length);
         if (odd !== undefined) return fail({ kind: "mismatch", message: `collection "${odd.name}" holds ${odd.dimension}-dimension vectors, and ${model.name} embedded the question in ${vector.length}` });
-        return deps.store.nearest({ ...scope, collections: collections.map((c) => c.name) }, vector, RETRIEVE);
+        return deps.store.nearest(access, { ...scope, collections: collections.map((c) => c.name) }, vector, RETRIEVE);
       }),
     ),
-    deps.store.matching({ ...scope, collections: names }, phrasing, RETRIEVE).catch((thrown: unknown): Hit[] => {
+    deps.store.matching(access, { ...scope, collections: names }, phrasing, RETRIEVE).catch((thrown: unknown): Hit[] => {
       const e = asAppError(thrown);
       if (e?.kind !== "database" || e.code !== "57014") throw thrown;
       textTimedOut = true;
@@ -141,13 +142,14 @@ export const documentFields = (document: DocumentInfo) => {
  * `where` and `as_of` narrow the documents read (filterFor); `prefer_recent`
  * moves newer documents up a little once the order is decided.
  */
-export const search = async (deps: Deps, args: SearchArgs) => {
+export const search = async (deps: Deps, access: Scope, args: SearchArgs) => {
   const start = performance.now();
   const inference: InferenceTrace[] = [];
   const query = args.query.trim();
   if (query.length === 0) return fail(inputError("the query is empty"));
   const also = [...new Set((args.also ?? []).map((a) => a.trim()).filter((a) => a.length > 0 && a !== query))];
-  const all = await deps.store.collections();
+  // The collections the scope reads: with none named, every one of them (snapshots, local-only and named-only aside).
+  const all = await deps.store.collectionInfos(access);
   // Local-only and named-only collections are searched when named, like snapshots.
   const regular = all.filter((c) => !c.snapshot && !deps.localOnly.has(c.name) && !deps.namedOnly.has(c.name));
   const byDefault = args.collections === undefined || args.collections.length === 0;
@@ -170,11 +172,11 @@ export const search = async (deps: Deps, args: SearchArgs) => {
   // whatever the query provider or the call's options say.
   const localOnly = names.filter((name) => deps.localOnly.has(name));
   const local = localOnly.length === 0 ? deps : { ...deps, inference: undefined, inferenceForOptions: undefined };
-  const found = await Promise.all(names.map((name) => findCollection(local, name)));
+  const found = await Promise.all(names.map((name) => findCollection(local, access, name)));
   const filter = filterFor(found, args.where, args.asOf, deps.now());
   const groups = await byModel(local, found);
   const scope = { sourcePrefixes: pathPrefixes(args.sourcePrefix), filter };
-  const perPhrasing = await Promise.all([query, ...also].map((p) => listsFor(local, groups, names, scope, p, inference)));
+  const perPhrasing = await Promise.all([query, ...also].map((p) => listsFor(local, access, groups, names, scope, p, inference)));
   const textNote = perPhrasing.some((p) => p.textTimedOut) ? "the full-text half ran past its time bound and was left out; results come from the vector half" : undefined;
   const keep = Math.max(args.candidates, args.limit);
   // One ranked list per model, then the full-text one: a chunk is in at most one of the first.
@@ -190,7 +192,7 @@ export const search = async (deps: Deps, args: SearchArgs) => {
   const valueOf = (hits: readonly Hit[]) => new Map(hits.map((h) => [keyOf(h), h.value]));
   const similarity = valueOf(perPhrasing.flatMap((p) => p.nearest.flat()).reverse());
   const rank = valueOf(perPhrasing.flatMap((p) => p.matching).reverse());
-  const rows = new Map((await deps.store.chunks(fused.map((f) => { const [collection = "", id = ""] = f.key.split("\u0000"); return { collection, id }; }))).map((c) => [keyOf(c), c]));
+  const rows = new Map((await deps.store.chunks(access, fused.map((f) => { const [collection = "", id = ""] = f.key.split("\u0000"); return { collection, id }; }))).map((c) => [keyOf(c), c]));
   const candidates = fused.flatMap((f) => { const chunk = rows.get(f.key); return chunk === undefined ? [] : [{ fused: f, chunk, ranks: ranksOf.get(f.key) ?? [] }]; });
 
   const vectorRank = (ranks: readonly (number | undefined)[]) => ranks.slice(0, textList).find((r) => r !== undefined);
@@ -251,10 +253,10 @@ export const search = async (deps: Deps, args: SearchArgs) => {
 };
 
 /** The chunks before and after a hit in its document, the hit included and marked. */
-export const expand = async (deps: Deps, args: { readonly collection: string; readonly id: string; readonly before: number; readonly after: number }) => {
-  const [hit] = await deps.store.chunks([{ collection: args.collection, id: args.id }]);
+export const expand = async (deps: Deps, scope: Scope, args: { readonly collection: string; readonly id: string; readonly before: number; readonly after: number }) => {
+  const [hit] = await deps.store.chunks(scope, [{ collection: args.collection, id: args.id }]);
   if (hit === undefined) return fail({ kind: "not_found", message: `no chunk ${args.id} in collection "${args.collection}"` });
-  const rows = await deps.store.range(args.collection, hit.source, Math.max(0, hit.ordinal - args.before), hit.ordinal + args.after);
+  const rows = await deps.store.range(scope, args.collection, hit.source, Math.max(0, hit.ordinal - args.before), hit.ordinal + args.after);
   return {
     collection: args.collection,
     source: hit.source,
@@ -264,11 +266,11 @@ export const expand = async (deps: Deps, args: { readonly collection: string; re
 };
 
 /** A document's text as stored, chunk by chunk from `from`, until `maxChars` is reached. */
-export const readDocument = async (deps: Deps, args: { readonly collection: string; readonly source: string; readonly from: number; readonly maxChars: number }) => {
-  const document = await documentNamed(deps, args.collection, args.source);
-  if (document === undefined) return fail({ kind: "not_found", message: `"${args.source}" is not indexed in collection "${args.collection}"; list_sources shows what is` });
+export const readDocument = async (deps: Deps, scope: Scope, args: { readonly collection: string; readonly source: string; readonly from: number; readonly maxChars: number }) => {
+  const document = await documentNamed(deps, scope, args.collection, args.source);
+  if (document === undefined) return fail(notIndexed(args.source, args.collection));
   const { source } = document;
-  const rows = await deps.store.range(args.collection, source, args.from, args.from + 199);
+  const rows = await deps.store.range(scope, args.collection, source, args.from, args.from + 199);
   const out: { ordinal: number; location: string; text: string }[] = [];
   let size = 0;
   for (const r of rows) {

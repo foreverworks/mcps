@@ -3,6 +3,7 @@ import { layerKey, planBatch, planReconcile, type FeedEvent, type ListedNote, ty
 import { describeDocument } from "../../domain/sources/document.js";
 import { NOTES } from "../../domain/sources/notes.js";
 import type { Deps, Follower, FollowStatus } from "../ports.js";
+import { SYSTEM_SCOPE } from "../systemScope.js";
 import { createCollection } from "../usecases/collections.js";
 import { documentExtraction, indexDocument, targetFor, type Target } from "../usecases/indexing.js";
 import type { FollowConfig, FollowSpec } from "./config.js";
@@ -171,17 +172,17 @@ export const makeFollower = (options: FollowerOptions): Follower => {
   };
   const ensureTarget = async (follow: FollowSpec): Promise<Target> => {
     await locks.run(`collection\u0000${follow.collection}`, async () => {
-      if ((await deps.store.collectionInfos()).some((c) => c.name === follow.collection)) return;
-      await createCollection(deps, { name: follow.collection, sourceKind: NOTES.name, description: follow.description, provider: follow.embeddingProvider, embeddingModel: undefined });
+      if ((await deps.store.collectionInfos(SYSTEM_SCOPE)).some((c) => c.name === follow.collection)) return;
+      await createCollection(deps, SYSTEM_SCOPE, { name: follow.collection, sourceKind: NOTES.name, description: follow.description, provider: follow.embeddingProvider, embeddingModel: undefined });
     });
-    return targetFor(deps, follow.collection);
+    return targetFor(deps, SYSTEM_SCOPE, follow.collection);
   };
 
   const removeFromCollection = async (follow: FollowSpec, source: string): Promise<number> => {
-    const collection = (await deps.store.collectionInfos()).find((c) => c.name === follow.collection);
+    const collection = (await deps.store.collectionInfos(SYSTEM_SCOPE)).find((c) => c.name === follow.collection);
     if (collection === undefined) return 0;
     if (collection.snapshot) return fail(inputError(`collection "${collection.name}" is a snapshot, which is frozen`));
-    return deps.store.removeDocuments(follow.collection, [source]);
+    return deps.store.removeDocuments(SYSTEM_SCOPE, follow.collection, [source]);
   };
 
   /**
@@ -200,7 +201,7 @@ export const makeFollower = (options: FollowerOptions): Follower => {
           meta: { layer: follow.layer, path, modified: note.updatedAt, ...(note.type === undefined ? {} : { type: note.type }), ...(note.name === undefined ? {} : { name: note.name }) },
         });
         if (!described.ok) return { status: "failed", source, error: described.error };
-        const outcome = await indexDocument(deps, await targets(follow), { described: described.value, bytes: Buffer.from(note.content, "utf8") });
+        const outcome = await indexDocument(deps, SYSTEM_SCOPE, await targets(follow), { described: described.value, bytes: Buffer.from(note.content, "utf8") });
         // Its text is the same: only its description was written anew, nothing embedded.
         if (outcome.status === "described") return { status: "unchanged", source };
         return outcome.status === "failed" ? { status: "failed", source, error: outcome.error } : { status: outcome.status, source };
@@ -317,10 +318,10 @@ export const makeFollower = (options: FollowerOptions): Follower => {
   };
 
   const storedUnder = async (follow: FollowSpec): Promise<readonly StoredDocument[]> => {
-    if (!(await deps.store.collectionInfos()).some((c) => c.name === follow.collection)) return [];
+    if (!(await deps.store.collectionInfos(SYSTEM_SCOPE)).some((c) => c.name === follow.collection)) return [];
     const out: StoredDocument[] = [];
     for (let offset = 0; ; offset += STORED_PAGE) {
-      const page = await deps.store.documents(follow.collection, { prefixes: [`${layerKey(follow.layer)}${follow.prefix}`], limit: STORED_PAGE, offset });
+      const page = await deps.store.documents(SYSTEM_SCOPE, follow.collection, { prefixes: [`${layerKey(follow.layer)}${follow.prefix}`], limit: STORED_PAGE, offset });
       out.push(...page.rows.map((r) => ({ source: r.source, sha256: r.sha256, extraction: r.extraction, version: r.version })));
       if (offset + page.rows.length >= page.total || page.rows.length === 0) return out;
     }
@@ -358,7 +359,7 @@ export const makeFollower = (options: FollowerOptions): Follower => {
         return done;
       };
       const synced = await mapLimit(plan.index, concurrency, attempt);
-      for (let i = 0; i < plan.confirmed.length; i += STORED_PAGE) await deps.store.verifyDocuments(follow.collection, plan.confirmed.slice(i, i + STORED_PAGE));
+      for (let i = 0; i < plan.confirmed.length; i += STORED_PAGE) await deps.store.verifyDocuments(SYSTEM_SCOPE, follow.collection, plan.confirmed.slice(i, i + STORED_PAGE));
       // A note made after the listing was read is not an orphan: each candidate is asked after again, under its lock, before it goes.
       // Nothing is removed from a comparison that gave up, as whatever was wrong may be wrong with the listing too.
       const pruned = await mapLimit(

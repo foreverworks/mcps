@@ -21,6 +21,8 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import type { Deps, Follower } from "../src/app/ports.js";
+import { accessDeps } from "./accessDeps.js";
+import { SYSTEM_SCOPE } from "../src/app/systemScope.js";
 import { checkHealth } from "../src/app/usecases/health.js";
 import { embeddingModelsFrom, followConfigFrom } from "../src/composition.js";
 import { makeFollower } from "../src/app/follow/follower.js";
@@ -88,8 +90,8 @@ describe.skipIf(adminUrl === "")("a collection kept in step with a real notes se
     const result = (await writer.callTool({ name: tool, arguments: args })) as { content: { text: string }[] };
     return JSON.parse(result.content[0]?.text ?? "{}") as { version?: number; error?: { kind: string } };
   };
-  const sources = async (): Promise<string[]> => (await store.documents("memory", { limit: 1000, offset: 0 })).rows.map((r) => r.source).sort();
-  const indexedAs = async (source: string, content: string): Promise<boolean> => (await store.document("memory", source))?.sha256 === (await sha256(content));
+  const sources = async (): Promise<string[]> => (await store.documents(SYSTEM_SCOPE, "memory", { limit: 1000, offset: 0 })).rows.map((r) => r.source).sort();
+  const indexedAs = async (source: string, content: string): Promise<boolean> => (await store.document(SYSTEM_SCOPE, "memory", source))?.sha256 === (await sha256(content));
 
   beforeAll(async () => {
     const admin = new pg.Pool(poolConfigOf(adminUrl, undefined));
@@ -157,6 +159,7 @@ describe.skipIf(adminUrl === "")("a collection kept in step with a real notes se
       }),
     );
     deps = {
+      ...accessDeps(),
       localOnly: new Set(),
       localOnlyInvalid: [],
       namedOnly: new Set(),
@@ -196,7 +199,7 @@ describe.skipIf(adminUrl === "")("a collection kept in step with a real notes se
     const status = () => follower.status().follows[0];
     await until(() => status()?.last_reconcile !== undefined && status()?.connected === true, 20_000);
     // The collection did not exist: the follower made it, with the follow's description.
-    expect((await store.collections()).map((c) => [c.name, c.description])).toEqual([["memory", "Memory notes, followed"]]);
+    expect((await store.collections(SYSTEM_SCOPE)).map((c) => [c.name, c.description])).toEqual([["memory", "Memory notes, followed"]]);
 
     const first = "# Greenhouse\n\nThe greenhouse is watered early in the morning.";
     expect((await note("put", { layer: "shared", path: "memory/a.md", content: first, base_version: 0 })).version).toBe(1);
@@ -222,7 +225,7 @@ describe.skipIf(adminUrl === "")("a collection kept in step with a real notes se
     await until(async () => (await sources()).includes(`${ROOT}/new.md`) && !(await sources()).includes(`${ROOT}/old.md`), 15_000);
 
     expect(await sources()).toEqual([`${ROOT}/a.md`, `${ROOT}/new.md`]);
-    const health = (await checkHealth({ ...deps, follower })) as { follow: ReturnType<Follower["status"]> };
+    const health = (await checkHealth({ ...deps, follower }, SYSTEM_SCOPE)) as { follow: ReturnType<Follower["status"]> };
     const shown = health.follow.follows[0];
     expect(shown).toMatchObject({ layer: "shared", prefix: "memory/", collection: "memory", connected: true });
     expect(shown?.last_indexed?.source).toBe(`${ROOT}/new.md`);
@@ -255,7 +258,7 @@ describe.skipIf(adminUrl === "")("a collection kept in step with a real notes se
   it("finds a note changed with no event to read, by comparing", async () => {
     const [, running] = followers;
     // A note the stream never carried: its document is removed behind the follower's back, so only a comparison can find it.
-    await store.removeDocuments("memory", [`${ROOT}/stopped.md`]);
+    await store.removeDocuments(SYSTEM_SCOPE, "memory", [`${ROOT}/stopped.md`]);
     await running?.stop();
     const third = make();
     third.start();

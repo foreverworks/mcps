@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ChunkToStore, Store } from "../src/app/ports.js";
+import { SYSTEM_SCOPE } from "../src/app/systemScope.js";
 import { similar } from "../src/app/usecases/similar.js";
 import { asAppError } from "../src/domain/errors.js";
 import { samplePositions } from "../src/domain/similar.js";
@@ -75,10 +76,10 @@ const LONG_DOCS: readonly Fixture[] = [
 ];
 
 const save = async (store: Store, collection: string, docs: readonly Fixture[]): Promise<void> => {
-  await store.createCollection({ name: collection, description: "", source_kind: "file", model: "test/model@1", dimension: DIMENSION, provider: "local", provider_model: "test/model@1" });
+  await store.createCollection(SYSTEM_SCOPE, { name: collection, description: "", source_kind: "file", model: "test/model@1", dimension: DIMENSION, provider: "local", provider_model: "test/model@1" });
   for (const d of docs) {
     const chunks: ChunkToStore[] = d.vectors.map((embedding, i) => ({ id: `${d.source}#${i}`, ordinal: i, location: d.locations?.[i] ?? `part ${i + 1}`, body: `text ${i}`, embedding }));
-    await store.saveDocument(collection, { source: d.source, source_kind: "file", ref: `file:${d.source}`, version: "0", meta: {}, sha256: "0", size: 1, kind: "md", pages: undefined, extraction: "" }, chunks);
+    await store.saveDocument(SYSTEM_SCOPE, collection, { source: d.source, source_kind: "file", ref: `file:${d.source}`, version: "0", meta: {}, sha256: "0", size: 1, kind: "md", pages: undefined, extraction: "" }, chunks);
   }
 };
 
@@ -107,7 +108,7 @@ const ARGS: { readonly limit: number; readonly minScore: number; readonly candid
 export const similarCases = (open: () => Promise<{ readonly store: Store; readonly names: SimilarNames }>): void => {
   const run = async (which: keyof SimilarNames, source: string, over: Partial<typeof ARGS> = {}) => {
     const { store, names } = await open();
-    return similar({ store }, { collection: names[which], source, ...ARGS, ...over });
+    return similar({ store }, SYSTEM_SCOPE, { collection: names[which], source, ...ARGS, ...over });
   };
   const failure = async (promise: Promise<unknown>) => {
     try {
@@ -198,11 +199,11 @@ export const similarCases = (open: () => Promise<{ readonly store: Store; readon
 
     it("says not_found for a collection that does not exist and a source not indexed in the collection", async () => {
       const { store, names } = await open();
-      const unknownCollection = await failure(similar({ store }, { collection: "nope", source: `${NOTES}pricing.md`, ...ARGS }));
+      const unknownCollection = await failure(similar({ store }, SYSTEM_SCOPE, { collection: "nope", source: `${NOTES}pricing.md`, ...ARGS }));
       expect(unknownCollection).toMatchObject({ kind: "not_found" });
       expect(unknownCollection?.message).toContain('no collection named "nope"');
       // The other collection has this document; this one does not.
-      const unknownSource = await failure(similar({ store }, { collection: names.elsewhere, source: `${NOTES}garden.md`, ...ARGS }));
+      const unknownSource = await failure(similar({ store }, SYSTEM_SCOPE, { collection: names.elsewhere, source: `${NOTES}garden.md`, ...ARGS }));
       expect(unknownSource).toMatchObject({ kind: "not_found" });
       expect(unknownSource?.message).toContain("list_sources");
     });

@@ -3,9 +3,10 @@
  * infra/store.ts (which scripts/integration.ts drives against Postgres), with
  * cosine by brute force and "any word" full-text matching by set overlap.
  */
-import type { ChunkToStore, CollectionRow, DocumentInfo, DocumentRow, MigrationOutcome, SaveResult, SearchScope, Store, StoredChunk } from "../src/app/ports.js";
+import type { ChunkToStore, CollectionRow, DocumentInfo, DocumentRow, ExportedDocument, MigrationOutcome, SaveResult, SearchScope, Store, StoredChunk } from "../src/app/ports.js";
 import { chunkId } from "../src/domain/chunk.js";
 import { fail, inputError } from "../src/domain/errors.js";
+import { adminRefusal, canRead, canWrite, PARTITIONED_KINDS, partitionPrefixes, partitionRefusal, type Scope, writeRefusal } from "../src/domain/scope.js";
 import { compare, samplePositions, type Compared } from "../src/domain/similar.js";
 import { overlaps } from "../src/domain/sources/document.js";
 import { passes, type DocumentFilter } from "../src/domain/sources/where.js";
@@ -50,10 +51,35 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
     const d = documents.get(docKey(collection, source));
     return d !== undefined && passes(d, filter);
   };
-  const inScope = (r: Row, scope: SearchScope) => scope.collections.includes(r.collection) && prefixed(r.source, scope.sourcePrefixes) && filtered(r.collection, r.source, scope.filter);
+  /** What a scope lets a call read (or change) of a collection's document by its key, as the SQL's access condition says. */
+  const sees = (scope: Scope, collection: string, source: string, grant: "read" | "write" = "read"): boolean => {
+    if (!(grant === "read" ? canRead(scope, collection) : canWrite(scope, collection))) return false;
+    const prefixes = partitionPrefixes(scope);
+    if (prefixes === undefined) return true;
+    const kind = collections.get(collection)?.source_kind;
+    return !PARTITIONED_KINDS.some((k) => k.name === kind) || prefixes.some((p) => source.startsWith(p));
+  };
+  const requireWrite = (scope: Scope, collection: string) => {
+    const refused = writeRefusal(scope, collection);
+    if (refused !== undefined) fail(refused);
+  };
+  const requireAdmin = (scope: Scope, what: string) => {
+    const refused = adminRefusal(scope, what);
+    if (refused !== undefined) fail(refused);
+  };
+  const requirePartition = (scope: Scope, d: { readonly source_kind: string; readonly ref: string }) => {
+    const refused = partitionRefusal(scope, d.source_kind, d.ref);
+    if (refused !== undefined) fail(refused);
+  };
+  const inScope = (access: Scope, r: Row, scope: SearchScope) =>
+    scope.collections.includes(r.collection) && prefixed(r.source, scope.sourcePrefixes) && filtered(r.collection, r.source, scope.filter) && sees(access, r.collection, r.source);
   const docRow = (d: Doc & { collection: string }): DocumentRow => {
     const { collection: _collection, ...row } = d;
     return { ...row, chunks: chunks.filter((r) => r.collection === d.collection && r.source === d.source).length };
+  };
+  const visibleDoc = (scope: Scope, collection: string, source: string, grant: "read" | "write" = "read") => {
+    const d = documents.get(docKey(collection, source));
+    return d !== undefined && sees(scope, collection, source, grant) ? d : undefined;
   };
   const infoOf = (d: Doc): DocumentInfo => ({
     ...(d.source_kind === undefined ? {} : { source_kind: d.source_kind }),
@@ -99,7 +125,8 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
   };
 
   return {
-    snapshotCollections: async (copies) => {
+    snapshotCollections: async (scope, copies) => {
+      requireAdmin(scope, "snapshot_collections");
       if (copies.some((c) => collections.has(c.name) || !collections.has(c.from))) throw new Error("invalid snapshot");
       for (const copy of copies) {
         // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -113,30 +140,42 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
     ensureSchema: async (d) => {
       dimension ??= d;
     },
-    collections: async () =>
+    collections: async (scope) =>
       [...collections.values()]
+        .filter((c) => canRead(scope, c.name))
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((c) => ({ ...c, documents: [...documents.values()].filter((d) => d.collection === c.name).length, chunks: chunks.filter((r) => r.collection === c.name).length })),
-    collectionInfos: async () => [...collections.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    createCollection: async (row) => {
+        .map((c) => ({
+          ...c,
+          documents: [...documents.values()].filter((d) => d.collection === c.name && sees(scope, c.name, d.source)).length,
+          chunks: chunks.filter((r) => r.collection === c.name && sees(scope, c.name, r.source)).length,
+        })),
+    collectionInfos: async (scope) => [...collections.values()].filter((c) => canRead(scope, c.name)).sort((a, b) => a.name.localeCompare(b.name)),
+    createCollection: async (scope, row) => {
+      requireAdmin(scope, "create_collection");
       if (collections.has(row.name)) return false;
       collections.set(row.name, { ...row, created: "2026-01-01T00:00:00.000Z", spent_tokens: 0, spent_neurons: 0 });
       return true;
     },
     // Every collection made here has its own index: there is no older one to build.
-    ensureIndex: async () => false,
-    setProvider: async (name, setting) => {
+    ensureIndex: async (scope) => {
+      requireAdmin(scope, "create_collection");
+      return false;
+    },
+    setProvider: async (scope, name, setting) => {
+      requireAdmin(scope, "create_collection");
       const row = collections.get(name);
       if (row === undefined) return false;
       const { provider_probe: _old, ...rest } = row;
       collections.set(name, { ...rest, ...setting });
       return true;
     },
-    addSpent: async (name, usage) => {
+    addSpent: async (scope, name, usage) => {
+      requireWrite(scope, name);
       const row = collections.get(name);
       if (row !== undefined) collections.set(name, { ...row, spent_tokens: row.spent_tokens + usage.tokens, spent_neurons: Math.round((row.spent_neurons + usage.neurons) * 1e6) / 1e6 });
     },
-    dropCollection: async (name) => {
+    dropCollection: async (scope, name) => {
+      requireAdmin(scope, "drop_collection");
       if (!collections.has(name)) return undefined;
       const docs = [...documents.entries()].filter(([, d]) => d.collection === name);
       const gone = chunks.filter((r) => r.collection === name).length;
@@ -145,12 +184,14 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
       collections.delete(name);
       return { documents: docs.length, chunks: gone };
     },
-    document: async (c, s) => {
-      const d = documents.get(docKey(c, s));
+    document: async (scope, c, s) => {
+      const d = visibleDoc(scope, c, s);
       return d === undefined ? undefined : docRow(d);
     },
-    chunkIds: async (c, s) => new Set(chunks.filter((r) => r.collection === c && r.source === s).map((r) => r.id)),
-    saveDocument: async (collection, document, list: readonly ChunkToStore[]): Promise<SaveResult> => {
+    chunkIds: async (scope, c, s) => new Set(chunks.filter((r) => r.collection === c && r.source === s && sees(scope, c, s)).map((r) => r.id)),
+    saveDocument: async (scope, collection, document, list: readonly ChunkToStore[]): Promise<SaveResult> => {
+      requireWrite(scope, collection);
+      requirePartition(scope, document);
       const keep = list.filter((c) => c.embedding === undefined).map((c) => c.id);
       const there = new Set(chunks.filter((r) => r.collection === collection && r.source === document.source).map((r) => r.id));
       const missing = keep.filter((id) => !there.has(id));
@@ -172,27 +213,32 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
       }
       return { saved: true, added, kept: keep.length, removed };
     },
-    describeDocument: async (collection, source, d) => {
-      const doc = documents.get(docKey(collection, source));
+    describeDocument: async (scope, collection, source, d) => {
+      requireWrite(scope, collection);
+      requirePartition(scope, d);
+      const doc = visibleDoc(scope, collection, source, "write");
       if (doc === undefined) return false;
       refuseOverlap(collection, source, d);
       const { valid_from: _from, valid_to: _to, ...rest } = doc;
       documents.set(docKey(collection, source), { ...rest, ...d, origin: d.origin ?? doc.origin, verified: verifiedAt() });
       return true;
     },
-    verifyDocuments: async (collection, sources) => {
+    verifyDocuments: async (scope, collection, sources) => {
+      requireWrite(scope, collection);
       for (const source of sources) {
-        const doc = documents.get(docKey(collection, source));
+        const doc = visibleDoc(scope, collection, source, "write");
         if (doc !== undefined) documents.set(docKey(collection, source), { ...doc, verified: verifiedAt() });
       }
     },
-    adoptUnversioned: async (collection, ref, key) => {
-      const doc = documents.get(docKey(collection, ref));
+    adoptUnversioned: async (scope, collection, ref, key) => {
+      requireWrite(scope, collection);
+      const doc = visibleDoc(scope, collection, ref, "write");
       if (doc === undefined || doc.ref !== ref || doc.version !== undefined || documents.has(docKey(collection, key))) return false;
       rename(collection, ref, key, {});
       return true;
     },
-    migrateCollection: async (name, sourceKind, rekey): Promise<MigrationOutcome> => {
+    migrateCollection: async (scope, name, sourceKind, rekey): Promise<MigrationOutcome> => {
+      requireAdmin(scope, "a source migration");
       const row = collections.get(name);
       if (row === undefined) return { status: "missing" };
       if (row.source_kind !== null) return { status: "already", source_kind: row.source_kind };
@@ -217,11 +263,12 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
       }
       return { status: "migrated", documents: mapped.length, chunks: moved };
     },
-    verification: async () =>
+    verification: async (scope) =>
       [...collections.values()]
+        .filter((c) => canRead(scope, c.name))
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((c) => {
-          const docs = [...documents.values()].filter((d) => d.collection === c.name);
+          const docs = [...documents.values()].filter((d) => d.collection === c.name && sees(scope, c.name, d.source));
           const current = docs.filter((d) => d.valid_to === undefined || d.valid_to > verifiedAt().slice(0, 10));
           const verified = current.flatMap((d) => (d.verified === undefined ? [] : [d.verified])).sort();
           return {
@@ -233,44 +280,64 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
             ...(verified[0] === undefined ? {} : { oldest_verified: verified[0] }),
           };
         }),
-    documentInfos: async (collection, sources) =>
-      new Map(sources.flatMap((source) => { const d = documents.get(docKey(collection, source)); return d === undefined ? [] : [[source, infoOf(d)] as const]; })),
-    removeSources: async (collection, path) => forget(collection, [...documents.values()].filter((d) => d.collection === collection && under(pathOf(d), path))),
-    removeDocuments: async (collection, sources) => forget(collection, [...documents.values()].filter((d) => d.collection === collection && sources.includes(d.source))),
-    prune: async (collection, folder, { present, recursive }) =>
-      forget(
+    documentInfos: async (scope, collection, sources) =>
+      new Map(sources.flatMap((source) => { const d = visibleDoc(scope, collection, source); return d === undefined ? [] : [[source, infoOf(d)] as const]; })),
+    removeSources: async (scope, collection, path) => {
+      requireWrite(scope, collection);
+      return forget(collection, [...documents.values()].filter((d) => d.collection === collection && under(pathOf(d), path) && sees(scope, collection, d.source, "write")));
+    },
+    removeDocuments: async (scope, collection, sources) => {
+      requireWrite(scope, collection);
+      return forget(collection, [...documents.values()].filter((d) => d.collection === collection && sources.includes(d.source) && sees(scope, collection, d.source, "write")));
+    },
+    prune: async (scope, collection, folder, { present, recursive }) => {
+      requireWrite(scope, collection);
+      return forget(
         collection,
         [...documents.values()].filter((d) => {
           const path = pathOf(d);
           const below = path.startsWith(folder) ? path.slice(folder.length) : "";
-          return d.collection === collection && below.startsWith("/") && !present.has(path) && !below.includes("/.") && (recursive || !below.slice(1).includes("/"));
+          return d.collection === collection && below.startsWith("/") && !present.has(path) && !below.includes("/.") && (recursive || !below.slice(1).includes("/")) && sees(scope, collection, d.source, "write");
         }),
-      ),
-    documents: async (collection, { prefixes, filter, limit, offset }) => {
+      );
+    },
+    documents: async (scope, collection, { prefixes, filter, limit, offset }) => {
       const all = [...documents.values()]
-        .filter((d) => d.collection === collection && prefixed(d.source, prefixes) && (filter === undefined || passes(d, filter)))
+        .filter((d) => d.collection === collection && prefixed(d.source, prefixes) && (filter === undefined || passes(d, filter)) && sees(scope, collection, d.source))
         .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
       return { total: all.length, rows: all.slice(offset, offset + limit).map(docRow) };
     },
+    exportDocuments: async (scope, collection, { prefixes, after, limit }) =>
+      [...documents.values()]
+        .filter((d) => d.collection === collection && prefixed(d.source, prefixes) && (after === undefined || d.source > after) && sees(scope, collection, d.source))
+        .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0))
+        .slice(0, limit)
+        .map((d): ExportedDocument => ({
+          ...docRow(d),
+          chunkRows: chunks
+            .filter((r) => r.collection === collection && r.source === d.source)
+            .sort((a, b) => a.ordinal - b.ordinal || (a.id < b.id ? -1 : 1))
+            .map((r) => ({ ordinal: r.ordinal, location: r.location, body: r.body, embedding: r.embedding })),
+        })),
     followCursor: async (feed, layer) => cursors.get(`${feed}\u0000${layer}`),
     saveFollowCursor: async (feed, layer, cursor) => {
       const key = `${feed}\u0000${layer}`;
       cursors.set(key, Math.max(cursors.get(key) ?? cursor, cursor));
     },
     clearFollowCursor: async (feed, layer) => void cursors.delete(`${feed}\u0000${layer}`),
-    nearest: async (scope, embedding, limit) =>
+    nearest: async (access, scope, embedding, limit) =>
       chunks
-        .filter((r) => inScope(r, scope))
+        .filter((r) => inScope(access, r, scope))
         .map((r) => ({ collection: r.collection, id: r.id, value: cosine(r.embedding, embedding) }))
         .sort((a, b) => b.value - a.value)
         .slice(0, limit),
-    similar: async ({ collection, source, candidates, sample }) => {
+    similar: async (scope, { collection, source, candidates, sample }) => {
       // The same rules as the SQL (domain/similar.ts), by brute force: chunks in reading order, a long document sampled by position.
       const inOrder = (name: string) =>
-        chunks.filter((r) => r.collection === collection && r.source === name).sort((a, b) => a.ordinal - b.ordinal || (a.id < b.id ? -1 : 1));
+        chunks.filter((r) => r.collection === collection && r.source === name && sees(scope, collection, name)).sort((a, b) => a.ordinal - b.ordinal || (a.id < b.id ? -1 : 1));
       const own = inOrder(source);
       const compared = samplePositions(own.length, sample).map((i) => own[i] as Row);
-      const outside = chunks.filter((r) => r.collection === collection && r.source !== source);
+      const outside = chunks.filter((r) => r.collection === collection && r.source !== source && sees(scope, collection, r.source));
       const found = new Set<string>();
       for (const c of compared) {
         outside
@@ -297,25 +364,25 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
       });
       return { chunks: own.length, compared: compared.length, documents };
     },
-    matching: async (scope, text, limit) => {
+    matching: async (access, scope, text, limit) => {
       const q = words(text);
       return chunks
-        .filter((r) => inScope(r, scope))
+        .filter((r) => inScope(access, r, scope))
         .map((r) => ({ collection: r.collection, id: r.id, value: [...words(r.body)].filter((w) => q.has(w)).length }))
         .filter((h) => h.value > 0)
         .sort((a, b) => b.value - a.value || a.id.localeCompare(b.id))
         .slice(0, limit);
     },
-    chunks: async (keys) =>
+    chunks: async (scope, keys) =>
       keys.flatMap((k) =>
         chunks
-          .filter((r) => r.collection === k.collection && r.id === k.id)
+          .filter((r) => r.collection === k.collection && r.id === k.id && sees(scope, r.collection, r.source))
           .map(({ embedding: _e, ...r }) => {
             const d = documents.get(docKey(r.collection, r.source));
             return { ...r, document: d === undefined ? { meta: {} } : infoOf(d) };
           }),
       ),
-    range: async (c, s, from, to): Promise<readonly StoredChunk[]> => chunks.filter((r) => r.collection === c && r.source === s && r.ordinal >= from && r.ordinal <= to).sort((a, b) => a.ordinal - b.ordinal),
+    range: async (scope, c, s, from, to): Promise<readonly StoredChunk[]> => chunks.filter((r) => r.collection === c && r.source === s && r.ordinal >= from && r.ordinal <= to && sees(scope, c, s)).sort((a, b) => a.ordinal - b.ordinal),
   };
 };
 

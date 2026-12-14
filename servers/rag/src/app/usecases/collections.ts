@@ -2,11 +2,12 @@ import { configError, fail, inputError, notFound } from "../../domain/errors.js"
 import { compareProbe, PROBE_TEXTS, type Provider, type ProbeResult, type RemoteProvider } from "../../domain/provider.js";
 import { describeKind, sourceKindNamed } from "../../domain/sources/index.js";
 import { parseRef, type Original, type SourceKind } from "../../domain/sources/kind.js";
+import { noCollection, type Scope } from "../../domain/scope.js";
 import { modelId } from "../configured.js";
 import type { CollectionInfo, Deps, DocumentInfo, DocumentRow, EmbeddingModel, ProviderSetting, RemoteEmbedder } from "../ports.js";
 
-/** A collection name is also what a search filter names: short, lowercase, no spaces. */
-export const COLLECTION_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/u;
+export { COLLECTION_NAME } from "../../domain/names.js";
+import { COLLECTION_NAME } from "../../domain/names.js";
 
 /**
  * The model an endpoint serves and the length of its vectors: as the model reports it when it knows (a
@@ -55,12 +56,12 @@ export const pathPrefixes = (prefix: string | undefined): readonly string[] | un
  * A stored document by its source, or by the path a file collection read it from: `/srv/docs/a.md` finds
  * `file:/srv/docs/a.md`, so a caller that names files by their path still finds them.
  */
-export const documentNamed = async (deps: Pick<Deps, "store">, collection: string, source: string): Promise<DocumentRow | undefined> =>
-  (await deps.store.document(collection, source)) ?? (source.startsWith("/") ? deps.store.document(collection, `file:${source}`) : undefined);
+export const documentNamed = async (deps: Pick<Deps, "store">, scope: Scope, collection: string, source: string): Promise<DocumentRow | undefined> =>
+  (await deps.store.document(scope, collection, source)) ?? (source.startsWith("/") ? deps.store.document(scope, collection, `file:${source}`) : undefined);
 
-/** A collection as recorded; counting what it holds is list_collections' work, not every call's. */
-export const findCollection = async (deps: Pick<Deps, "store">, name: string): Promise<CollectionInfo> =>
-  (await deps.store.collectionInfos()).find((c) => c.name === name) ?? fail(notFound(`no collection named "${name}"; create_collection makes one`));
+/** A collection as recorded, when the scope reads it (one it cannot read is told as missing); counting what it holds is list_collections' work, not every call's. */
+export const findCollection = async (deps: Pick<Deps, "store">, scope: Scope, name: string): Promise<CollectionInfo> =>
+  (await deps.store.collectionInfos(scope)).find((c) => c.name === name) ?? fail(noCollection(name));
 
 /**
  * The configured model that embeds a collection's questions: the one whose
@@ -142,8 +143,8 @@ const settingFor = async (deps: Deps, model: EmbeddingModel, provider: Provider,
 };
 
 /** Every collection with the kind of source it holds, that kind's reference, versions and fields; one made before kinds says so. */
-export const listCollections = async (deps: Deps) => {
-  const rows = await deps.store.collections();
+export const listCollections = async (deps: Deps, scope: Scope) => {
+  const rows = await deps.store.collections(scope);
   return {
     count: rows.length,
     collections: rows.map((row) => {
@@ -168,18 +169,18 @@ export const refuseRemoteForLocalOnly = (deps: Deps, name: string, provider: Pro
 };
 
 /** A single database snapshot for all copies; stored vectors and lexical text stay local. */
-export const snapshotCollections = async (deps: Deps, copies: readonly { readonly from: string; readonly name: string }[]) => {
+export const snapshotCollections = async (deps: Deps, scope: Scope, copies: readonly { readonly from: string; readonly name: string }[]) => {
   const names = copies.map((c) => c.name);
   if (new Set(names).size !== names.length || names.some((n) => !COLLECTION_NAME.test(n))) return fail(inputError("snapshot destinations must be distinct valid collection names"));
-  const rows = await deps.store.collectionInfos();
+  const rows = await deps.store.collectionInfos(scope);
   for (const copy of copies) {
     if (!rows.some((r) => r.name === copy.from)) return fail(notFound("snapshot source collection does not exist"));
     // The copy has a name of its own, which RAG_LOCAL_ONLY_COLLECTIONS does not list: it would be searched remotely.
     if (deps.localOnly.has(copy.from)) return fail(inputError(`collection "${copy.from}" is listed in RAG_LOCAL_ONLY_COLLECTIONS, so it cannot be snapshotted: the copy would not be local-only`));
     if (rows.some((r) => r.name === copy.name)) return fail(inputError("snapshot destination already exists"));
   }
-  await deps.store.snapshotCollections(copies);
-  return { snapshots: (await deps.store.collections()).filter((c) => names.includes(c.name)) };
+  await deps.store.snapshotCollections(scope, copies);
+  return { snapshots: (await deps.store.collections(scope)).filter((c) => names.includes(c.name)) };
 };
 
 /**
@@ -198,11 +199,12 @@ export const snapshotCollections = async (deps: Deps, copies: readonly { readonl
  */
 export const createCollection = async (
   deps: Deps,
+  scope: Scope,
   args: { readonly name: string; readonly sourceKind: string; readonly description?: string | undefined; readonly provider?: Provider | undefined; readonly embeddingModel?: string | undefined },
 ) => {
   if (!COLLECTION_NAME.test(args.name)) return fail(inputError(`"${args.name}" is not a collection name: lowercase letters, digits, - and _, at most 63, starting with a letter or digit`));
   const kind = sourceKindNamed(args.sourceKind) ?? fail(inputError(`"${args.sourceKind}" is not a source kind this server knows`));
-  const existing = (await deps.store.collectionInfos()).find((c) => c.name === args.name);
+  const existing = (await deps.store.collectionInfos(scope)).find((c) => c.name === args.name);
   if (existing?.snapshot) return fail(inputError("a snapshot is frozen; create a new collection to index or change providers"));
   if (existing !== undefined && existing.source_kind === null) return fail(inputError(`collection "${args.name}" ${LEGACY}`));
   if (existing !== undefined && existing.source_kind !== kind.name)
@@ -224,11 +226,11 @@ export const createCollection = async (
   const setting = existing === undefined || switching ? await settingFor(deps, embedding, provider, model) : undefined;
   const created =
     existing === undefined && setting !== undefined
-      ? await deps.store.createCollection({ name: args.name, description: args.description ?? "", source_kind: kind.name, model: model.model, dimension: model.dimension, ...setting })
+      ? await deps.store.createCollection(scope, { name: args.name, description: args.description ?? "", source_kind: kind.name, model: model.model, dimension: model.dimension, ...setting })
       : false;
-  const indexed = existing === undefined ? false : await deps.store.ensureIndex(args.name);
-  if (switching && setting !== undefined) await deps.store.setProvider(args.name, setting);
-  const row = (await deps.store.collections()).find((c) => c.name === args.name) ?? fail(notFound(`no collection named "${args.name}"`));
+  const indexed = existing === undefined ? false : await deps.store.ensureIndex(scope, args.name);
+  if (switching && setting !== undefined) await deps.store.setProvider(scope, args.name, setting);
+  const row = (await deps.store.collections(scope)).find((c) => c.name === args.name) ?? fail(noCollection(args.name));
   return {
     created,
     embedding_model: embedding.name,
@@ -238,8 +240,8 @@ export const createCollection = async (
   };
 };
 
-export const dropCollection = async (deps: Deps, name: string) => {
-  const removed = await deps.store.dropCollection(name);
-  if (removed === undefined) return fail(notFound(`no collection named "${name}"`));
+export const dropCollection = async (deps: Deps, scope: Scope, name: string) => {
+  const removed = await deps.store.dropCollection(scope, name);
+  if (removed === undefined) return fail(noCollection(name));
   return { dropped: name, ...removed };
 };

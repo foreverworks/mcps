@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { parseFollowConfig } from "../src/app/follow/config.js";
+import { SYSTEM_SCOPE } from "../src/app/systemScope.js";
 import { makeFollower } from "../src/app/follow/follower.js";
 import type { Deps, Follower } from "../src/app/ports.js";
 import { checkHealth } from "../src/app/usecases/health.js";
@@ -38,8 +39,8 @@ const setup = (options: { failEmbed?: (texts: readonly string[]) => boolean; con
     running.push(follower);
     return follower;
   };
-  const sources = async (): Promise<string[]> => (await store.documents("memory", { limit: 1000, offset: 0 })).rows.map((r) => r.source).sort();
-  const sha = async (source: string) => (await store.document("memory", source))?.sha256;
+  const sources = async (): Promise<string[]> => (await store.documents(SYSTEM_SCOPE, "memory", { limit: 1000, offset: 0 })).rows.map((r) => r.source).sort();
+  const sha = async (source: string) => (await store.document(SYSTEM_SCOPE, "memory", source))?.sha256;
   const status = (f: Follower) => f.status().follows[0] as NonNullable<ReturnType<Follower["status"]>["follows"][number]>;
   const reconciled = (f: Follower) => until(() => status(f).last_reconcile !== undefined);
   return { server, feed, deps, store, logs, make, sources, sha, status, reconciled, cfg };
@@ -52,7 +53,7 @@ describe("following a notes server", () => {
     f.start();
     await t.reconciled(f);
     // The collection was made, with the description the follow gave.
-    expect((await t.store.collections()).map((c) => [c.name, c.description])).toEqual([["memory", "Mirror of the shared memory notes"]]);
+    expect((await t.store.collections(SYSTEM_SCOPE)).map((c) => [c.name, c.description])).toEqual([["memory", "Mirror of the shared memory notes"]]);
 
     t.server.put("shared", "memory/a.md", "# Greenhouse\n\nThe greenhouse is watered early in the morning.");
     t.server.put("shared", "memory/b.md", "# Lease\n\nThe tenant pays the rent by the fifth day of each month.");
@@ -90,7 +91,7 @@ describe("following a notes server", () => {
     expect(t.status(f)).toMatchObject({ layer: "shared", prefix: "memory/", collection: "memory", connected: true, cursor: t.server.head(), last_event_at: made.toISOString() });
     expect(t.status(f).last_reconcile).toMatchObject({ notes: 0, indexed: 0, unchanged: 0, removed: 0, failed: 0 });
 
-    const health = (await checkHealth({ ...t.deps, follower: f })) as { follow: ReturnType<Follower["status"]>; ok: boolean; problems?: string[] };
+    const health = (await checkHealth({ ...t.deps, follower: f }, SYSTEM_SCOPE)) as { follow: ReturnType<Follower["status"]>; ok: boolean; problems?: string[] };
     expect(health.follow.url).toBe(URL_OF_FEED);
     expect(health.follow.follows[0]?.last_indexed?.source).toBe(`${ROOT}/a.md`);
     expect(health.problems ?? []).not.toContainEqual(expect.stringMatching(/follow/u));
@@ -236,7 +237,7 @@ describe("where it resumes", () => {
     t.server.drop();
     await until(() => !t.status(f).connected && t.status(f).last_error !== undefined);
     expect(t.status(f).last_error).toMatch(/notes server cannot be reached.*connection refused/u);
-    const health = (await checkHealth({ ...t.deps, follower: f })) as { ok: boolean; problems?: string[] };
+    const health = (await checkHealth({ ...t.deps, follower: f }, SYSTEM_SCOPE)) as { ok: boolean; problems?: string[] };
     expect(health.ok).toBe(false);
     expect(health.problems).toContainEqual(expect.stringMatching(/follow \(shared:memory\/ into memory\): not connected/u));
     t.server.put("shared", "memory/b.md", "# B\n\nwhile the feed was out of reach");
@@ -334,7 +335,7 @@ describe("the full comparison", () => {
     t.server.put("shared", "memory/a.md", "# A\n\nfact");
     await until(async () => (await t.sources()).length === 1);
     // A document of the same collection that lives elsewhere is not the follow's to remove.
-    await t.store.saveDocument("memory", { source: "notes:shared/other/file.md", source_kind: "notes", ref: "notes:shared/other/file.md", version: "1", meta: { layer: "shared", path: "other/file.md", modified: "2026-01-01T00:00:00.000Z" }, sha256: "x", size: 1, kind: "markdown", pages: undefined, extraction: "v2 eng" }, []);
+    await t.store.saveDocument(SYSTEM_SCOPE, "memory", { source: "notes:shared/other/file.md", source_kind: "notes", ref: "notes:shared/other/file.md", version: "1", meta: { layer: "shared", path: "other/file.md", modified: "2026-01-01T00:00:00.000Z" }, sha256: "x", size: 1, kind: "markdown", pages: undefined, extraction: "v2 eng" }, []);
     t.server.removeQuietly("shared", "memory/a.md");
     t.server.putQuietly("shared", "memory/b.md", "# B\n\nfact");
     const before = t.status(f).last_reconcile?.at;
@@ -364,7 +365,7 @@ describe("when indexing fails", () => {
     f.start();
     await t.reconciled(f).catch(() => undefined);
     down = false;
-    await until(async () => (await t.store.collectionInfos()).length === 1);
+    await until(async () => (await t.store.collectionInfos(SYSTEM_SCOPE)).length === 1);
     down = true;
     t.server.put("shared", "memory/a.md", "# A\n\nfact the provider refused");
     await until(() => t.logs.some((l) => l["event"] === "follow_batch" && (l["failed"] as number) > 0));
@@ -475,7 +476,7 @@ describe("what health says of failing notes", () => {
     await until(() => (first()?.last_error ?? "").includes("and 1 more"));
     t.server.put("shared", "memory/p3.md", "# Three\n\npoison");
     await until(() => first()?.indexing_failing === true);
-    const health = (await checkHealth({ ...t.deps, follower: f })) as { ok: boolean; problems?: string[] };
+    const health = (await checkHealth({ ...t.deps, follower: f }, SYSTEM_SCOPE)) as { ok: boolean; problems?: string[] };
     expect(health.ok).toBe(false);
     expect(health.problems).toContainEqual(expect.stringMatching(/follow \(shared:memory\/ into memory\): indexing is failing: .*poison|follow .*indexing is failing/u));
     expect(second()?.indexing_failing).toBeUndefined();
@@ -483,7 +484,7 @@ describe("what health says of failing notes", () => {
     // Fixing the notes resolves them one by one, and health is ok again.
     for (const p of ["p1", "p2", "p3"]) t.server.put("shared", `memory/${p}.md`, `# ${p}\n\nfixed`);
     await until(() => first()?.last_error === undefined && first()?.indexing_failing === undefined);
-    expect(((await checkHealth({ ...t.deps, follower: f })) as { problems?: string[] }).problems ?? []).not.toContainEqual(expect.stringMatching(/follow/u));
+    expect(((await checkHealth({ ...t.deps, follower: f }, SYSTEM_SCOPE)) as { problems?: string[] }).problems ?? []).not.toContainEqual(expect.stringMatching(/follow/u));
   });
 });
 
@@ -540,14 +541,14 @@ describe("how a document was read", () => {
     await t.reconciled(f);
     t.server.put("shared", "memory/a.md", "# A\n\nthe text does not change");
     await until(async () => (await t.sources()).length === 1);
-    const stored = await t.store.document("memory", `${ROOT}/a.md`);
+    const stored = await t.store.document(SYSTEM_SCOPE, "memory", `${ROOT}/a.md`);
     expect(stored?.extraction).toBe("v2 eng");
     // As a document written by an older pipeline would be: the same bytes, another key.
-    await t.store.saveDocument("memory", { source: `${ROOT}/a.md`, source_kind: "notes", ref: `${ROOT}/a.md`, version: stored?.version ?? "", meta: stored?.meta ?? {}, sha256: stored?.sha256 ?? "", size: stored?.size ?? 0, kind: "markdown", pages: undefined, extraction: "v1 eng" }, []);
-    expect((await t.store.document("memory", `${ROOT}/a.md`))?.extraction).toBe("v1 eng");
+    await t.store.saveDocument(SYSTEM_SCOPE, "memory", { source: `${ROOT}/a.md`, source_kind: "notes", ref: `${ROOT}/a.md`, version: stored?.version ?? "", meta: stored?.meta ?? {}, sha256: stored?.sha256 ?? "", size: stored?.size ?? 0, kind: "markdown", pages: undefined, extraction: "v1 eng" }, []);
+    expect((await t.store.document(SYSTEM_SCOPE, "memory", `${ROOT}/a.md`))?.extraction).toBe("v1 eng");
     t.server.drop();
-    await until(async () => (await t.store.document("memory", `${ROOT}/a.md`))?.extraction === "v2 eng");
-    expect(((await t.store.document("memory", `${ROOT}/a.md`))?.chunks ?? 0)).toBeGreaterThan(0);
+    await until(async () => (await t.store.document(SYSTEM_SCOPE, "memory", `${ROOT}/a.md`))?.extraction === "v2 eng");
+    expect(((await t.store.document(SYSTEM_SCOPE, "memory", `${ROOT}/a.md`))?.chunks ?? 0)).toBeGreaterThan(0);
   });
 });
 
@@ -560,7 +561,7 @@ describe("the tools", () => {
     t.server.put("shared", "memory/a.md", "# A\n\nfact");
     await until(async () => (await t.sources()).length === 1);
     const deps: Deps = { ...t.deps, follower: f };
-    const listed = await listSources(deps, { collection: "memory", prefix: ROOT, limit: 10, offset: 0 });
+    const listed = await listSources(deps, SYSTEM_SCOPE, { collection: "memory", prefix: ROOT, limit: 10, offset: 0 });
     expect(listed.sources.map((s) => s.source)).toEqual([`${ROOT}/a.md`]);
   });
 });

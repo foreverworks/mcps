@@ -3,6 +3,7 @@
  * can be dropped, a cursor floor that makes an old cursor `gone`, and switches that make a call fail or wait.
  */
 import type { Deps, EmbeddingModel } from "../src/app/ports.js";
+import { accessDeps } from "./accessDeps.js";
 import type { FeedMessage, NotePage, NotesFeed, NoteState } from "../src/app/follow/feed.js";
 import type { FeedEvent } from "../src/domain/follow.js";
 import { makeExtractor } from "../src/infra/extract.js";
@@ -164,6 +165,7 @@ export const followDeps = (over: { readonly failEmbed?: (texts: readonly string[
     remote: {},
   };
   const deps: Deps = {
+    ...accessDeps(),
     localOnly: new Set(),
     localOnlyInvalid: [],
     namedOnly: new Set(),

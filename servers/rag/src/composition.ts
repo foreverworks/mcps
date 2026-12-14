@@ -11,10 +11,13 @@ import { makeHostedModel } from "./app/hosted.js";
 import { makeQueryInference } from "./app/inference.js";
 import { makeMigration, parseMigrationPlan, type MigrationPlan } from "./app/migration.js";
 import { COLLECTION_NAME } from "./app/usecases/collections.js";
+import { DEFAULT_WRITE_CONCURRENCY, makeWriteSlots } from "./app/writeSlots.js";
+import { scopeFor, type Rights } from "./domain/rights.js";
 import { configError, fail } from "./domain/errors.js";
 import { makePool } from "./infra/database.js";
 import { makeExtractor } from "./infra/extract.js";
 import { makeNotesFeed } from "./infra/notesFeed.js";
+import { makeOutbox } from "./infra/outbox.js";
 import { cloudflareUnset, DEFAULT_MODEL, makeCloudflareEmbedder, makeCloudflareReranker } from "./infra/cloudflare.js";
 import { makeEmbedder, makeReranker } from "./infra/models.js";
 import { makeSources } from "./infra/sources.js";
@@ -206,8 +209,11 @@ export const migrationPlanFrom = (env: NodeJS.ProcessEnv): MigrationPlan | undef
  *
  * The folders it may index from are the kit's file roots (MCP_FILE_ROOTS, the
  * inbox a service is given) plus RAG_SOURCE_ROOTS, folders it reads in place.
+ *
+ * `rights` is RAG_RIGHTS_FILE as read at start (infra/rights.ts, which the entry point awaits first, so a bad
+ * file stops the server): without it every caller has every right.
  */
-export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => {
+export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: { readonly rights?: Rights | undefined } = {}): Deps => {
   const extra = (env["RAG_SOURCE_ROOTS"] ?? "")
     .split(delimiter)
     .map((r) => r.trim())
@@ -255,6 +261,10 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => {
   const localOnly = localOnlyFrom(env);
   const namedOnly = namedOnlyFrom(env);
   const base: Deps = {
+    scopeOf: (client) => scopeFor(options.rights, client),
+    ...(options.rights === undefined ? {} : { rights: options.rights }),
+    writeSlots: makeWriteSlots(positive(env["RAG_WRITE_CONCURRENCY"], DEFAULT_WRITE_CONCURRENCY)),
+    outbox: makeOutbox(env),
     inferenceForOptions,
     inference: refusal === undefined ? inference : {
       ...inference,

@@ -12,6 +12,7 @@ import { readFrontmatter } from "../../domain/sources/frontmatter.js";
 import type { SourceKind } from "../../domain/sources/kind.js";
 import { parseWhere } from "../../domain/sources/where.js";
 import { normaliseText } from "../../domain/text.js";
+import { partitionRefusal, type Scope, writeRefusal } from "../../domain/scope.js";
 import type { CollectionInfo, Deps, DescriptionToStore, DocumentToStore, EmbeddingModel, RemoteEmbedder } from "../ports.js";
 import { findCollection, kindOfCollection, modelFor, originalOf, pathPrefixes, refuseRemoteForLocalOnly, remoteFor } from "./collections.js";
 
@@ -99,9 +100,9 @@ const embedAll = async (deps: Deps, { collection, model, remote }: Target, texts
  * if another call removed some meanwhile, those are embedded and the save is
  * tried once more, so a document is never stored without chunks it claims.
  */
-const save = async (deps: Deps, target: Target, document: DocumentToStore, chunks: readonly Chunk[]) => {
+const save = async (deps: Deps, scope: Scope, target: Target, document: DocumentToStore, chunks: readonly Chunk[]) => {
   const { collection } = target;
-  let known = await deps.store.chunkIds(collection.name, document.source);
+  let known = await deps.store.chunkIds(scope, collection.name, document.source);
   const vectors = new Map<string, readonly number[]>();
   let usage = NO_USAGE;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -109,9 +110,9 @@ const save = async (deps: Deps, target: Target, document: DocumentToStore, chunk
     const embedded = await embedAll(deps, target, need.map((c) => c.body));
     usage = addUsage(usage, embedded.usage);
     need.forEach((c, i) => vectors.set(c.id, embedded.vectors[i] ?? []));
-    const result = await deps.store.saveDocument(collection.name, document, chunks.map((c) => ({ ...c, embedding: known.has(c.id) ? undefined : vectors.get(c.id) })));
+    const result = await deps.store.saveDocument(scope, collection.name, document, chunks.map((c) => ({ ...c, embedding: known.has(c.id) ? undefined : vectors.get(c.id) })));
     // Spent whether or not the save went through: the provider was paid for the vectors.
-    if (result.saved || attempt === 1) await deps.store.addSpent(collection.name, usage);
+    if (result.saved || attempt === 1) await deps.store.addSpent(scope, collection.name, usage);
     if (result.saved) return { ...result, usage };
     const missing = new Set(result.missing);
     known = new Set([...known].filter((id) => !missing.has(id)));
@@ -151,23 +152,26 @@ export const toStore = (described: Described, origin?: string): DescriptionToSto
  * description written anew when that changed; otherwise it is extracted, cut into chunks, and saved with only
  * the new chunks embedded. A reference read from one file is refused from another.
  */
-const indexIncoming = async (deps: Deps, target: Target, incoming: Incoming, options: { readonly ocr: boolean; readonly force: boolean }, language: string): Promise<Outcome> => {
+const indexIncoming = async (deps: Deps, scope: Scope, target: Target, incoming: Incoming, options: { readonly ocr: boolean; readonly force: boolean }, language: string): Promise<Outcome> => {
   const { collection, kind } = target;
   const { described, origin } = incoming;
   const source = described.key;
   if (described.kind !== kind.name) return fail(inputError(`collection "${collection.name}" holds ${kind.name} documents, not ${described.kind} ones`));
-  if (kind.versioning === "intervals") await deps.store.adoptUnversioned(collection.name, described.ref, source);
+  // Told before anything is read or embedded; the store refuses the write itself all the same.
+  const hidden = partitionRefusal(scope, described.kind, described.ref);
+  if (hidden !== undefined) return { status: "failed", source: origin ?? source, error: `${hidden.kind}: ${hidden.message}` };
+  if (kind.versioning === "intervals") await deps.store.adoptUnversioned(scope, collection.name, described.ref, source);
   const wanted = extractionKey(incoming.format, { language, ocr: options.ocr });
-  const existing = await deps.store.document(collection.name, source);
+  const existing = await deps.store.document(scope, collection.name, source);
   if (existing?.origin !== undefined && origin !== undefined && existing.origin !== origin)
     return { status: "failed", source, error: `${source} is already indexed from ${existing.origin}: one file per reference (remove_source the other first)` };
   const description = toStore(described, origin);
   if (existing !== undefined && existing.sha256 === incoming.sha256 && existing.extraction === wanted && !options.force) {
     if (sameDescription(existing, described) && (origin === undefined || existing.origin === origin)) {
-      await deps.store.verifyDocuments(collection.name, [source]);
+      await deps.store.verifyDocuments(scope, collection.name, [source]);
       return { status: "unchanged", source };
     }
-    await deps.store.describeDocument(collection.name, source, description);
+    await deps.store.describeDocument(scope, collection.name, source, description);
     return { status: "described", source };
   }
   const extracted = await deps.extractor.extract({ name: basename(source), bytes: incoming.text, kind: incoming.format }, { language, ocr: options.ocr });
@@ -183,7 +187,7 @@ const indexIncoming = async (deps: Deps, target: Target, incoming: Incoming, opt
     pages: extracted.pages,
     extraction: extracted.complete ? wanted : incompleteKey(wanted),
   };
-  const saved = await save(deps, target, document, chunks);
+  const saved = await save(deps, scope, target, document, chunks);
   if (chunks.length === 0) return { status: "skipped", source, reason: extracted.warnings.join("; ") || "no text found" };
   return {
     status: "indexed",
@@ -203,7 +207,7 @@ const indexIncoming = async (deps: Deps, target: Target, incoming: Incoming, opt
  * collection's is a markdown file whose frontmatter describes it (domain/sources/frontmatter.ts), and a file
  * without a valid description is refused, never guessed.
  */
-const indexOne = async (deps: Deps, target: Target, path: string, args: IndexArgs, language: string): Promise<Outcome> => {
+const indexOne = async (deps: Deps, scope: Scope, target: Target, path: string, args: IndexArgs, language: string): Promise<Outcome> => {
   const format = kindOf(path);
   if (format === undefined) return { status: "skipped", source: path, reason: "not a format this server reads" };
   const { kind } = target;
@@ -214,7 +218,7 @@ const indexOne = async (deps: Deps, target: Target, path: string, args: IndexArg
   if (kind.name === FILE.name) {
     const described = describeDocument(FILE, { ref: `file:${path}`, version: file.sha256, meta: file.modified === undefined ? {} : { modified: file.modified.toISOString() } });
     if (!described.ok) return { status: "failed", source: path, error: described.error };
-    return indexIncoming(deps, target, { described: described.value, origin: path, text: file.bytes, sha256: file.sha256, size: file.size, format }, args, language);
+    return indexIncoming(deps, scope, target, { described: described.value, origin: path, text: file.bytes, sha256: file.sha256, size: file.size, format }, args, language);
   }
   const front = readFrontmatter(file.bytes.toString("utf8"));
   if (!front.ok) return { status: "failed", source: path, error: `${where}: ${front.error}` };
@@ -222,7 +226,7 @@ const indexOne = async (deps: Deps, target: Target, path: string, args: IndexArg
   const given = kind.versionType === "sha256" && front.description["version"] === undefined ? { ...front.description, version: file.sha256 } : front.description;
   const described = describeDocument(kind, given);
   if (!described.ok) return { status: "failed", source: path, error: `${where}: rag: ${described.error}` };
-  return indexIncoming(deps, target, { described: described.value, origin: path, text: Buffer.from(front.body, "utf8"), sha256: file.sha256, size: file.size, format }, args, language);
+  return indexIncoming(deps, scope, target, { described: described.value, origin: path, text: Buffer.from(front.body, "utf8"), sha256: file.sha256, size: file.size, format }, args, language);
 };
 
 /** How indexing reads a source now, which a stored document must have been read as to be left alone. */
@@ -235,11 +239,12 @@ export const documentExtraction = (deps: Deps, source: string): string => {
  * Indexes the bytes of a document described by its writer, read as a file named like its key would be (a
  * note's key ends in .md): for a note kept in step with a feed (app/follow), whose text is the whole note.
  */
-export const indexDocument = async (deps: Deps, target: Target, input: { readonly described: Described; readonly bytes: Buffer }): Promise<Outcome> => {
+export const indexDocument = async (deps: Deps, scope: Scope, target: Target, input: { readonly described: Described; readonly bytes: Buffer }): Promise<Outcome> => {
   const format = kindOf(input.described.key);
   if (format === undefined) return { status: "skipped", source: input.described.key, reason: "not a format this server reads" };
   return indexIncoming(
     deps,
+    scope,
     target,
     { described: input.described, text: input.bytes, sha256: sha256Of(input.bytes), size: input.bytes.length, format },
     { ocr: true, force: false },
@@ -252,8 +257,11 @@ export const indexDocument = async (deps: Deps, target: Target, input: { readonl
  * to. Refused for a snapshot, for a collection made before kinds that is not migrated yet, and for a
  * local-only collection that is set to a remote provider.
  */
-export const targetFor = async (deps: Deps, name: string): Promise<Target> => {
-  const collection = await findCollection(deps, name);
+export const targetFor = async (deps: Deps, scope: Scope, name: string): Promise<Target> => {
+  const collection = await findCollection(deps, scope, name);
+  // Refused before a file is read or a chunk embedded, which may cost; the store refuses the write itself all the same.
+  const refused = writeRefusal(scope, name);
+  if (refused !== undefined) return fail(refused);
   if (collection.snapshot) return fail(inputError("a snapshot is frozen; index into a regular collection"));
   const kind = kindOfCollection(collection);
   refuseRemoteForLocalOnly(deps, collection.name, collection.provider);
@@ -295,9 +303,9 @@ const stopsTheCall = (thrown: unknown): boolean => {
  * so calling again goes on where the last call stopped. A failure on one file
  * is reported and the rest go on.
  */
-export const indexPath = async (deps: Deps, args: IndexArgs) => {
+export const indexPath = async (deps: Deps, scope: Scope, args: IndexArgs) => {
   const started = deps.now().getTime();
-  const target = await targetFor(deps, args.collection);
+  const target = await targetFor(deps, scope, args.collection);
   const { collection, model } = target;
   const language = args.language?.trim() || deps.settings.language;
   if (!/^[a-z_]+(\+[a-z_]+)*$/u.test(language)) return fail(inputError(`"${language}" is not a tesseract language: codes such as eng, ron or ron+eng`));
@@ -321,7 +329,7 @@ export const indexPath = async (deps: Deps, args: IndexArgs) => {
     // Never more files at once than max_files still allows, so a call reads at most max_files.
     const batch = listing.files.slice(i, i + Math.min(parallel, args.maxFiles - read));
     reportProgress(i, listing.files.length, basename(batch[0] ?? ""));
-    const settled = await Promise.allSettled(batch.map((source) => indexOne(deps, target, source, args, language)));
+    const settled = await Promise.allSettled(batch.map((source) => indexOne(deps, scope, target, source, args, language)));
     let stop: unknown;
     settled.forEach((r, k) => {
       if (r.status === "fulfilled") {
@@ -347,7 +355,7 @@ export const indexPath = async (deps: Deps, args: IndexArgs) => {
         : stopped
           ? "the call was cancelled"
           : undefined;
-  const pruned = args.prune && pruneSkipped === undefined ? await deps.store.prune(collection.name, listing.path, { present: new Set(listing.files), recursive: args.recursive }) : 0;
+  const pruned = args.prune && pruneSkipped === undefined ? await deps.store.prune(scope, collection.name, listing.path, { present: new Set(listing.files), recursive: args.recursive }) : 0;
   const of = <S extends Outcome["status"]>(status: S) => outcomes.filter((o): o is Extract<Outcome, { status: S }> => o.status === status);
   const indexed = of("indexed");
   const usage = indexed.reduce((sum, o) => addUsage(sum, o.usage), NO_USAGE);
@@ -391,29 +399,30 @@ export const indexPath = async (deps: Deps, args: IndexArgs) => {
   };
 };
 
-export const removeSource = async (deps: Deps, args: { readonly collection: string; readonly path: string }) => {
-  const collection = await findCollection(deps, args.collection);
+export const removeSource = async (deps: Deps, scope: Scope, args: { readonly collection: string; readonly path: string }) => {
+  const collection = await findCollection(deps, scope, args.collection);
   if (collection.snapshot) return fail(inputError("a snapshot is frozen; drop the snapshot to remove it"));
   const given = args.path.trim();
   // A key (a reference, or an imported document's name) is removed exactly, never a subtree, so a short value matches at most itself.
-  if (!given.startsWith("/")) return { collection: collection.name, path: given, documents_removed: await deps.store.removeDocuments(collection.name, [given]) };
+  if (!given.startsWith("/")) return { collection: collection.name, path: given, documents_removed: await deps.store.removeDocuments(scope, collection.name, [given]) };
   const path = posix.normalize(given).replace(/\/+$/u, "");
   if (path === "") return fail(inputError("that is every source in the collection: drop_collection removes them all, and asks a person first"));
-  const removed = await deps.store.removeSources(collection.name, path);
+  const removed = await deps.store.removeSources(scope, collection.name, path);
   return { collection: collection.name, path, documents_removed: removed };
 };
 
 export const listSources = async (
   deps: Deps,
+  scope: Scope,
   args: { readonly collection: string; readonly prefix?: string | undefined; readonly where?: unknown; readonly asOf?: string | undefined; readonly limit: number; readonly offset: number },
 ) => {
-  const collection = await findCollection(deps, args.collection);
+  const collection = await findCollection(deps, scope, args.collection);
   const kind = collection.source_kind === null ? undefined : kindOfCollection(collection);
   const conditions = parseWhere(args.where, [{ collection: collection.name, kind }]);
   if (!conditions.ok) return fail(inputError(conditions.error));
   // Every version of a kind with intervals is listed unless a day is named.
   const filter = conditions.value.length === 0 && args.asOf === undefined ? undefined : { conditions: conditions.value, asOf: args.asOf };
-  const { total, rows } = await deps.store.documents(collection.name, { prefixes: pathPrefixes(args.prefix), filter, limit: args.limit, offset: args.offset });
+  const { total, rows } = await deps.store.documents(scope, collection.name, { prefixes: pathPrefixes(args.prefix), filter, limit: args.limit, offset: args.offset });
   return {
     collection: collection.name,
     ...(collection.source_kind === null ? {} : { source_kind: collection.source_kind }),

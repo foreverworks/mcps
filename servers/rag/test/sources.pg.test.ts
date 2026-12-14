@@ -13,6 +13,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { makeMigration, parseMigrationPlan } from "../src/app/migration.js";
+import { SYSTEM_SCOPE } from "../src/app/systemScope.js";
 import type { DocumentToStore, Store } from "../src/app/ports.js";
 import { sourcesReport } from "../src/app/usecases/health.js";
 import { chunkId } from "../src/domain/chunk.js";
@@ -171,15 +172,15 @@ describe.skipIf(adminUrl === "")("source kinds on Postgres", () => {
 
   it("searches a legacy collection as it always did, before it is migrated", async () => {
     const store = makeStore(pool);
-    const [hit] = await store.nearest({ collections: ["files"] }, unit(0), 1);
+    const [hit] = await store.nearest(SYSTEM_SCOPE, { collections: ["files"] }, unit(0), 1);
     expect(before.find((c) => c.collection === "files" && c.id === hit?.id)?.body).toBe("alpha text about the garden");
-    expect((await store.collectionInfos()).every((c) => c.source_kind === null)).toBe(true);
+    expect((await store.collectionInfos(SYSTEM_SCOPE)).every((c) => c.source_kind === null)).toBe(true);
     // Upgraded in place, and loose while collections without a kind remain.
     expect(await nullable()).toEqual(["rag_collection.source_kind YES", "rag_document.ref YES", "rag_document.source_kind YES"]);
   });
 
   it("migrates each collection of the plan in place, keeping every embedding, and refuses the one a source of which it cannot map", async () => {
-    const searchedBefore = await makeStore(pool).nearest({ collections: ["files"] }, unit(1), 3);
+    const searchedBefore = await makeStore(pool).nearest(SYSTEM_SCOPE, { collections: ["files"] }, unit(1), 3);
     const bodiesBefore = searchedBefore.map((h) => [before.find((c) => c.collection === "files" && c.id === h.id)?.body, h.value]);
     const { store, status } = await start();
     expect(status.entries.map((e) => [e.collection, e.status])).toEqual([
@@ -226,13 +227,13 @@ describe.skipIf(adminUrl === "")("source kinds on Postgres", () => {
     }
 
     // A search without the new arguments finds the same passages with the same scores.
-    const searchedAfter = await store.nearest({ collections: ["files"] }, unit(1), 3);
+    const searchedAfter = await store.nearest(SYSTEM_SCOPE, { collections: ["files"] }, unit(1), 3);
     expect(searchedAfter.map((h) => [after.find((c) => c.collection === "files" && c.id === h.id)?.body, h.value])).toEqual(bodiesBefore);
     // index_path's prune and remove_source still find the documents by the path they were read from.
-    expect(await store.removeSources("frozen", "/srv/docs/sub")).toBe(1);
+    expect(await store.removeSources(SYSTEM_SCOPE, "frozen", "/srv/docs/sub")).toBe(1);
     // Two collections are left without a kind, so the columns stay loose.
     expect(await nullable()).toEqual(["rag_collection.source_kind YES", "rag_document.ref YES", "rag_document.source_kind YES"]);
-    expect(sourcesReport(await store.verification(), now()).problems).toEqual([
+    expect(sourcesReport(await store.verification(SYSTEM_SCOPE), now()).problems).toEqual([
       "collection broken has no source kind: it was made before kinds and is not migrated (RAG_SOURCE_MIGRATION_FILE)",
       "collection untouched has no source kind: it was made before kinds and is not migrated (RAG_SOURCE_MIGRATION_FILE)",
     ]);
@@ -258,8 +259,8 @@ describe.skipIf(adminUrl === "")("source kinds on Postgres", () => {
     const store = makeStore(pool);
     const ref = "legislatie:12345/art-2";
     const old = (await chunkRows()).filter((c) => c.collection === "laws");
-    expect(await store.adoptUnversioned("laws", ref, `${ref}@2024-01-01`)).toBe(true);
-    expect(await store.adoptUnversioned("laws", ref, `${ref}@2024-01-01`)).toBe(false);
+    expect(await store.adoptUnversioned(SYSTEM_SCOPE, "laws", ref, `${ref}@2024-01-01`)).toBe(true);
+    expect(await store.adoptUnversioned(SYSTEM_SCOPE, "laws", ref, `${ref}@2024-01-01`)).toBe(false);
     const adopted = (await chunkRows()).filter((c) => c.collection === "laws");
     expect(adopted.map((c) => [c.source, c.id, c.embedding])).toEqual(old.map((c) => [`${ref}@2024-01-01`, idsFor(`${ref}@2024-01-01`, [c])[0], c.embedding]));
   });
@@ -267,11 +268,11 @@ describe.skipIf(adminUrl === "")("source kinds on Postgres", () => {
   it("requires a kind and a reference of every collection and document once none is left without", async () => {
     await sql("DELETE FROM rag_document WHERE collection = 'broken' AND source = 'notes/relative.md'");
     const store = makeStore(pool);
-    await store.dropCollection("untouched");
+    await store.dropCollection(SYSTEM_SCOPE, "untouched");
     const { status } = await start();
     expect(status.entries.find((e) => e.collection === "broken")).toMatchObject({ status: "migrated", documents: 1, chunks: 1 });
     expect(await nullable()).toEqual(["rag_collection.source_kind NO", "rag_document.ref NO", "rag_document.source_kind NO"]);
-    expect(sourcesReport(await store.verification(), now()).problems).toEqual([]);
+    expect(sourcesReport(await store.verification(SYSTEM_SCOPE), now()).problems).toEqual([]);
     // A document of another kind than its collection's cannot be stored by any write.
     await expect(sql("UPDATE rag_document SET source_kind = 'notes', ref = 'notes:shared/x.md' WHERE collection = 'files'")).rejects.toThrow();
     await expect(sql("UPDATE rag_document SET ref = 'notes:shared/x.md' WHERE collection = 'files'")).rejects.toThrow(/rag_document_ref_kind/u);
@@ -295,8 +296,8 @@ describe.skipIf(adminUrl === "")("source kinds on Postgres", () => {
     const issues = [issue(1, "open", "2026-03-01T00:00:00.000Z", ["bug"]), issue(2, "closed", "2026-04-01T00:00:00.000Z", ["bug", "ui"]), issue(3, "open", "2026-05-01T00:00:00.000Z", [])];
     for (const s of stores) {
       await s.ensureSchema(DIMENSION);
-      await s.createCollection({ name: "tracker", description: "", source_kind: "github-issue", model: MODEL, dimension: DIMENSION, provider: "local", provider_model: MODEL });
-      for (const [i, d] of issues.entries()) await s.saveDocument("tracker", d, [{ id: `c${i}`, ordinal: 0, location: "Issue", body: `issue number ${i}`, embedding: unit(i) }]);
+      await s.createCollection(SYSTEM_SCOPE, { name: "tracker", description: "", source_kind: "github-issue", model: MODEL, dimension: DIMENSION, provider: "local", provider_model: MODEL });
+      for (const [i, d] of issues.entries()) await s.saveDocument(SYSTEM_SCOPE, "tracker", d, [{ id: `c${i}`, ordinal: 0, location: "Issue", body: `issue number ${i}`, embedding: unit(i) }]);
     }
     const scope = [{ collection: "tracker", kind: GITHUB_ISSUE }];
     const wheres = [
@@ -313,8 +314,8 @@ describe.skipIf(adminUrl === "")("source kinds on Postgres", () => {
       if (!parsed.ok) throw new Error(parsed.error);
       const answers = await Promise.all(
         stores.map(async (s) => {
-          const hits = await s.nearest({ collections: ["tracker"], filter: { conditions: parsed.value } }, unit(0), 10);
-          const listed = await s.documents("tracker", { filter: { conditions: parsed.value }, limit: 10, offset: 0 });
+          const hits = await s.nearest(SYSTEM_SCOPE, { collections: ["tracker"], filter: { conditions: parsed.value } }, unit(0), 10);
+          const listed = await s.documents(SYSTEM_SCOPE, "tracker", { filter: { conditions: parsed.value }, limit: 10, offset: 0 });
           return { hits: hits.map((h) => h.id).sort(), listed: listed.rows.map((r) => r.source), total: listed.total };
         }),
       );

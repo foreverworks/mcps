@@ -13,6 +13,7 @@ import { connectInMemory, guard, McpServer } from "@foreverworks/mcp-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeHostedModel } from "../src/app/hosted.js";
+import { SYSTEM_SCOPE } from "../src/app/systemScope.js";
 import { makeQueryInference } from "../src/app/inference.js";
 import type { RemoteEmbedder, RemoteReranker } from "../src/app/ports.js";
 import { buildDeps, embeddingModelsFrom } from "../src/composition.js";
@@ -395,7 +396,7 @@ describe("the whole server on Workers AI alone", () => {
     const s = await running({ env: { RAG_EMBED_IDENTITY: identity } });
     // As a server with local endpoints leaves it: recorded as local, with the local endpoint's model and revision.
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "built-locally", description: "", source_kind: "file", model: identity, dimension: 64, provider: "local", provider_model: identity });
+    await s.store.createCollection(SYSTEM_SCOPE, { name: "built-locally", description: "", source_kind: "file", model: identity, dimension: 64, provider: "local", provider_model: identity });
     const same = await s.call("create_collection", { source_kind: "file", name: "built-locally" });
     expect(same).toMatchObject({ created: false, collection: { provider: "local", model: identity } });
     expect(s.ai.runs).toEqual([]);
@@ -419,7 +420,7 @@ describe("the whole server on Workers AI alone", () => {
   it("refuses that collection, naming both identities, while the server reports another", async () => {
     const s = await running();
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "built-locally", description: "", source_kind: "file", model: "BAAI/bge-m3@0123abc", dimension: 64, provider: "local", provider_model: "BAAI/bge-m3@0123abc" });
+    await s.store.createCollection(SYSTEM_SCOPE, { name: "built-locally", description: "", source_kind: "file", model: "BAAI/bge-m3@0123abc", dimension: 64, provider: "local", provider_model: "BAAI/bge-m3@0123abc" });
     for (const refused of [await s.call("search", { ...alone(QUESTION) }), await s.call("index_path", { collection: "built-locally", path: s.inbox })]) {
       expect(refused.error).toMatchObject({ kind: "mismatch" });
       expect(refused.error.message).toContain("BAAI/bge-m3@0123abc");
@@ -502,7 +503,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
   /** A collection a local twin built and Workers AI embeds from now on, recorded at the identity that is configured. */
   const withCollection = async (s: Awaited<ReturnType<typeof running>>) => {
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "cloudflare", provider_model: "@cf/baai/bge-m3" });
+    await s.store.createCollection(SYSTEM_SCOPE, { name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "cloudflare", provider_model: "@cf/baai/bge-m3" });
     return s.call("index_path", { collection: "docs", path: s.inbox });
   };
 
@@ -540,7 +541,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: true, serves: { model_id: "example/embed", model_sha: "rev1" } });
     const s = await running({ env: CONFIGURED, ai: both(workersAi({ "@cf/baai/bge-m3": SPENT }), local) });
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
+    await s.store.createCollection(SYSTEM_SCOPE, { name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
     // Local collection, local endpoint up: its chunks are embedded there, and Workers AI is not asked.
     expect(await s.call("index_path", { collection: "docs", path: s.inbox })).toMatchObject({ indexed: 3, embedding: { provider: "local" } });
     const found = await s.call("search", { ...alone(QUESTION), collections: ["docs"], limit: 1 });
@@ -552,7 +553,7 @@ describe("a local endpoint that only backs Workers AI up", () => {
     const local = localServer({ up: true, serves: { model_id: "example/other", model_sha: "rev9" } });
     const s = await running({ env: CONFIGURED, ai: both(workersAi({ "@cf/baai/bge-m3": SPENT }), local) });
     await s.store.ensureSchema(64);
-    await s.store.createCollection({ name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
+    await s.store.createCollection(SYSTEM_SCOPE, { name: "docs", description: "", source_kind: "file", model: IDENTITY, dimension: 64, provider: "local", provider_model: IDENTITY });
     const found = await s.call("search", { ...alone(QUESTION), collections: ["docs"], limit: 1 });
     expect(found.error).toMatchObject({ kind: "mismatch" });
     expect(found.error.message).toContain("RAG_EMBED_IDENTITY");

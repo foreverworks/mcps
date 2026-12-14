@@ -4,6 +4,7 @@ import { configError, describeFailure, fail } from "../domain/errors.js";
 import { SOURCE_KIND_NAMES, sourceKindNamed } from "../domain/sources/index.js";
 import { NAMED_RULES, rekey, type MigrationRule } from "../domain/sources/migration.js";
 import type { Deps, MigrationStatus, SourceMigration } from "./ports.js";
+import { SYSTEM_SCOPE } from "./systemScope.js";
 import { COLLECTION_NAME } from "./usecases/collections.js";
 
 /**
@@ -102,7 +103,7 @@ export const makeMigration = (options: {
     if (kind === undefined) next = { ...head, status: "failed", error: `"${entry.sourceKind}" is not a source kind`, at };
     else {
       try {
-        const outcome = await deps.store.migrateCollection(entry.collection, kind.name, (source) => rekey(kind, entry.rule, source));
+        const outcome = await deps.store.migrateCollection(SYSTEM_SCOPE, entry.collection, kind.name, (source) => rekey(kind, entry.rule, source));
         switch (outcome.status) {
           case "migrated":
             next = { ...head, status: "migrated", documents: outcome.documents, chunks: outcome.chunks, at };

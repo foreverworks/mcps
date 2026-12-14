@@ -8,8 +8,10 @@ export type AppError =
   | { readonly kind: "config"; readonly variable?: string; readonly message: string }
   /** The request cannot be answered as asked: a local check names what is wrong. */
   | { readonly kind: "input"; readonly message: string }
-  /** No such collection, source or passage. */
+  /** No such collection, source or passage, or one outside what the calling client may read (domain/scope.ts): the two are told alike. */
   | { readonly kind: "not_found"; readonly message: string }
+  /** The client may read what it named but not do this to it (RAG_RIGHTS_FILE). */
+  | { readonly kind: "forbidden"; readonly message: string }
   /** The database refused or could not be reached. */
   | { readonly kind: "database"; readonly message: string; readonly code?: string }
   /**
@@ -61,6 +63,8 @@ export const remedyFor = (error: AppError): string => {
       return "fix what the message names and call again";
     case "not_found":
       return "list_collections and list_sources say what exists";
+    case "forbidden":
+      return "this client's rights do not allow it; the server's operator grants rights in RAG_RIGHTS_FILE";
     case "database":
       return error.code === "57014"
         ? "call again with a smaller candidates; if it is slow for every call, health lists any collection without a vector index of its own"

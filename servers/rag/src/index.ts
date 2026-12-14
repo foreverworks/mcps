@@ -2,6 +2,7 @@
 import { packageIdentity, packageVersion, serve } from "@foreverworks/mcp-kit";
 
 import { buildDeps } from "./composition.js";
+import { loadRights } from "./infra/rights.js";
 import { describeFailure } from "./domain/errors.js";
 import { POLICY } from "./mcp/policy.js";
 import { registerAll } from "./mcp/register.js";
@@ -19,7 +20,9 @@ const INSTRUCTIONS =
  * stdio it IS the protocol channel.
  */
 const main = async (): Promise<void> => {
-  const deps = buildDeps();
+  // Read and checked before anything serves: a rights file that cannot be used stops the server, naming what is wrong.
+  const rights = await loadRights(process.env);
+  const deps = buildDeps(process.env, { rights });
   await serve({ name: "rag", version: packageVersion(import.meta.url), ...packageIdentity(import.meta.url), instructions: INSTRUCTIONS, policy: POLICY, register: (server) => registerAll(server, deps) });
   // Collections made before source kinds get theirs first, so the follower writes only to collections that have one.
   const { follower, migration } = deps;

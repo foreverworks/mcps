@@ -48,6 +48,17 @@ export type SourceKind = {
   readonly original: (parts: Readonly<Record<string, string>>, meta: Meta) => Original | undefined;
   /** How long a document may go without a feeder confirming it before health calls the collection stale. */
   readonly staleAfterDays: number;
+  /**
+   * The part of a reference that splits a collection into partitions a client sees or not (a note's layer), when
+   * the kind has one: `of` reads it from the reference's parts, and `keyPrefix` is what every key of a document in
+   * that partition starts with, which is how the store finds them (domain/scope.ts). A kind without one is seen
+   * whole by every reader of its collection.
+   */
+  readonly partition?: {
+    readonly name: string;
+    readonly of: (parts: Readonly<Record<string, string>>) => string;
+    readonly keyPrefix: (value: string) => string;
+  };
 };
 
 /** A reference is a name, not a text. */
