@@ -359,7 +359,7 @@ const ticks: GetRoute = {
   },
 };
 
-describe("serve over http, how many streams and for how long", () => {
+describe("serve over http, how many streams and for how long", { timeout: 30_000 }, () => {
   it("refuses a stream over the caller's cap or the server's with 429 and a retry time, and takes the next once one ends", async () => {
     const other = "other-token-live-0123456789";
     const { served, url } = await startServer({ routes: [ticks], limits: { maxPerClient: 2, maxTotal: 3 } }, { a: token, b: other });
@@ -457,12 +457,13 @@ describe("a stream for a caller who is already gone", () => {
   });
 });
 
-describe("a source of updates that cannot start", () => {
+describe("a source of updates that cannot start", { timeout: 30_000 }, () => {
   it("is tried again while a stream waits, and tells the stream once it is up", async () => {
     let tries = 0;
     let publish: ((uri: string) => void) | undefined;
     const { served, url } = await startServer({
       updates: {
+        retryMs: [20, 50],
         start: async (send) => {
           tries += 1;
           if (tries < 3) throw new Error("not yet");

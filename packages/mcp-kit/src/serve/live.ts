@@ -53,6 +53,8 @@ export type ResourceUpdates = {
   /** Starts watching for changes and calls `publish(uri)` for each resource that changed; returns how to stop. Called when the first stream opens and stopped when the last closes. */
   readonly start: (publish: (uri: string) => void) => Promise<() => void | Promise<void>>;
   /** Whether a client may be told of a resource: false keeps the notification from a stream whose caller may not read it. Default: yes. */
+  /** How long to wait before starting the source again when it fails, doubling up to the second number, in milliseconds. Default 500 and 30000. */
+  readonly retryMs?: readonly [number, number];
   readonly mayHear?: (client: string, uri: string) => boolean | Promise<boolean>;
 };
 
@@ -193,13 +195,14 @@ export const makeUpdateBus = (updates: ResourceUpdates, log: (line: string) => v
 
   /** The source is retried, with a growing delay, for as long as a stream is waiting for it: a stream with no source would never be told of anything. */
   const startSource = (): void => {
-    let delay: number = START_RETRY_MS[0];
+    const [first, longest] = updates.retryMs ?? START_RETRY_MS;
+    let delay: number = first;
     const attempt = (): Promise<(() => void | Promise<void>) | undefined> =>
       updates.start(publish).catch(async (error: unknown) => {
         log(`resource updates: starting failed: ${error instanceof Error ? error.message : String(error)}`);
         if (listeners.size === 0) return undefined;
         await new Promise<void>((resolve) => setTimeout(resolve, delay).unref());
-        delay = Math.min(delay * 2, START_RETRY_MS[1]);
+        delay = Math.min(delay * 2, longest);
         // Gone while waiting: nobody is left to tell.
         return listeners.size === 0 ? undefined : attempt();
       });
