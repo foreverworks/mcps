@@ -519,7 +519,7 @@ describe("index notes", () => {
 
   it("brings the entries in step with the config the first time they are read after it changed", async () => {
     const store = memoryStore();
-    const base: NotesConfig = { layers: { shared: { links: "report", indexes: [] } }, clients: { laptop: { shared: "write" } }, maxNoteBytes: 1024 * 1024 };
+    const base: NotesConfig = { layers: { shared: { links: "report", indexes: [] } }, clients: { laptop: { shared: "write" } }, maxNoteBytes: 1024 * 1024, eventRetentionDays: 30 };
     // A new Deps is a new process: the catch-up runs again for it.
     const using = (indexes: readonly string[]): Deps => {
       const config = async (): Promise<NotesConfig> => ({ ...base, layers: { shared: { links: "report", indexes } } });
@@ -549,6 +549,7 @@ describe("index notes", () => {
         layers: { shared: { links: "report", indexes }, hidden: { links: "report", indexes: ["index.md"] } },
         clients: { laptop: { shared: "write", hidden: "write" }, reader: { shared: "read" } },
         maxNoteBytes: 1024 * 1024,
+        eventRetentionDays: 30,
       });
       return { config, store: counting, client: () => client, now: () => new Date(0), caughtUp: makeCatchUp(config, counting) };
     };

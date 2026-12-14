@@ -40,7 +40,7 @@ declare module "vitest" {
 const adminUrl = inject("notesTestDatabaseUrl");
 
 const CONFIG: NotesConfig = {
-  layers: { shared: { links: "report" }, secret: { links: "report" } },
+  layers: { shared: { links: "report", indexes: [] }, secret: { links: "report", indexes: [] } },
   clients: {
     alice: { shared: "write", secret: "write" },
     bob: { shared: "write" },
@@ -73,7 +73,7 @@ describe.skipIf(adminUrl === "")("the change feed on Postgres", () => {
   const log: string[] = [];
   const store = makeStore(pool, { listen: makeListener(env), eventRetentionMs: async () => CONFIG.eventRetentionDays * DAY, now: () => new Date(clock), log: (line) => log.push(line) });
   // As in the server itself: the client of the request's token, and alice outside a request.
-  const deps: Deps = { config: async () => CONFIG, store, client: () => requestContext.getStore()?.client ?? "alice", now: () => new Date(clock) };
+  const deps: Deps = { config: async () => CONFIG, store, client: () => requestContext.getStore()?.client ?? "alice", now: () => new Date(clock), caughtUp: async () => undefined };
   const by = (client: string): Deps => ({ ...deps, client: () => client });
   const sql = async <R extends pg.QueryResultRow>(text: string, params: unknown[] = []): Promise<R[]> => (await (await pool()).query<R>(text, params)).rows;
   const refusal = async (promise: Promise<unknown>) => promise.then(() => undefined, (thrown: unknown) => asAppError(thrown));
@@ -178,7 +178,7 @@ describe.skipIf(adminUrl === "")("the change feed on Postgres", () => {
       const stop = await store.watch((events) => heard.push(...events));
       const at = new Date(clock);
       const derived = deriveNote("rolled.md", "text");
-      const change: Change = { layer: "shared", path: "rolled.md", content: "text", derived, version: 1, archived: false, op: "create", by: "alice", at, links: [], event: { kind: "created", fromPath: null } };
+      const change: Change = { layer: "shared", path: "rolled.md", content: "text", derived, version: 1, archived: false, op: "create", by: "alice", at, links: [], indexEntries: [], event: { kind: "created", fromPath: null } };
       await expect(
         store.transaction(async (tx) => {
           await tx.save(change);
@@ -636,7 +636,7 @@ describe.skipIf(adminUrl === "")("the change feed on a database that held notes 
   })();
   const pool = makePool({ NOTES_DATABASE_URL: url });
   const store = makeStore(pool, { listen: makeListener({ NOTES_DATABASE_URL: url }), eventRetentionMs: async () => 30 * DAY });
-  const deps: Deps = { config: async () => CONFIG, store, client: () => "alice", now: () => new Date() };
+  const deps: Deps = { config: async () => CONFIG, store, client: () => "alice", now: () => new Date(), caughtUp: async () => undefined };
 
   beforeAll(async () => {
     const admin = new pg.Pool(poolConfigOf(adminUrl, undefined));

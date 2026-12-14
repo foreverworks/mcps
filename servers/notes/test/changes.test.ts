@@ -14,7 +14,7 @@ import { registerAll } from "../src/mcp/register.js";
 import { memoryStore } from "./memoryStore.js";
 
 const CONFIG: NotesConfig = {
-  layers: { shared: { links: "report" }, "box-a": { links: "report" }, "box-b": { links: "report" } },
+  layers: { shared: { links: "report", indexes: [] }, "box-a": { links: "report", indexes: [] }, "box-b": { links: "report", indexes: [] } },
   clients: {
     laptop: { shared: "write", "box-a": "write" },
     phone: { shared: "write", "box-b": "write" },
@@ -30,7 +30,7 @@ const connected = async () => {
   const store = memoryStore();
   let client = "laptop";
   let tick = 0;
-  const deps: Deps = { config: async () => CONFIG, store, client: () => client, now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)) };
+  const deps: Deps = { config: async () => CONFIG, store, client: () => client, now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)), caughtUp: async () => undefined };
   const server = new McpServer({ name: "notes", version: "test" });
   registerAll(guard(server, { service: "notes", policy: POLICY, log: () => undefined }), deps);
   const mcp = await connectInMemory(server);
