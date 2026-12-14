@@ -181,10 +181,11 @@ export type Retargeted = { readonly described: Described; readonly origin: strin
  * One exported document as the destination collection's kind describes it, through that kind's one validation
  * (describeDocument): its reference rewritten by `rekey` when given; its metadata the exported ones the kind
  * declares, and, for a field the reference also names (a note's layer and path), the reference's part; its
- * version kept when the kind is the same, and otherwise what can be known without the original: a sha256
- * version is the exported sha256, a number is 0 (unknown, so the kind's feeder describes it again from the
- * original without embedding anything, its text being the same). The file it was read from is kept only when
- * nothing about its reference changed.
+ * version kept when the kind is the same and the export has one, and otherwise what can be known without the
+ * original: a sha256 version is the exported sha256, a number is 0 (unknown, so the kind's feeder describes it
+ * again from the original without embedding anything, its text being the same). A document stored before
+ * versions were (its row has none) is exported without one, so within one kind it takes that derived version
+ * too. The file it was read from is kept only when nothing about its reference changed.
  */
 export const retarget = (doc: ExportLine, kind: SourceKind, rekey: Rekey | undefined): { readonly ok: true; readonly value: Retargeted } | { readonly ok: false; readonly error: string } => {
   if (doc.ref === undefined) return { ok: false, error: "the document has no reference (its collection was made before source kinds)" };
@@ -203,7 +204,8 @@ export const retarget = (doc: ExportLine, kind: SourceKind, rekey: Rekey | undef
     if (part !== undefined) meta[field] = part;
     else if (doc.meta[field] !== undefined) meta[field] = doc.meta[field];
   }
-  const version = sameKind ? doc.version : kind.versionType === "sha256" ? doc.sha256 : kind.versionType === "int" ? "0" : undefined;
+  const derived = kind.versionType === "sha256" ? doc.sha256 : kind.versionType === "int" ? "0" : undefined;
+  const version = (sameKind ? doc.version : undefined) ?? derived;
   const described = describeDocument(kind, {
     ref,
     version,

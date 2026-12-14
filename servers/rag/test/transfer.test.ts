@@ -17,6 +17,7 @@ import { SYSTEM_SCOPE } from "../src/app/systemScope.js";
 import { makeWriteSlots } from "../src/app/writeSlots.js";
 import { parseExport, retarget } from "../src/domain/transfer.js";
 import { makeSources } from "../src/infra/sources.js";
+import { FILE } from "../src/domain/sources/file.js";
 import { NOTES } from "../src/domain/sources/notes.js";
 import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
@@ -203,5 +204,13 @@ describe("export_collection and import_collection", () => {
     expect(moved.ok && moved.value).toMatchObject({ described: { ref: "notes:box-a/b.md", key: "notes:box-a/b.md", version: "0", meta: { layer: "box-a", path: "b.md", modified: "2026-01-01T00:00:00.000Z" } }, origin: undefined });
     const outside = retarget(doc, NOTES, { from: "file:/elsewhere/", to: "notes:box-a/" });
     expect(outside.ok).toBe(false);
+  });
+
+  it("gives a document stored before versions, exported without one, its sha256 as version within the file kind", () => {
+    const doc = { line: 2, source: "file:/a/b.md", ref: "file:/a/b.md", source_kind: "file", version: undefined, meta: {}, sha256: "e".repeat(64), size: 3, kind: "markdown", extraction: "markdown", origin: "/a/b.md", chunks: [] };
+    const kept = retarget(doc, FILE, undefined);
+    expect(kept.ok && kept.value).toMatchObject({ described: { ref: "file:/a/b.md", version: "e".repeat(64) }, origin: "/a/b.md" });
+    const versioned = retarget({ ...doc, version: "d".repeat(64) }, FILE, undefined);
+    expect(versioned.ok && versioned.value.described.version).toBe("d".repeat(64));
   });
 });
