@@ -1,4 +1,4 @@
-import { fieldValue, type Checked } from "./document.js";
+import { asDate, fieldValue, type Checked } from "./document.js";
 import type { Field, FieldType, Meta, MetaValue, SourceKind } from "./kind.js";
 
 /**
@@ -7,7 +7,7 @@ import type { Field, FieldType, Meta, MetaValue, SourceKind } from "./kind.js";
  *   { "<field>": <value> | {"in": [...]} | {"gte": x, "gt": x, "lte": x, "lt": x} | {"contains": x} }
  *
  * checked against the kinds of every collection it is applied to, so a field one of them does not declare is
- * an error that names it. Values are normalised as stored values are (document.ts), so a datetime compares by text.
+ * an error that names it. Values are normalised as stored values are (document.ts), so a datetime compares by text; a plain day given for a datetime field reads as that day's start in UTC.
  */
 
 export type Condition =
@@ -25,8 +25,9 @@ const MAX_IN = 100;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A scalar for a field: a list's items are texts, and every other value is its own field's. */
+/** A scalar for a field: a list's items are texts, and every other value is its own field's; a plain day for a datetime field is that day's start in UTC. */
 const scalar = (field: Field, value: unknown): string | number | undefined => {
+  if (field.type === "datetime" && asDate(value) !== undefined) return `${value as string}T00:00:00.000Z`;
   const checked: MetaValue | undefined = field.type === "string[]" ? fieldValue({ type: "string", required: false }, value) : fieldValue(field, value);
   return typeof checked === "string" || typeof checked === "number" ? checked : undefined;
 };

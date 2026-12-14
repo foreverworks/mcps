@@ -149,6 +149,28 @@ describe("where and as_of", () => {
     expect(matchesWhere(meta, conditions({ status: "triage" }))).toBe(false);
   });
 
+  it("reads a plain day on a datetime field as that day's start in UTC", () => {
+    expect(matchesWhere(meta, conditions({ updated: { gte: "2026-01-31" } }))).toBe(true);
+    expect(matchesWhere(meta, conditions({ updated: { gte: "2026-02-01" } }))).toBe(false);
+    expect(matchesWhere(meta, conditions({ updated: { lt: "2026-01-31" } }))).toBe(false);
+    expect(matchesWhere(meta, conditions({ updated: { lt: "2026-02-01" } }))).toBe(true);
+    expect(matchesWhere(meta, conditions({ updated: { gte: "2026-01-31", lt: "2026-02-01" } }))).toBe(true);
+    expect(matchesWhere(meta, conditions({ updated: { in: ["2026-01-31", "2026-01-31T07:30:00Z"] } }))).toBe(true);
+    expect(matchesWhere(meta, conditions({ updated: "2026-01-31" }))).toBe(false);
+    expect(matchesWhere({ ...meta, updated: "2026-01-31T00:00:00.000Z" }, conditions({ updated: "2026-01-31" }))).toBe(true);
+    // A full datetime still works.
+    expect(matchesWhere(meta, conditions({ updated: { gte: "2026-01-31T07:30:00Z", lt: "2026-01-31T07:30:01Z" } }))).toBe(true);
+  });
+
+  it("refuses what is neither a day nor an instant on a datetime field", () => {
+    for (const bad of ["2026-13-01", "2026-02-30", "2026-1-5", "yesterday", "2026-01-31T07:30", 20260131]) {
+      const parsed = parseWhere({ updated: { gte: bad } }, scope);
+      expect(parsed.ok, String(bad)).toBe(false);
+      if (!parsed.ok) expect(parsed.error).toBe('where.updated: "gte" is not a value of a datetime field');
+    }
+    expect(parseWhere({ updated: "soon" }, scope).ok).toBe(false);
+  });
+
   it("refuses a field the kind does not declare, a wrong value, a range on what has no order, and a collection without a kind", () => {
     const error = (where: unknown, over = scope) => {
       const parsed = parseWhere(where, over);

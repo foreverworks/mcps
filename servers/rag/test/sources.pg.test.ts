@@ -304,6 +304,8 @@ describe.skipIf(adminUrl === "")("source kinds on Postgres", () => {
       { labels: { contains: "bug" } },
       { state: { in: ["open", "closed"] }, number: { gte: 2 } },
       { updated: { gte: "2026-03-15T00:00:00Z", lt: "2026-05-01T00:00:00Z" } },
+      { updated: { gte: "2026-03-15", lt: "2026-05-01" } },
+      { updated: { in: ["2026-03-01", "2026-05-01T00:00:00Z"] } },
       { labels: { contains: "bug" }, state: "open" },
     ];
     for (const where of wheres) {

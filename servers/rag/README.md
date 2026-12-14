@@ -463,7 +463,9 @@ files.
 the metadata that every collection read must declare:
 `{"state": "open"}`, `{"state": {"in": ["open", "closed"]}}`,
 `{"updated": {"gte": "2026-01-01T00:00:00Z", "lt": "2026-02-01T00:00:00Z"}}`
-(ranges for `int`, `date` and `datetime` fields), `{"labels": {"contains": "bug"}}`
+(ranges for `int`, `date` and `datetime` fields; a plain `YYYY-MM-DD` given for a
+`datetime` field, in a range, in `in` or as equality, is that day's start in UTC,
+so `{"updated": {"lt": "2026-02-02"}}` means before that day), `{"labels": {"contains": "bug"}}`
 for list fields. A field a collection does not declare is an error that names
 it. `as_of` (`YYYY-MM-DD`) reads the version of each `legislatie` document in
 force on that day; a search reads the one in force today unless it names

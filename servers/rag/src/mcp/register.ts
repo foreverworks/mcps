@@ -28,7 +28,7 @@ const where = z
   .describe(
     'Only documents whose metadata meet every condition: {"<field>": value} for equality, {"<field>": {"in": [values]}}, {"<field>": {"gte": x, "lt": y}} ' +
       '(also gt and lte) for int, date and datetime fields, {"<field>": {"contains": text}} for list fields. Each field must be declared by the kind of ' +
-      "every collection read (list_collections shows the fields); dates are YYYY-MM-DD, instants ISO 8601 with their zone.",
+      "every collection read (list_collections shows the fields); dates are YYYY-MM-DD, instants ISO 8601 with their zone, and a plain YYYY-MM-DD for an instant field means that day's start in UTC (lt \"2026-12-02\" is before that day).",
   );
 
 const asOf = z
