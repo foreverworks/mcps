@@ -145,7 +145,10 @@ export const uitProblem = (uit: string): string | undefined => {
 /** The declarant's code: a CIF by its control digit, or a person's 13-digit CNP by its own (BR-002 takes both). */
 const declarantProblem = (code: string | undefined): string | undefined => {
   if (code === undefined) return "the declaration names no declarant (codDeclarant)";
-  if (/^[1-9]\d{12}$/.test(code)) return cnp(code).ok ? undefined : `the declarant's CNP ${code} fails its control digit`;
+  if (/^[1-9]\d{12}$/.test(code)) {
+    const person = cnp(code);
+    return person.ok ? undefined : `the declarant's CNP ${code}: ${person.reason}`;
+  }
   const checked = romanianCif(code);
   return checked.ok && /^\d+$/.test(code) ? undefined : `the declarant's code ${code} is not a CIF (digits, no RO) that passes its control digit, nor a CNP`;
 };

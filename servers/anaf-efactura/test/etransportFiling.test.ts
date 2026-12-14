@@ -125,8 +125,11 @@ describe("the check digits, before anyone is asked", () => {
       message: expect.stringContaining("check digits"),
     });
     expect(spy).not.toHaveBeenCalled();
-    // A person declaring with a CNP is a declarant too.
-    expect(await fileTransport(deps, { xml: NEW.replace('codDeclarant="92345672"', 'codDeclarant="1850101990007"'), cif: "", test: true })).toMatchObject({ accepted: true });
+    // A person declaring with a CNP is a declarant too (a made-up one: its control digit is computed here).
+    const twelve = "185010112001";
+    const sum = [...twelve].reduce((s, d, i) => s + Number(d) * Number("279146358279"[i]), 0) % 11;
+    const madeUpCnp = `${twelve}${sum === 10 ? 1 : sum}`;
+    expect(await fileTransport(deps, { xml: NEW.replace('codDeclarant="92345672"', `codDeclarant="${madeUpCnp}"`), cif: "", test: true })).toMatchObject({ accepted: true });
   });
 });
 

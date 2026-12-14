@@ -235,11 +235,14 @@ const vatIdProblems = (who: string, vatId: string | undefined): readonly string[
   return checked.ok ? [] : [`${who}'s VAT id: ${checked.reason}`];
 };
 
-/** A Romanian buyer's legal id, when it is digits: a CIF by its control digit, a person's CNP by its own (13 zeros is ANAF's "not given"). */
+/** A Romanian buyer's legal id, when it is digits: a CIF by its control digit, a person's CNP by its own and its structure (13 zeros is ANAF's "not given"). */
 const companyIdProblems = (who: string, p: BuildParty): readonly string[] => {
   const id = p.companyId;
   if (id === undefined || p.address.country !== "RO" || !/^\d+$/.test(id)) return [];
-  if (/^\d{13}$/.test(id)) return id === "0000000000000" || cnp(id).ok ? [] : [`${who}'s CNP ${id} fails its control digit`];
+  if (/^\d{13}$/.test(id)) {
+    const person = cnp(id);
+    return id === "0000000000000" || person.ok ? [] : [`${who}'s CNP ${id}: ${person.reason}`];
+  }
   const checked = romanianCif(id);
   return checked.ok ? [] : [`${who}'s CUI: ${checked.reason}`];
 };

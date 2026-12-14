@@ -127,7 +127,8 @@ describe("the draft, held to what ANAF would refuse", () => {
 
   it("checks the check digits a typo breaks: CIF, CNP, IBAN", () => {
     expect(problems(withSeller({ vat_id: "RO92345675" }))).toEqual([expect.stringContaining("the seller's VAT id")]);
-    expect(problems(withBuyer({ vat_id: undefined, company_id: "1850101990008" }))).toEqual([expect.stringContaining("CNP 1850101990008 fails")]);
+    expect(problems(withBuyer({ vat_id: undefined, company_id: "1850101990008" }))).toEqual([expect.stringContaining("CNP 1850101990008: the CNP fails its control digit")]);
+    expect(problems(withBuyer({ vat_id: undefined, company_id: "1850101990007" }))).toEqual([expect.stringContaining("CNP 1850101990007: the CNP's birth date or county code is not real")]);
     expect(problems({ payment: { iban: "RO49AAAA1B31007593840001" } })).toEqual([expect.stringContaining("IBAN")]);
   });
 

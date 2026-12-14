@@ -27,16 +27,58 @@ export const romanianCif = (text: string): Checked => {
   return control === Number(digits.at(-1)) ? ok(digits) : no(`"${text}" fails its control digit (a digit is wrong or two are swapped)`);
 };
 
+const isLeap = (year: number): boolean => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+
+/** Whether `year`, `month`, `day` is a real calendar date, leap years honoured. */
+const isDate = (year: number, month: number, day: number): boolean => {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const days = [31, isLeap(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
+  return day <= days;
+};
+
 /**
- * A Romanian personal numeric code (CNP): 13 digits, the last a control digit
- * computed with the key 279146358279 (a remainder of 10 counts as 1).
+ * The county or sector codes (digits 8 and 9) of a CNP: 01-46 the counties and Bucharest with its sectors 1-6, 47 and 48
+ * the former sectors 7 and 8 (abolished, still on old CNPs), 51 and 52 two later counties, and 70, the single code that
+ * replaces the county once the integrated information system issues it. Source: ro.wikipedia.org, "Cod numeric personal
+ * (Romania)".
+ */
+const isCountyCode = (code: number): boolean => (code >= 1 && code <= 48) || code === 51 || code === 52 || code === 70;
+
+/**
+ * What a CNP's digits say beyond its control digit, which a random 13-digit run passes about one time in eleven: digit 1
+ * is the sex and century (1 and 2 are 1900-1999, 3 and 4 are 1800-1899, 5 and 6 are 2000-2099, 7 and 8 are residents
+ * with no century of their own, so either of the two later ones will do), digits 2-7 a real birth date for that century
+ * and digits 8-9 a county code. The date is not tested against today.
+ */
+const hasCnpStructure = (digits: string): boolean => {
+  const sex = Number(digits[0]);
+  const year = Number(digits.slice(1, 3));
+  const month = Number(digits.slice(3, 5));
+  const day = Number(digits.slice(5, 7));
+  if (!isCountyCode(Number(digits.slice(7, 9)))) return false;
+  if (sex === 1 || sex === 2) return isDate(1900 + year, month, day);
+  if (sex === 3 || sex === 4) return isDate(1800 + year, month, day);
+  if (sex === 5 || sex === 6) return isDate(2000 + year, month, day);
+  return isDate(1900 + year, month, day) || isDate(2000 + year, month, day);
+};
+
+/**
+ * A Romanian personal numeric code (CNP): 13 digits, the last a control digit computed with the key 279146358279 (a
+ * remainder of 10 counts as 1), and the structure a real one has: a sex and century digit, a real birth date for that
+ * century and a county code (the control digit alone is passed by one 13-digit run in eleven, so a long invoice number
+ * would pass as a person's code).
+ *
+ * A code starting with 9 is not a CNP but a NIF, the id ANAF gives a person without one; it shares the control digit and
+ * is checked by that alone, as it always was, so a caller that accepts both needs no second function.
  */
 export const cnp = (text: string): Checked => {
   const digits = text.trim();
   if (!/^[1-9][0-9]{12}$/.test(digits)) return no("a CNP is 13 digits");
   const remainder = weighted(digits.slice(0, 12), "279146358279") % 11;
   const control = remainder === 10 ? 1 : remainder;
-  return control === Number(digits[12]) ? ok(digits) : no("the CNP fails its control digit");
+  if (control !== Number(digits[12])) return no("the CNP fails its control digit");
+  if (digits[0] !== "9" && !hasCnpStructure(digits)) return no("the CNP's birth date or county code is not real");
+  return ok(digits);
 };
 
 /** The remainder of a long decimal string modulo 97, a few digits at a time. */
