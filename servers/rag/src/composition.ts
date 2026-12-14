@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { delimiter, resolve } from "node:path";
 import { z } from "zod";
 
-import type { Deps, EmbeddingModel, QueryInference } from "./app/ports.js";
+import type { Deps, EmbeddingModel, Extractor, QueryInference } from "./app/ports.js";
 import { makeConfiguredModel } from "./app/configured.js";
 import { feedHost, parseFollowConfig, type FollowConfig } from "./app/follow/config.js";
 import { makeFollower } from "./app/follow/follower.js";
@@ -16,6 +16,7 @@ import { scopeFor, type Rights } from "./domain/rights.js";
 import { configError, fail } from "./domain/errors.js";
 import { makePool } from "./infra/database.js";
 import { makeExtractor } from "./infra/extract.js";
+import { makeRemoteExtractor } from "./infra/extractRemote.js";
 import { makeNotesFeed } from "./infra/notesFeed.js";
 import { makeOutbox } from "./infra/outbox.js";
 import { cloudflareUnset, DEFAULT_MODEL, makeCloudflareEmbedder, makeCloudflareReranker } from "./infra/cloudflare.js";
@@ -201,6 +202,31 @@ export const migrationPlanFrom = (env: NodeJS.ProcessEnv): MigrationPlan | undef
   return parseMigrationPlan(text, file);
 };
 
+/** RAG_EXTRACT_TIMEOUT_MS: how long one file may take at the extractor sidecar; OCR of a long scan takes minutes. */
+const DEFAULT_EXTRACT_TIMEOUT_MS = 15 * 60 * 1000;
+
+/**
+ * The extractor: the sidecar at RAG_EXTRACT_URL (with RAG_EXTRACT_TOKEN_FILE, and RAG_EXTRACT_TIMEOUT_MS for a
+ * call's deadline) when that is set, else the parsers in this process. A URL that cannot be used, or whose host
+ * MCP_EGRESS_ALLOW does not list, stops the server at start with what is wrong.
+ */
+export const extractorFrom = (env: NodeJS.ProcessEnv): Extractor => {
+  const url = env["RAG_EXTRACT_URL"]?.trim();
+  if (!url) return makeExtractor();
+  let host: string;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("not http");
+    host = parsed.hostname;
+  } catch {
+    return fail(configError(`RAG_EXTRACT_URL "${url}" is not an http(s) URL: the base URL of the extractor sidecar`, "RAG_EXTRACT_URL"));
+  }
+  const allowed = egressFrom(env);
+  if (allowed !== undefined && !hostAllowed(host, allowed))
+    return fail(configError(`RAG_EXTRACT_URL names ${host}, which is not in MCP_EGRESS_ALLOW: add it, or this server cannot reach the extractor`, "MCP_EGRESS_ALLOW"));
+  return makeRemoteExtractor({ url, tokenFile: env["RAG_EXTRACT_TOKEN_FILE"]?.trim() || undefined, timeoutMs: positive(env["RAG_EXTRACT_TIMEOUT_MS"], DEFAULT_EXTRACT_TIMEOUT_MS) });
+};
+
 /**
  * The composition root: the only module naming both a port and what
  * implements it. Nothing is opened here: the database pool, the model
@@ -280,7 +306,7 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: { reado
     providers: { cloudflare: { missing: makeCloudflareEmbedder(env).missing } },
     reranker,
     ...(hostedRerank ? { hostedRerank: { provider: "cloudflare" as const, model: makeCloudflareReranker(env).model } } : {}),
-    extractor: makeExtractor(),
+    extractor: extractorFrom(env),
     sources: makeSources(roots, { maxBytes: positive(env["RAG_MAX_FILE_BYTES"], DEFAULT_MAX_FILE_BYTES), script: env["MCP_FILE_SCRIPT"]?.trim() || undefined }),
     settings: {
       language: env["RAG_OCR_LANGUAGE"]?.trim() || "eng",
