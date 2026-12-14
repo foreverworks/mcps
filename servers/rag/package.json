@@ -63,6 +63,18 @@
         "required": false,
         "description": "Path of a file holding a Cloudflare API token allowed to run Workers AI on that account."
       },
+      "RAG_EXTRACT_URL": {
+        "title": "Extractor sidecar",
+        "type": "text",
+        "required": false,
+        "description": "Base URL of the extractor sidecar that runs the PDF, OCR and office parsers; unset, the parsers run in this process."
+      },
+      "RAG_EXTRACT_TOKEN_FILE": {
+        "title": "Extractor token file",
+        "type": "file",
+        "required": false,
+        "description": "Path of a file holding the bearer token the extractor sidecar requires, when RAG_EXTRACT_URL is set."
+      },
       "RAG_FOLLOW_FILE": {
         "title": "Notes server to follow",
         "type": "file",
@@ -112,6 +124,7 @@
     "prebuild": "node ../../scripts/clean-dist.mjs",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
+    "start:extractor": "node dist/extractor.js",
     "dev": "tsx src/index.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json",
