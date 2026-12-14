@@ -103,6 +103,7 @@ The commands above set only what is required; [Configuration](#configuration) ha
 | `RAG_CLOUDFLARE_RERANK_MODEL` | no | Remote relevance model: `@cf/baai/bge-reranker-base` (default), `@cf/cloudflare/clef-flash`, or `@cf/cloudflare/clef`. Decision models score each passage on a fixed five-level rubric. |
 | `RAG_REMOTE_CONCURRENCY` | no | Files indexed at once for a collection embedded at a remote provider. Default 8; the local endpoint always takes one at a time. |
 | `RAG_FOLLOW_FILE` | no | A JSON file that names a [notes server](../notes/README.md) to follow and the collections to keep in step with it. Unset, nothing is followed. A file that cannot be used stops the server at start. See [Keeping a collection in step with a notes server](#keeping-a-collection-in-step-with-a-notes-server). |
+| `RAG_SOURCE_MIGRATION_FILE` | no | A JSON plan that gives collections made before [source kinds](#source-kinds) their kind at start, in place, keeping their embeddings. A plan that cannot be used stops the server at start. See [Migrating collections made before kinds](#migrating-collections-made-before-kinds). |
 
 Without them the server still starts and lists its tools, and each call that
 needs one answers a `config` error naming it. Files are read from
@@ -215,7 +216,8 @@ the server measured below it embeds a question in about 0.7 s and holds 2.7 GiB.
 
 1. `health`: the database, both endpoints with their models, and the
    extractors it found.
-2. `create_collection` with a name.
+2. `create_collection` with a name and `source_kind: "file"` for a folder of
+   files (the other kinds are in [Source kinds](#source-kinds)).
 3. `index_path` with a file or folder; `search` with a question.
 
 ### Try it on one machine
@@ -281,16 +283,16 @@ each call (see Confirmation in [docs/security.md](../../docs/security.md)).
 | Tool | Access | What it does |
 |---|---|---|
 | `health` | read | The database (extensions, tables, dimension, collections), the embed and rerank endpoints (model, revision, dimension), the extractors on PATH with tesseract's languages, and which remote providers are configured. |
-| `list_collections` | read | Every collection with its description, embedding model, provider, what a remote provider has cost it, documents and chunks. |
-| `create_collection` | write | A named collection, recording the embedding model and dimension and where its chunks are embedded (a remote provider only after the probe); for an existing one, moves it to the provider named. The first one creates the tables. |
+| `list_collections` | read | Every collection with its description, source kind (its reference form, versions and metadata fields), embedding model, provider, what a remote provider has cost it, documents and chunks. |
+| `create_collection` | write | A named collection of one source kind, recording the embedding model and dimension and where its chunks are embedded (a remote provider only after the probe); for an existing one, moves it to the provider named. A collection keeps its kind. The first one creates the tables. |
 | `snapshot_collections` | write | Freeze copies of collections and their stored vectors in one local database snapshot. Excluded from default search; explicitly name copies to compare inference settings. |
 | `drop_collection` | write | Deletes a collection and everything indexed in it. The files are not touched. |
-| `index_path` | write | Indexes a file or a folder: text extracted (OCR for scanned pages and images), cut into chunks with stable ids and their page or heading, and only new chunks embedded; unchanged files are passed over and do not count toward `max_files`, so a second call goes on from the first. `prune` removes sources no longer in the folder. |
-| `import_chunks` | write | Stores chunks whose embeddings were computed elsewhere (a JSONL file, one document per line, vectors as base64 float32 or number arrays), so nothing is embedded here. The whole file is checked first and the first wrong line is named; `model` must equal the collection's model, and an unchanged document is passed over. `prune` with a `prefix` removes documents under it that the file no longer holds. |
-| `remove_source` | write | Removes one indexed file, or every one under a folder, or one imported document by its exact source. |
-| `list_sources` | read | The indexed files of a collection, with sha256, size, pages and chunks. |
-| `search` | read | Hybrid search (vectors and full text, fused by reciprocal rank) reranked, optionally over several phrasings of the question merged; passages with source, location and scores. |
-| `expand` | read | The chunks around a search result, in order. |
+| `index_path` | write | Indexes a file or a folder: text extracted (OCR for scanned pages and images), cut into chunks with stable ids and their page or heading, and only new chunks embedded; unchanged files are passed over and do not count toward `max_files`, so a second call goes on from the first. `prune` removes sources no longer in the folder. A collection of a kind other than `file` reads markdown files whose frontmatter describes their document. |
+| `import_chunks` | write | Stores chunks whose embeddings were computed elsewhere (a JSONL file, one document per line described by the collection's kind, vectors as base64 float32 or number arrays), so nothing is embedded here. The whole file is checked first and the first wrong line is named; `model` must equal the collection's model, and an unchanged document is passed over. `prune` with a `prefix` removes documents under it that the file no longer holds. |
+| `remove_source` | write | Removes the document read from one file, or every one read from under a folder, or one document by its exact key. |
+| `list_sources` | read | The documents of a collection with their reference, version, metadata, sha256, size, pages and chunks; filtered by key prefix, `where` and `as_of`. |
+| `search` | read | Hybrid search (vectors and full text, fused by reciprocal rank) reranked, optionally over several phrasings of the question merged, filtered by metadata (`where`) and day (`as_of`), newer documents moved up on request (`prefer_recent`); passages with source, reference, kind, version, metadata, where the original is, location and scores. |
+| `expand` | read | The chunks around a search result, in order, with what the document is. |
 | `similar` | read | The documents of a collection that say most nearly the same thing as one you name: a score (1 for identical text), how much of each is found in the other, and the closest pair of passages. For duplicates to merge, related documents, or a document's neighbours before you write a new one. |
 | `read_document` | read | A document's indexed text, chunk by chunk with locations, a page of it at a time. |
 
@@ -398,31 +400,163 @@ most one question; a Gemma model gained two but added 13 s per search.
 50 candidates instead of 20 gave 58 (not significant) and took 11 s; without
 the reranker, 38.
 
+### Source kinds
+
+Every collection holds one kind of source, named when it is made
+(`create_collection`'s `source_kind`) and kept. The kind decides how each
+document is named (its reference), what its version is, and which metadata it
+carries, and every write is checked against it: `index_path`, `import_chunks`
+and the notes follower all go through one description of a document, so a
+document of another kind, an unknown metadata key or a value of the wrong type
+is refused with the reason. The list is closed, in this server's code:
+
+| Kind | Reference | Version | Metadata (required in bold) |
+|---|---|---|---|
+| `file` | `file:<absolute path>` | the sha256 of the file | `modified` |
+| `notes` | `notes:<layer>/<path>` | the note's version number | **`layer`**, **`path`**, **`modified`**, `type`, `name` |
+| `github-issue` | `github-issue:<owner>/<repo>#<number>` | its `updated` time | **`repo`**, **`number`**, **`state`** (`open`, `closed`), **`created`**, **`updated`**, `labels`, `status` |
+| `legislatie` | `legislatie:<act>/<unit>` | its `consolidated` day, one version per interval | **`act`**, **`unit`**, `title`, **`consolidated`**, **`url`** |
+| `onrc` | `onrc:<entity>/<operation>` | its `observed` day | **`entity`** (`srl`, `pfa`, `ii`), **`operation`**, **`observed`**, `url` |
+| `url` | `url:<https URL>` | the sha256 of what was read | `title`, `published` |
+
+`list_collections` shows each collection's kind with its fields and their
+types. A document is stored under its reference (its key, the `source` every
+tool shows), except for `legislatie`, whose versions are kept side by side
+under `<ref>@<version>`, each valid from a day (`valid_from`) to the day the
+next took over (`valid_to`, left out while it is in force); two versions of one
+reference whose days overlap are refused. A version may be left out when the
+kind reads it from a field (`updated`, `consolidated`, `observed`), or, for
+`url`, when it is the document's own sha256; when it is given it must agree.
+Times are stored in UTC (`2026-01-31T09:30:00+02:00` is
+`2026-01-31T07:30:00.000Z`), days as `YYYY-MM-DD`, and metadata must agree with
+the reference (a note's `path`, an issue's `repo` and `number`).
+
+**index_path.** A `file` collection stores each file under `file:<path>`, and
+`read_document` and `similar` also find it by its path.
+Any other collection reads markdown files whose YAML frontmatter describes
+their document in a `rag` block; only the body below the frontmatter is
+indexed:
+
+```markdown
+---
+rag:
+  ref: github-issue:example/project#12
+  meta:
+    repo: example/project
+    number: 12
+    state: open
+    created: 2026-01-02T10:00:00Z
+    updated: 2026-01-31T09:30:00Z
+    labels: [bug]
+---
+# The issue title
+
+The issue text.
+```
+
+A file without that block, or with one the kind refuses, fails with the reason
+and the file's name. The path a document was read from is kept (`origin` in
+`list_sources`), so `prune` and `remove_source` with a path work as they do for
+files.
+
+**Searching by kind.** `search` and `list_sources` take `where`, conditions on
+the metadata that every collection read must declare:
+`{"state": "open"}`, `{"state": {"in": ["open", "closed"]}}`,
+`{"updated": {"gte": "2026-01-01T00:00:00Z", "lt": "2026-02-01T00:00:00Z"}}`
+(ranges for `int`, `date` and `datetime` fields), `{"labels": {"contains": "bug"}}`
+for list fields. A field a collection does not declare is an error that names
+it. `as_of` (`YYYY-MM-DD`) reads the version of each `legislatie` document in
+force on that day; a search reads the one in force today unless it names
+another. `prefer_recent: true` moves newer documents up a little after the
+reranker, by the date their kind keeps (`modified`, `updated`,
+`consolidated`, `observed`, `published`): each result's position score plus
+0.15 times a recency that halves every 365 days, so a clearly better passage
+keeps its place; each moved result shows its `recency`. A search without these
+arguments runs the query it always did.
+
+Each result, `expand`, `similar` and `read_document` say what the document is:
+`ref`, `source_kind`, `version`, `meta`, `valid_from` and `valid_to` for a
+kind with intervals, and `original`, where to read it whole: a note's server,
+tool and arguments, an issue's GitHub address, a law's or a register page's
+address.
+
+**What `health` shows.** A `sources` entry lists each collection with its kind,
+its documents, how many no feeder has confirmed since they were migrated
+(`never_verified`), and the oldest confirmation. Indexing, an import or the
+notes follower confirm a document each time they find it unchanged. A
+collection whose oldest confirmation is older than its kind allows (2 days for
+notes and issues, 3 for legislation, 30 for files, 60 for the register, 90 for
+pages) is listed under `problems` as stale, and so is a collection with no
+kind; neither makes `health` not ok. Snapshots are frozen and never stale.
+
+### Migrating collections made before kinds
+
+A collection made by an earlier version has no kind. It is searched as before
+and refuses writes, saying so, until a plan gives it one. Name the plan in
+`RAG_SOURCE_MIGRATION_FILE`:
+
+```json
+[
+  {"collection": "docs", "source_kind": "file", "from": "/", "to": "file:/"},
+  {"collection": "register", "source_kind": "onrc", "from": "onrc/", "to": "onrc:"},
+  {"collection": "issues", "source_kind": "github-issue", "rule": "github-issue-path"},
+  {"collection": "laws", "source_kind": "legislatie", "rule": "legislatie-url"}
+]
+```
+
+Each entry names a collection, its kind, and how its sources become
+references: `from` and `to` rewrite a prefix, and a named `rule` maps a shape
+a prefix cannot: `github-issue-path` reads `.../<owner>/<repo>/<number>.md`,
+`legislatie-url` reads `https://legislatie.just.ro/Public/DetaliiDocument/<act>#<unit>`.
+A snapshot needs an entry of its own. At every start, before the notes
+follower, each entry is applied in one transaction per collection: every
+document is renamed to its reference and its chunk ids are made again from the
+new name, with their embeddings kept, so nothing is embedded again (a large
+collection takes a few minutes, as its vector index is updated). A source that
+was a path is kept as the document's origin. A collection with a source the
+entry cannot map, or two sources that would get one reference, is left as it
+was, and `health` names it with the first such source; a corrected plan applies
+at the next start. A collection that already has its kind is passed over, so the
+plan can stay. A failure of the database is tried again in the background, after
+a minute and then less often, and `health`'s `source_migration` shows each
+entry's state. A `legislatie` document is migrated under its bare reference with
+no version, searched on every day, until its feeder writes its first version,
+which takes over its chunks and embeddings. Once no collection is left without
+a kind, the kind and the reference become required columns.
+
 ### Importing chunks embedded elsewhere
 
 A dataset published with its vectors would be embedded again by `index_path`.
-`import_chunks` stores it as it is. The file is JSONL, UTF-8, one document per
-line, each chunk with either `vector`, the base64 of its float32 values
-(little-endian, `dimension * 4` bytes), or `embedding`, an array of numbers:
+`import_chunks` stores it as it is, into a collection of any kind but `file`.
+The file is JSONL, UTF-8, one document per line, described as its collection's
+kind describes it (`ref`, `version`, `meta`, and `valid_from` with an optional
+`valid_to` for `legislatie`), each chunk with either `vector`, the base64 of
+its float32 values (little-endian, `dimension * 4` bytes), or `embedding`, an
+array of numbers:
 
 ```json
-{"source": "https://example.org/doc#part-2", "sha256": "<hex, optional>", "chunks": [{"location": "Part 2", "body": "The text.", "vector": "<base64>"}, {"location": "Part 3", "body": "More text.", "embedding": [0.01, 0.02]}]}
+{"ref": "url:https://example.org/doc", "meta": {"title": "The doc"}, "sha256": "<hex, optional>", "chunks": [{"location": "Part 2", "body": "The text.", "vector": "<base64>"}, {"location": "Part 3", "body": "More text.", "embedding": [0.01, 0.02]}]}
+{"ref": "legislatie:12345/art-2", "meta": {"act": "12345", "unit": "art-2", "url": "https://example.org/act/12345", "consolidated": "2024-01-01"}, "valid_from": "2024-01-01", "chunks": [{"location": "Art. 2", "body": "The text.", "embedding": [0.01, 0.02]}]}
 ```
+
+The document is stored under its key (`source`, which a line may give and must
+then be the key).
 
 `model` must equal the collection's model exactly, as `list_collections` shows
 it (`name@revision`); the vectors must come from that model, with the pooling
 and normalisation its own endpoint uses, because a search embeds the question
 with the collection's own query model and compares it with these vectors. The
 whole file is checked before anything is written, and the reply names the
-first wrong line: a source that is empty, holds a control character, is repeated in the file or starts with
-`/` (that is a file under a root, which `index_path` owns, so an imported
-document is never read again, re-embedded or pruned by it); a chunk with no
+first wrong line: a description the kind refuses (a reference of another
+kind, an unknown metadata key, a version that is not one, overlapping days); a
+key repeated in the file; a chunk with no
 text; a vector of another length, with a value that is not finite, or whose L2
 norm is outside 0.98 to 1.02. A file holds at most 50,000 documents and is
 read like any input file, so `RAG_MAX_FILE_BYTES` limits its size.
 
 A document whose `sha256` (else the hash of its chunks' locations and texts)
-is unchanged is passed over; a changed one keeps the stored vector of every
+is unchanged is passed over, its description written anew when only that changed;
+a changed one keeps the stored vector of every
 chunk whose text and place did not change. `prune: true` with a `prefix` of at
 least 8 characters (never starting with `/`) also removes the collection's
 documents under it that the file does not hold, once the whole file is valid.
@@ -432,7 +566,7 @@ included; use it when the vectors were made again under the same model name
 (a fixed pipeline, for example), which would otherwise be passed over as
 unchanged. Search, `expand`, `similar` and `read_document` treat imported
 chunks as indexed ones, and `remove_source` removes an imported document by
-its source exactly as written: that source only, nothing under it.
+its key exactly as written: that key only, nothing under it.
 
 ### Keeping a collection in step with a notes server
 
@@ -454,7 +588,6 @@ file like this one:
       "prefix": "memory/",
       "recursive": false,
       "collection": "memory",
-      "source_root": "/data/notes/memory",
       "description": "The shared memory notes",
       "embedding_provider": "local"
     }
@@ -469,17 +602,14 @@ file like this one:
 | `reconcile_minutes` | How often every follow is compared with the notes server in full. Default 60. |
 | `layer`, `prefix` | Which notes: those in this layer whose path starts with `prefix`, which is empty for the whole layer or a folder that ends in `/`. |
 | `recursive` | Whether notes in folders below the prefix count. Default true, as for `index_path`. With false, `memory/a.md` is followed and `memory/old/b.md` is not. |
-| `collection` | Where they go. It is created when it is missing. |
-| `source_root` | An absolute folder name, one this follow owns. A note is stored under `source_root`, then `/`, then its path below the prefix: `memory/a.md` is `/data/notes/memory/a.md`. Every document in the collection under it that no note covers is removed, files that are not notes included, so give a folder nothing else writes to. |
+| `collection` | Where they go, a collection of kind `notes`. It is created when it is missing. A note is stored as `notes:<layer>/<path>`: `memory/a.md` of the layer `shared` is `notes:shared/memory/a.md`, with its version, type and name as metadata. Every document of the collection under the follow's layer and prefix that no note covers is removed. |
+| `source_root` | No longer used, and ignored: `health` says so until it is removed from the file. |
 | `description`, `embedding_provider` | What a collection that is missing is made with, as `create_collection` takes them. Optional. |
 
-The source is the string `index_path` gives for the same file, so a folder that
-mirrors the notes and this follower write one document, not two: give
-`source_root` as the folder's real path, with no links in it. Like a folder walk,
-the follower skips a note with a dot at the start of a name in its path
-(`memory/.draft.md`) and any file this server does not read. Two follows may not
-write to one collection under folders that contain one another, because each
-removes what its notes no longer cover.
+Like a folder walk, the follower skips a note with a dot at the start of a name
+in its path (`memory/.draft.md`) and any file this server does not read. Two
+follows may not write to one collection from one layer under prefixes that
+contain one another, because each removes what its notes no longer cover.
 
 Add the notes server's host to `MCP_EGRESS_ALLOW` when you set it, as for any
 host this server reaches; with it unset the host is not checked. A host that is
@@ -506,19 +636,21 @@ and carries on from where the feed is.
 
 **The full comparison.** On every connection, and every `reconcile_minutes`, each
 follow lists the notes it covers (without their text) and compares each note's
-sha256 with the document stored for its source. A note that is missing or
+sha256 and version with the document stored for it. A note that is missing or
 differs is read and indexed, and so is a note whose stored document was read
 another way than this server would read it now (another language or extraction
-version), though its text is the same. A stored document under `source_root`
-that no note covers is removed. Removing is the one step that loses anything, so it is
+version), though its text is the same; a note whose version alone moved has its
+description written anew, with nothing embedded, and one that is the same is
+confirmed. A stored document under the follow's prefix that no note covers is
+removed. Removing is the one step that loses anything, so it is
 refused, and says why, when:
 
 - the listing failed or did not reach its end;
-- the listing is empty while the collection holds documents under
-  `source_root` (a layer the token cannot read, a wrong prefix);
-- the documents to remove are more than half of those stored under
-  `source_root` and more than 10 (a `source_root` that is not the folder the
-  follow owns, a wrong prefix); `last_reconcile.refused_removal` says so;
+- the listing is empty while the collection holds documents under the
+  follow's prefix (a layer the token cannot read, a wrong prefix);
+- the documents to remove are more than half of those stored under the
+  prefix and more than 10 (a wrong prefix); `last_reconcile.refused_removal`
+  says so;
 
 and each document is asked about again just before it is removed, so a note
 written after the listing was read is never removed as an orphan.
@@ -542,11 +674,11 @@ entry with one element for each follow:
     "reconcile_minutes": 60,
     "follows": [
       {
-        "layer": "shared", "prefix": "memory/", "recursive": false, "collection": "memory", "source_root": "/data/notes/memory",
+        "layer": "shared", "prefix": "memory/", "recursive": false, "collection": "memory",
         "connected": true,
         "cursor": 1042,
         "last_event_at": "2026-01-01T09:00:00.120Z",
-        "last_indexed": { "source": "/data/notes/memory/a.md", "at": "2026-01-01T09:00:00.690Z", "lag_ms": 570 },
+        "last_indexed": { "source": "notes:shared/memory/a.md", "at": "2026-01-01T09:00:00.690Z", "lag_ms": 570 },
         "last_reconcile": { "at": "2026-01-01T08:00:00.000Z", "notes": 214, "indexed": 0, "unchanged": 214, "removed": 0, "failed": 0 }
       }
     ]
