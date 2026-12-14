@@ -1,4 +1,4 @@
-/** One Server-Sent Event, as a client reads it. */
+/** One Server-Sent Event, as a client reads it (the server side is serve/sse.ts). */
 export type SseEvent = { readonly id: string | undefined; readonly event: string; readonly data: string };
 
 /**

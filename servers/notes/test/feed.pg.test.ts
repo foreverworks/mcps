@@ -10,7 +10,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { McpServer, requestContext, serve, StreamableHTTPClientTransport, testClient, type Served } from "@foreverworks/mcp-kit";
+import { makeSseReader, McpServer, requestContext, serve, StreamableHTTPClientTransport, testClient, type Served, type SseEvent } from "@foreverworks/mcp-kit";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
@@ -22,7 +22,6 @@ import type { NotesConfig } from "../src/domain/config.js";
 import { asAppError } from "../src/domain/errors.js";
 import type { NoteEvent } from "../src/domain/events.js";
 import { deriveNote } from "../src/domain/note.js";
-import { makeSseReader, type SseEvent } from "../src/cli/sse.js";
 import { readCursor } from "../src/cli/state.js";
 import { watch, type WatchEnv, type WatchOptions } from "../src/cli/watch.js";
 import { makeListener, makePool, poolConfigOf } from "../src/infra/database.js";

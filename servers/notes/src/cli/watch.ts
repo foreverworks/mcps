@@ -1,5 +1,6 @@
+import { makeSseReader } from "@foreverworks/mcp-kit";
+
 import { makeBatcher, type Timers } from "./batch.js";
-import { makeSseReader } from "./sse.js";
 import { markNeedsReread, readSaved, writeCursor } from "./state.js";
 
 export type WatchOptions = {
