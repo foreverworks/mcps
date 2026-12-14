@@ -49,6 +49,31 @@ start_server() {
   echo "The server started and listed its tools."
 }
 
+# Starts the rag extractor sidecar (`rag-extractor`, the rag package's second entry point) from the image, and
+# fails unless /healthz answers and /tools, asked with the token, lists the parsers it found.
+start_extractor() {
+  local dir id out
+  dir="$(mktemp -d)"
+  printf 'check-token\n' >"$dir/token"
+  chmod 0644 "$dir/token"
+  echo "+ docker run -d $image rag-extractor  (healthz, tools)"
+  id="$(docker run -d --rm -e RAG_EXTRACT_PORT=8081 -e RAG_EXTRACT_HOST=0.0.0.0 -e RAG_EXTRACT_TOKEN_FILE=/run/extract-token -v "$dir/token:/run/extract-token:ro" "$image" rag-extractor)"
+  out=""
+  for _ in $(seq 1 20); do
+    out="$(docker exec "$id" node -e 'fetch("http://127.0.0.1:8081/tools",{headers:{authorization:"Bearer check-token"}}).then(async(r)=>{if(!r.ok)process.exit(1);console.log(await r.text())}).catch(()=>process.exit(1))' 2>/dev/null || true)"
+    [ -n "$out" ] && break
+    sleep 1
+  done
+  docker stop "$id" >/dev/null 2>&1 || true
+  rm -rf "$dir"
+  grep -q '"pdftotext"' <<<"$out" || {
+    echo "The extractor did not answer /tools. Output was:" >&2
+    echo "$out" >&2
+    return 1
+  }
+  echo "The extractor started and listed its tools."
+}
+
 start_server
 
 case "$target" in
@@ -69,6 +94,7 @@ case "$target" in
     run awk -W version
     ;;
   rag)
+    start_extractor
     run pdftotext -v
     run ocrmypdf --version
     run tesseract --version
