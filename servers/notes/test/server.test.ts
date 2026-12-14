@@ -11,6 +11,8 @@ import { checkPolicy, connectInMemory, guard, idempotentWrites, McpServer, reque
 import { describe, expect, it } from "vitest";
 
 import type { Deps } from "../src/app/ports.js";
+import { indexEntries } from "../src/app/usecases/indexes.js";
+import { putNote } from "../src/app/usecases/notes.js";
 import type { NotesConfig } from "../src/domain/config.js";
 import { buildDeps } from "../src/composition.js";
 import { loadConfig } from "../src/infra/config.js";
@@ -19,7 +21,7 @@ import { registerAll } from "../src/mcp/register.js";
 import { memoryStore } from "./memoryStore.js";
 
 const CONFIG: NotesConfig = {
-  layers: { shared: { links: "report" }, "box-a": { links: "report" }, tidy: { links: "strict" } },
+  layers: { shared: { links: "report", indexes: ["index.md", "hubs/*.md"] }, "box-a": { links: "report", indexes: [] }, tidy: { links: "strict", indexes: [] } },
   clients: {
     laptop: { shared: "write", "box-a": "write", tidy: "write" },
     indexer: { shared: "read" },
@@ -51,7 +53,7 @@ describe("the tool surface", () => {
     const { tools } = await mcp.listTools();
     await expect(`${JSON.stringify(tools, null, 2)}\n`).toMatchFileSnapshot("./tools.snapshot.json");
     expect(() => checkPolicy("notes", (s) => registerAll(s, buildDeps({})), POLICY)).not.toThrow();
-    expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual(["export", "get", "history", "list", "search"]);
+    expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual(["export", "get", "history", "index", "list", "search"]);
     expect(idempotentWrites(POLICY)).toEqual(["import"]);
   });
 
@@ -81,7 +83,17 @@ describe("the config file", () => {
 
   it("reads layers, rights and the limit, with the defaults", async () => {
     const config = await loadConfig(await write(JSON.stringify({ layers: { shared: { links: "strict" }, "box-a": {} }, clients: { "box-a": { shared: "write" } } })));
-    expect(config).toEqual({ layers: { shared: { links: "strict" }, "box-a": { links: "report" } }, clients: { "box-a": { shared: "write" } }, maxNoteBytes: 2 * 1024 * 1024 });
+    expect(config).toEqual({ layers: { shared: { links: "strict", indexes: [] }, "box-a": { links: "report", indexes: [] } }, clients: { "box-a": { shared: "write" } }, maxNoteBytes: 2 * 1024 * 1024 });
+  });
+
+  it("reads a layer's index patterns, and refuses one that is not a pattern, naming it", async () => {
+    const config = await loadConfig(await write(JSON.stringify({ layers: { shared: { indexes: ["index.md", "hubs/**/*.md"] } } })));
+    expect(config.layers["shared"]).toEqual({ links: "report", indexes: ["index.md", "hubs/**/*.md"] });
+    for (const bad of ["", "/index.md", "a//b.md", "../x.md", "a\\b.md", "x/**y.md", "[ab].md", "dir/"]) {
+      expect(JSON.stringify(await failure(loadConfig(await write(JSON.stringify({ layers: { shared: { indexes: [bad] } } })))))).toContain("NOTES_CONFIG");
+    }
+    expect(JSON.stringify(await failure(loadConfig(await write(JSON.stringify({ layers: { shared: { indexes: "index.md" } } })))))).toContain("NOTES_CONFIG");
+    expect(JSON.stringify(await failure(loadConfig(await write(JSON.stringify({ layers: { shared: { index: ["a.md"] } } })))))).toContain("NOTES_CONFIG");
   });
 
   it("refuses a client that names a layer the file does not define, and says which", async () => {
@@ -411,5 +423,116 @@ describe("search and list", () => {
     const s = await connected();
     expect((await s.call("history", { layer: "shared", path: "no.md" })).error.kind).toBe("not_found");
     expect((await s.call("get", { layer: "shared", path: "no.md" })).error.kind).toBe("not_found");
+  });
+});
+
+describe("index notes", () => {
+  const HUB = ["# Hub", "", "## Guides", "- [Install](../guides/install.md): how to install", "- [Run](../guides/run.md) - how to run", "", "## Reference", "- [Config](../guides/config.md)"].join("\n");
+  const entriesOf = async (s: Awaited<ReturnType<typeof connected>>, args: Record<string, unknown> = {}) => (await s.call("index", { layer: "shared", ...args })).entries as { index_path: string; section: string; position: number; title: string; target: string; hook: string | null }[];
+  const brief = (entries: { index_path: string; section: string; position: number; target: string }[]) => entries.map((e) => [e.index_path, e.section, e.position, e.target]);
+
+  it("keeps the lines of a note that a pattern names, and none of any other note", async () => {
+    const s = await connected();
+    await s.call("put", put("hubs/main.md", HUB));
+    await s.call("put", put("other/list.md", HUB));
+    expect(brief(await entriesOf(s))).toEqual([
+      ["hubs/main.md", "Guides", 1, "guides/install.md"],
+      ["hubs/main.md", "Guides", 2, "guides/run.md"],
+      ["hubs/main.md", "Reference", 3, "guides/config.md"],
+    ]);
+    expect((await entriesOf(s))[0]).toMatchObject({ title: "Install", hook: "how to install" });
+    expect(await s.call("index", { layer: "box-a" })).toMatchObject({ entries: [], has_more: false });
+  });
+
+  it("follows every write of the index note: an edit, an identical put, an archive and a put that brings it back", async () => {
+    const s = await connected();
+    await s.call("put", put("index.md", "- [A](a.md)\n- [B](b.md)"));
+    expect(await entriesOf(s)).toHaveLength(2);
+    await s.call("put", put("index.md", "- [A](a.md)\n- [B](b.md)", 1));
+    expect(await entriesOf(s)).toHaveLength(2);
+    await s.call("put", put("index.md", "## New\n- [C](c.md): hook", 1));
+    expect(brief(await entriesOf(s))).toEqual([["index.md", "New", 1, "c.md"]]);
+    await s.call("archive", { layer: "shared", path: "index.md", base_version: 2 });
+    expect(await entriesOf(s)).toEqual([]);
+    await s.call("put", put("index.md", "## New\n- [C](c.md): hook", 3));
+    expect(brief(await entriesOf(s))).toEqual([["index.md", "New", 1, "c.md"]]);
+  });
+
+  it("moves the entries with a rename and reads them against the new folder; out of the patterns they go", async () => {
+    const s = await connected();
+    await s.call("put", put("hubs/a.md", "- [X](x.md)"));
+    await s.call("rename", { layer: "shared", path: "hubs/a.md", new_path: "hubs/b.md", base_version: 1 });
+    expect(brief(await entriesOf(s))).toEqual([["hubs/b.md", "", 1, "hubs/x.md"]]);
+    await s.call("rename", { layer: "shared", path: "hubs/b.md", new_path: "elsewhere/b.md", base_version: 1 });
+    expect(await entriesOf(s)).toEqual([]);
+  });
+
+  it("finds every line that points at a note: none, one or two; a renamed target is not rewritten in the index", async () => {
+    const s = await connected();
+    await s.call("put", put("index.md", "## A\n- [One](n/one.md)\n## B\n- [One again](n/one.md): hook\n- [Two](n/two.md)"));
+    await s.call("put", put("hubs/side.md", "- [Elsewhere](../n/one.md)"));
+    expect(brief(await entriesOf(s, { target: "n/one.md" }))).toEqual([["hubs/side.md", "", 1, "n/one.md"], ["index.md", "A", 1, "n/one.md"], ["index.md", "B", 2, "n/one.md"]]);
+    expect(await entriesOf(s, { target: "n/three.md" })).toEqual([]);
+    await s.call("put", put("n/two.md", "text"));
+    await s.call("rename", { layer: "shared", path: "n/two.md", new_path: "n/moved.md", base_version: 1 });
+    expect(await entriesOf(s, { target: "n/two.md" })).toHaveLength(1);
+    expect(await entriesOf(s, { target: "n/moved.md" })).toEqual([]);
+  });
+
+  it("narrows by index note and by section, and pages with a limit", async () => {
+    const s = await connected();
+    await s.call("put", put("index.md", "- [Top](t.md)\n## A\n- [One](1.md)\n- [Two](2.md)\n## B\n- [Three](3.md)"));
+    await s.call("put", put("hubs/h.md", "- [Four](4.md)"));
+    expect((await entriesOf(s, { index_path: "hubs/h.md" })).map((e) => e.title)).toEqual(["Four"]);
+    expect((await entriesOf(s, { section: "A" })).map((e) => e.title)).toEqual(["One", "Two"]);
+    expect((await entriesOf(s, { section: "" })).map((e) => e.title)).toEqual(["Four", "Top"]);
+    const page = await s.call("index", { layer: "shared", limit: 2 });
+    expect(page).toMatchObject({ has_more: true });
+    expect(page.entries.map((e: { title: string }) => e.title)).toEqual(["Four", "Top"]);
+  });
+
+  it("is filled by an import and emptied when the import archives the note", async () => {
+    const s = await connected();
+    expect(await s.call("import", { layer: "shared", files: [{ path: "index.md", content: "- [A](a.md)" }, { path: "hubs/h.md", content: "- [B](b.md)" }] })).toMatchObject({ created: 2 });
+    expect(brief(await entriesOf(s))).toEqual([["hubs/h.md", "", 1, "hubs/b.md"], ["index.md", "", 1, "a.md"]]);
+    expect(await s.call("import", { layer: "shared", files: [{ path: "index.md", content: "- [A](a.md)\n- [C](c.md)" }, { path: "hubs/h.md", content: "- [B](b.md)" }] })).toMatchObject({ updated: 1, unchanged: 1 });
+    expect(await entriesOf(s, { index_path: "index.md" })).toHaveLength(2);
+    await s.call("import", { layer: "shared", files: [{ path: "index.md", content: "- [A](a.md)\n- [C](c.md)" }], complete_prefix: "" });
+    expect(brief(await entriesOf(s))).toEqual([["index.md", "", 1, "a.md"], ["index.md", "", 2, "c.md"]]);
+  });
+
+  it("is a read tool: a reader gets the entries, a client with no right to the layer is refused, a bad path is input", async () => {
+    const s = await connected();
+    await s.call("put", put("index.md", "- [A](a.md)"));
+    s.as("indexer");
+    expect(await entriesOf(s)).toHaveLength(1);
+    expect((await s.call("index", { layer: "box-a" })).error).toMatchObject({ kind: "forbidden" });
+    s.as("stranger");
+    expect((await s.call("index", { layer: "shared" })).error).toMatchObject({ kind: "forbidden" });
+    s.as("laptop");
+    expect((await s.call("index", { layer: "shared", target: "a.txt" })).error).toMatchObject({ kind: "input" });
+    expect((await s.call("index", { layer: "shared", index_path: "/x.md" })).error).toMatchObject({ kind: "input" });
+  });
+
+  it("brings the entries in step with the config the first time they are read after it changed", async () => {
+    const store = memoryStore();
+    const base: NotesConfig = { layers: { shared: { links: "report", indexes: [] } }, clients: { laptop: { shared: "write" } }, maxNoteBytes: 1024 * 1024 };
+    const using = (indexes: readonly string[]): Deps => ({ config: async () => ({ ...base, layers: { shared: { links: "report", indexes } } }), store, client: () => "laptop", now: () => new Date(0) });
+    const before = using([]);
+    await putNote(before, { layer: "shared", path: "index.md", content: "- [A](a.md)", baseVersion: 0 });
+    await putNote(before, { layer: "shared", path: "list.md", content: "- [B](b.md)", baseVersion: 0 });
+    expect((await indexEntries(before, { layer: "shared" })).entries).toEqual([]);
+
+    const now = using(["index.md", "list.md"]);
+    expect((await indexEntries(now, { layer: "shared" })).entries.map((e) => e.index_path)).toEqual(["index.md", "list.md"]);
+
+    const narrower = using(["list.md"]);
+    expect((await indexEntries(narrower, { layer: "shared" })).entries.map((e) => e.index_path)).toEqual(["list.md"]);
+  });
+
+  it("leaves no entries behind when the write is refused", async () => {
+    const s = await connected({ config: { ...CONFIG, layers: { ...CONFIG.layers, tidy: { links: "strict", indexes: ["index.md"] } } } });
+    expect((await s.call("put", put("index.md", "- [A](a.md) [[nowhere]]", 0, "tidy"))).error).toMatchObject({ kind: "unresolved_links" });
+    expect((await s.call("index", { layer: "tidy" })).entries).toEqual([]);
   });
 });

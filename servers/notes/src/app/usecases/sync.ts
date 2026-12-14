@@ -65,7 +65,7 @@ export const importFiles = async (
   const total = a.files.reduce((sum, f) => sum + (typeof f.content === "string" ? byteLength(f.content) : 0), 0);
   if (total > IMPORT_BUDGET_BYTES) return fail(tooLarge(`the files hold ${total} bytes; one import takes at most ${IMPORT_BUDGET_BYTES}: send them in several calls`, IMPORT_BUDGET_BYTES));
   const links: LinkMode = who.config.layers[a.layer]?.links ?? "report";
-  const ctx: WriteContext = { layer: a.layer, links, by: who.client, at: deps.now(), maxBytes: who.config.maxNoteBytes };
+  const ctx: WriteContext = { layer: a.layer, links, by: who.client, at: deps.now(), maxBytes: who.config.maxNoteBytes, indexes: who.config.layers[a.layer]?.indexes ?? [] };
   const { accepted, refused } = classifyFiles(a.files, ctx.maxBytes);
   const refusedAll: Refusal[] = [...refused];
   const counts: Counts = { created: 0, updated: 0, unchanged: 0, archived: 0 };

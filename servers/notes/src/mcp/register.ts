@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { Deps } from "../app/ports.js";
 import { archiveNote, getNote, listNotes, noteHistory, putNote, renameNote, searchNotes, MAX_LIST } from "../app/usecases/notes.js";
+import { indexEntries, MAX_INDEX } from "../app/usecases/indexes.js";
 import { exportLayer, importFiles, MAX_EXPORT } from "../app/usecases/sync.js";
 import { MAX_PATH } from "../domain/path.js";
 import { handled } from "./envelope.js";
@@ -69,6 +70,28 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       },
     },
     handled((a) => searchNotes(deps, { query: a.query, ...(a.layer === undefined ? {} : { layer: a.layer }), ...(a.type === undefined ? {} : { type: a.type }), ...(a.limit === undefined ? {} : { limit: a.limit }) })),
+  );
+
+  server.registerTool(
+    "index",
+    {
+      title: "Entries of index notes",
+      description:
+        "The lines of a layer's index notes (notes that list other notes, named by the layer's indexes setting) as a table, kept in step with the text on every write: " +
+        "for each list item with a link to a .md note, its index_path, section (the nearest ## heading above it, or empty), position in that index note (from 1), " +
+        "title (the link text), target (the note's path in the layer, resolved against the index note's folder), href (the link as written), hook (the text after the link, " +
+        "without a leading : or dash; null when none) and line (the whole line as written). Narrow by index_path, section or target. With only target: every line, in any index note, " +
+        "that points at that note; none means no index lists it, two or more mean it is listed twice. A note that is renamed is not rewritten in the index text, so its old target " +
+        `stays until the index note is edited. Returns at most ${MAX_INDEX} entries and has_more.`,
+      inputSchema: {
+        layer,
+        index_path: path.optional().describe("Only the entries of this index note."),
+        target: path.optional().describe("Only the entries that point at this note (its path in the layer)."),
+        section: z.string().optional().describe("Only the entries under this ## heading, by its text; an empty string means before the first ## heading."),
+        limit: z.number().int().min(1).max(MAX_INDEX).optional().describe("How many entries at most. Default 500."),
+      },
+    },
+    handled((a) => indexEntries(deps, { layer: a.layer, ...(a.index_path === undefined ? {} : { indexPath: a.index_path }), ...(a.target === undefined ? {} : { target: a.target }), ...(a.section === undefined ? {} : { section: a.section }), ...(a.limit === undefined ? {} : { limit: a.limit }) })),
   );
 
   server.registerTool(

@@ -1,5 +1,6 @@
 import type { NotesConfig } from "../domain/config.js";
 import type { Candidate, Resolution } from "../domain/links.js";
+import type { IndexEntry } from "../domain/indexing.js";
 import type { Derived, NoteRecord } from "../domain/note.js";
 
 /** Why a version exists. */
@@ -18,6 +19,8 @@ export type Change = {
   readonly at: Date;
   /** The links of the new version, resolved; none for an archived note. */
   readonly links: readonly Resolution[];
+  /** The index entries of the new version: those of an index note, none for any other note and for an archived one. They replace what the path had. */
+  readonly indexEntries: readonly IndexEntry[];
 };
 
 /**
@@ -34,6 +37,8 @@ export type WriteTx = {
   readonly save: (change: Change) => Promise<NoteRecord>;
   /** Settles again where the links with these texts point, after a note appeared, went or changed its name. */
   readonly reresolve: (layer: string, texts: readonly string[]) => Promise<void>;
+  /** Replaces the index entries kept for an index note, without a new version of the note. */
+  readonly setIndexEntries: (layer: string, path: string, entries: readonly IndexEntry[]) => Promise<void>;
 };
 
 export type ListQuery = {
@@ -97,6 +102,17 @@ export type Exported = {
   readonly seq: number;
 };
 
+export type IndexQuery = {
+  readonly layer: string;
+  readonly indexPath: string | undefined;
+  readonly target: string | undefined;
+  readonly section: string | undefined;
+  readonly limit: number;
+};
+
+/** An index entry with the index note it belongs to. */
+export type IndexRow = IndexEntry & { readonly indexPath: string };
+
 export type Store = {
   readonly get: (layer: string, path: string) => Promise<NoteRecord | undefined>;
   readonly list: (query: ListQuery) => Promise<{ readonly items: readonly ListItem[]; readonly hasMore: boolean }>;
@@ -109,6 +125,10 @@ export type Store = {
   readonly livePaths: (layer: string, prefix: string) => Promise<readonly string[]>;
   /** For each of these notes, the link texts that name nothing; notes with none are left out. */
   readonly unresolved: (layer: string, paths: readonly string[]) => Promise<ReadonlyMap<string, readonly string[]>>;
+  /** Entries of a layer's index notes, in the order of the index notes' paths and of the entries in each. */
+  readonly index: (query: IndexQuery) => Promise<{ readonly entries: readonly IndexRow[]; readonly hasMore: boolean }>;
+  /** The paths of the notes that have index entries in a layer. */
+  readonly indexedPaths: (layer: string) => Promise<readonly string[]>;
   readonly transaction: <T>(work: (tx: WriteTx) => Promise<T>) => Promise<T>;
 };
 

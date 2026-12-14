@@ -3,12 +3,18 @@ import { z } from "zod";
 
 import { DEFAULT_MAX_NOTE_BYTES, type NotesConfig } from "../domain/config.js";
 import { configError, fail } from "../domain/errors.js";
+import { globProblem } from "../domain/glob.js";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u;
 const VARIABLE = "NOTES_CONFIG";
 
+const glob = z.string().superRefine((value, ctx) => {
+  const problem = globProblem(value);
+  if (problem !== undefined) ctx.addIssue({ code: "custom", message: `"${value}": ${problem}` });
+});
+
 const file = z.strictObject({
-  layers: z.record(z.string().regex(NAME, "a layer name is letters, digits, . _ - (at most 63)"), z.strictObject({ links: z.enum(["report", "strict"]).default("report") })),
+  layers: z.record(z.string().regex(NAME, "a layer name is letters, digits, . _ - (at most 63)"), z.strictObject({ links: z.enum(["report", "strict"]).default("report"), indexes: z.array(glob).max(100).default([]) })),
   clients: z.record(z.string().min(1), z.record(z.string(), z.enum(["none", "read", "write"]))).default({}),
   maxNoteBytes: z.number().int().positive().default(DEFAULT_MAX_NOTE_BYTES),
 });

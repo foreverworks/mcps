@@ -12,6 +12,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import type { Deps } from "../src/app/ports.js";
+import { indexEntries } from "../src/app/usecases/indexes.js";
 import { archiveNote, getNote, listNotes, noteHistory, putNote, renameNote, searchNotes } from "../src/app/usecases/notes.js";
 import { exportLayer, importFiles } from "../src/app/usecases/sync.js";
 import type { NotesConfig } from "../src/domain/config.js";
@@ -30,8 +31,8 @@ declare module "vitest" {
 const adminUrl = inject("notesTestDatabaseUrl");
 
 const CONFIG: NotesConfig = {
-  layers: { shared: { links: "report" }, strict: { links: "strict" } },
-  clients: { laptop: { shared: "write", strict: "write" }, indexer: { shared: "read" } },
+  layers: { shared: { links: "report", indexes: [] }, strict: { links: "strict", indexes: [] }, wiki: { links: "report", indexes: ["index.md", "hubs/*.md"] } },
+  clients: { laptop: { shared: "write", strict: "write", wiki: "write" }, indexer: { shared: "read", wiki: "read" } },
   maxNoteBytes: 4 * 1024 * 1024,
 };
 
@@ -324,5 +325,136 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
       expect(versions.map((v) => [v.version, v.content, v.archived, v.op, v.updatedBy])).toEqual([[3, "two", true, "archive", "laptop"], [2, "two", false, "update", "laptop"], [1, "one", false, "create", "laptop"]]);
       expect(versions[2]?.sha256).toBe(sha("one"));
     });
+  });
+  describe("index entries", () => {
+    const rows = () => sql<{ index_path: string; section: string; position: number; title: string; target: string; href: string; hook: string | null }>("SELECT index_path, section, position, title, target, href, hook FROM index_entries WHERE layer = 'wiki' ORDER BY index_path COLLATE \"C\", position");
+    const HUB = "---\nname: Hub\n---\n# Hub\n\n## Guides\n- [Install](../guides/install.md): how to install\n- [Run](../guides/run.md) - how to run\n\n## Reference\n- [Config](../guides/config.md)\n";
+
+    it("are written with the note, replaced by its next version, and gone with an archive", async () => {
+      await putNote(deps, { layer: "wiki", path: "hubs/main.md", content: HUB, baseVersion: 0 });
+      await putNote(deps, { layer: "wiki", path: "guides/plain.md", content: HUB, baseVersion: 0 });
+      expect(await rows()).toEqual([
+        { index_path: "hubs/main.md", section: "Guides", position: 1, title: "Install", target: "guides/install.md", href: "../guides/install.md", hook: "how to install" },
+        { index_path: "hubs/main.md", section: "Guides", position: 2, title: "Run", target: "guides/run.md", href: "../guides/run.md", hook: "how to run" },
+        { index_path: "hubs/main.md", section: "Reference", position: 3, title: "Config", target: "guides/config.md", href: "../guides/config.md", hook: null },
+      ]);
+      await putNote(deps, { layer: "wiki", path: "hubs/main.md", content: "## Only\n- [One](one.md): a\n", baseVersion: 1 });
+      expect(await rows()).toMatchObject([{ section: "Only", target: "hubs/one.md", position: 1 }]);
+      await archiveNote(deps, { layer: "wiki", path: "hubs/main.md", baseVersion: 2 });
+      expect(await rows()).toEqual([]);
+      await putNote(deps, { layer: "wiki", path: "hubs/main.md", content: "- [Back](back.md)\n", baseVersion: 3 });
+      expect(await rows()).toMatchObject([{ title: "Back", target: "hubs/back.md" }]);
+    });
+
+    it("move with a rename, and a renamed target is not rewritten", async () => {
+      await renameNote(deps, { layer: "wiki", path: "hubs/main.md", newPath: "index.md", baseVersion: 4 });
+      expect(await rows()).toMatchObject([{ index_path: "index.md", target: "back.md" }]);
+      await putNote(deps, { layer: "wiki", path: "back.md", content: "x", baseVersion: 0 });
+      await renameNote(deps, { layer: "wiki", path: "back.md", newPath: "moved.md", baseVersion: 1 });
+      expect(await rows()).toMatchObject([{ index_path: "index.md", target: "back.md" }]);
+    });
+
+    it("answer the index tool: by index note, section and target, with a page limit, to a reader and not to a stranger", async () => {
+      await importFiles(deps, {
+        layer: "wiki",
+        files: [
+          { path: "hubs/a.md", content: "## S\n- [X](x.md)\n- [Y](y.md)\n" },
+          { path: "hubs/B.md", content: "- [X again](../x.md)\n" },
+          { path: "hubs/sub/c.md", content: "- [Not an index](z.md)\n" },
+        ],
+      });
+      const all = await indexEntries(deps, { layer: "wiki" });
+      expect(all.entries.map((e) => [e.index_path, e.title])).toEqual([["hubs/B.md", "X again"], ["hubs/a.md", "X"], ["hubs/a.md", "Y"], ["index.md", "Back"]]);
+      expect(all).toMatchObject({ layer: "wiki", has_more: false });
+      expect((await indexEntries(deps, { layer: "wiki", target: "x.md" })).entries.map((e) => e.index_path)).toEqual(["hubs/B.md"]);
+      expect((await indexEntries(deps, { layer: "wiki", target: "hubs/x.md" })).entries.map((e) => e.title)).toEqual(["X"]);
+      expect((await indexEntries(deps, { layer: "wiki", target: "nowhere.md" })).entries).toEqual([]);
+      expect((await indexEntries(deps, { layer: "wiki", section: "S" })).entries.map((e) => e.title)).toEqual(["X", "Y"]);
+      expect((await indexEntries(deps, { layer: "wiki", indexPath: "hubs/a.md", limit: 1 }))).toMatchObject({ has_more: true, entries: [{ title: "X" }] });
+      expect((await indexEntries(as("indexer"), { layer: "wiki", indexPath: "index.md" })).entries).toHaveLength(1);
+      expect(await refusal(indexEntries(as("stranger"), { layer: "wiki" }))).toMatchObject({ kind: "forbidden" });
+    });
+
+    it("go with an import that archives their note, and a refused import leaves what was there", async () => {
+      await importFiles(deps, { layer: "wiki", files: [{ path: "hubs/a.md", content: "## S\n- [X](x.md)\n- [Y](y.md)\n" }], completePrefix: "hubs/" });
+      expect((await rows()).map((r) => r.index_path)).toEqual(["hubs/a.md", "hubs/a.md", "index.md"]);
+      await importFiles(deps, { layer: "wiki", files: [], deleted: ["hubs/a.md"] });
+      expect((await rows()).map((r) => r.index_path)).toEqual(["index.md"]);
+      const failing = store.transaction(async (tx) => {
+        await tx.setIndexEntries("wiki", "index.md", []);
+        throw new Error("abandoned");
+      });
+      await expect(failing).rejects.toBeDefined();
+      expect(await rows()).toHaveLength(1);
+    });
+
+    it("are rebuilt on the first read after the config named other index notes, from the notes as they are", async () => {
+      await sql("DELETE FROM index_entries WHERE layer = 'wiki'");
+      expect(await rows()).toEqual([]);
+      expect((await indexEntries({ ...deps }, { layer: "wiki" })).entries.map((e) => e.index_path)).toEqual(["index.md"]);
+      await putNote(deps, { layer: "wiki", path: "elsewhere.md", content: "- [E](e.md)\n", baseVersion: 0 });
+      const widened: Deps = { ...deps, config: async () => ({ ...CONFIG, layers: { ...CONFIG.layers, wiki: { links: "report", indexes: ["index.md", "elsewhere.md"] } } }) };
+      expect((await indexEntries(widened, { layer: "wiki" })).entries.map((e) => e.index_path)).toEqual(["elsewhere.md", "index.md"]);
+      const narrowed: Deps = { ...deps, config: async () => ({ ...CONFIG, layers: { ...CONFIG.layers, wiki: { links: "report", indexes: ["elsewhere.md"] } } }) };
+      expect((await indexEntries(narrowed, { layer: "wiki" })).entries.map((e) => e.index_path)).toEqual(["elsewhere.md"]);
+    });
+  });
+
+  describe("the migration of the earlier index_entries table", () => {
+    const old = `notes_test_${randomBytes(6).toString("hex")}`;
+    const oldUrl = (() => {
+      if (adminUrl === "") return "";
+      const u = new URL(adminUrl);
+      u.pathname = `/${old}`;
+      return u.href;
+    })();
+
+    it("adds the columns, drops a row it cannot place, keeps the table, and runs again without a change", async () => {
+      const admin = new pg.Pool(poolConfigOf(adminUrl, undefined));
+      try {
+        await admin.query(`CREATE DATABASE ${old}`);
+      } finally {
+        await admin.end();
+      }
+      const oldPool = makePool({ NOTES_DATABASE_URL: oldUrl });
+      try {
+        const db = await oldPool();
+        await db.query(`CREATE TABLE index_entries (id bigserial PRIMARY KEY, layer text NOT NULL, section text NOT NULL, position integer NOT NULL, title text NOT NULL, target text NOT NULL, hook text)`);
+        await db.query("CREATE INDEX index_entries_layer_idx ON index_entries (layer, section, position)");
+        await db.query("INSERT INTO index_entries (layer, section, position, title, target) VALUES ('a', 's', 1, 't', 'x.md')");
+        for (let run = 0; run < 3; run += 1) {
+          const migrated = makeStore(oldPool);
+          // The row the old table held is gone on the first run; the one written after it survives the next runs.
+          expect((await migrated.index({ layer: "a", indexPath: undefined, target: undefined, section: undefined, limit: 10 })).entries).toHaveLength(run === 0 ? 0 : 1);
+          const columns = await db.query<{ column_name: string; is_nullable: string }>("SELECT column_name, is_nullable FROM information_schema.columns WHERE table_name = 'index_entries' ORDER BY column_name");
+          expect(columns.rows).toEqual([
+            { column_name: "hook", is_nullable: "YES" },
+            { column_name: "href", is_nullable: "NO" },
+            { column_name: "id", is_nullable: "NO" },
+            { column_name: "index_path", is_nullable: "NO" },
+            { column_name: "layer", is_nullable: "NO" },
+            { column_name: "line", is_nullable: "NO" },
+            { column_name: "position", is_nullable: "NO" },
+            { column_name: "section", is_nullable: "NO" },
+            { column_name: "target", is_nullable: "NO" },
+            { column_name: "title", is_nullable: "NO" },
+          ]);
+          if (run === 0) {
+            await migrated.transaction((tx) => tx.setIndexEntries("a", "i.md", [{ section: "", position: 1, title: "T", target: "t.md", href: "t.md", hook: null, line: "- [T](t.md)" }]));
+          }
+        }
+        expect((await makeStore(oldPool).index({ layer: "a", indexPath: undefined, target: undefined, section: undefined, limit: 10 })).entries).toHaveLength(1);
+        const indexes = await db.query<{ indexname: string }>("SELECT indexname FROM pg_indexes WHERE tablename = 'index_entries' ORDER BY indexname");
+        expect(indexes.rows.map((r) => r.indexname)).toEqual(["index_entries_path_idx", "index_entries_pkey", "index_entries_target_idx"]);
+      } finally {
+        await (await oldPool().catch(() => undefined))?.end();
+        const cleanup = new pg.Pool(poolConfigOf(adminUrl, undefined));
+        try {
+          await cleanup.query(`DROP DATABASE IF EXISTS ${old} WITH (FORCE)`);
+        } finally {
+          await cleanup.end();
+        }
+      }
+    }, 60_000);
   });
 });

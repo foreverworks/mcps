@@ -17,6 +17,7 @@ const writeContext = (deps: Deps, who: Caller, layer: string): WriteContext => (
   by: who.client,
   at: deps.now(),
   maxBytes: who.config.maxNoteBytes,
+  indexes: who.config.layers[layer]?.indexes ?? [],
 });
 
 const unresolvedNow = (note: NoteRecord): readonly string[] => note.links.filter((l) => l.resolved === null).map((l) => l.target);

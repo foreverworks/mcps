@@ -1,4 +1,5 @@
-import type { Change, Hit, ListItem, Store, Version, WriteTx } from "../src/app/ports.js";
+import type { Change, Hit, IndexRow, ListItem, Store, Version, WriteTx } from "../src/app/ports.js";
+import type { IndexEntry } from "../src/domain/indexing.js";
 import { resolveLink, type Candidate } from "../src/domain/links.js";
 import { withinBudget } from "../src/domain/budget.js";
 import type { NoteRecord } from "../src/domain/note.js";
@@ -7,6 +8,7 @@ import type { NoteRecord } from "../src/domain/note.js";
 export const memoryStore = (): Store & { readonly notes: () => readonly NoteRecord[] } => {
   let notes = new Map<string, NoteRecord>();
   let versions = new Map<string, Version[]>();
+  let entries = new Map<string, readonly IndexEntry[]>();
   let seq = 0;
   const key = (layer: string, path: string): string => `${layer}\u0000${path}`;
   const stemOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/u, "");
@@ -15,6 +17,11 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
     live(layer)
       .filter((n) => texts.includes(stemOf(n.path)) || (n.name !== null && texts.includes(n.name)))
       .map((n) => ({ path: n.path, name: n.name, stem: stemOf(n.path) }));
+
+  const setEntries = (layer: string, path: string, list: readonly IndexEntry[]): void => {
+    if (list.length === 0) entries.delete(key(layer, path));
+    else entries.set(key(layer, path), list);
+  };
 
   const tx = (): WriteTx => ({
     current: async (layer, path) => notes.get(key(layer, path)),
@@ -44,8 +51,10 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
       const history = versions.get(key(c.layer, c.path)) ?? [];
       history.push({ version: c.version, content: c.content, sha256: c.derived.sha256, archived: c.archived, op: c.op, updatedAt: note.updatedAt, updatedBy: c.by });
       versions.set(key(c.layer, c.path), history);
+      setEntries(c.layer, c.path, c.indexEntries);
       return note;
     },
+    setIndexEntries: async (layer, path, list) => setEntries(layer, path, list),
     reresolve: async (layer, texts) => {
       const candidates = candidatesIn(layer, texts);
       for (const n of [...notes.values()].filter((x) => x.layer === layer)) {
@@ -107,13 +116,24 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
           return open.length === 0 ? [] : [[p, open] as const];
         }),
       ),
+    index: async (q) => {
+      const rows: IndexRow[] = [...entries]
+        .map(([k, list]) => ({ k, list }))
+        .filter(({ k }) => k.startsWith(`${q.layer}\u0000`))
+        .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
+        .flatMap(({ k, list }) => list.map((e) => ({ ...e, indexPath: k.slice(k.indexOf("\u0000") + 1) })))
+        .filter((e) => (q.indexPath === undefined || e.indexPath === q.indexPath) && (q.target === undefined || e.target === q.target) && (q.section === undefined || e.section === q.section));
+      return { entries: rows.slice(0, q.limit), hasMore: rows.length > q.limit };
+    },
+    indexedPaths: async (layer) => [...entries.keys()].filter((k) => k.startsWith(`${layer}\u0000`)).map((k) => k.slice(k.indexOf("\u0000") + 1)).sort(),
     transaction: async (work) => {
-      const saved = { notes: new Map(notes), versions: new Map([...versions].map(([k, v]) => [k, [...v]])), seq };
+      const saved = { notes: new Map(notes), versions: new Map([...versions].map(([k, v]) => [k, [...v]])), entries: new Map(entries), seq };
       try {
         return await work(tx());
       } catch (thrown) {
         notes = saved.notes;
         versions = saved.versions;
+        entries = saved.entries;
         seq = saved.seq;
         throw thrown;
       }

@@ -1,4 +1,6 @@
 import { fail, inputError, tooLarge as tooLargeError, unresolvedLinks } from "../../domain/errors.js";
+import { matchesAny } from "../../domain/glob.js";
+import { parseIndex } from "../../domain/indexing.js";
 import type { Candidate } from "../../domain/links.js";
 import { affectedTexts, extractLinks, resolveLinks, unresolvedOf } from "../../domain/links.js";
 import { byteLength, contentProblem, deriveNote, type NoteRecord } from "../../domain/note.js";
@@ -13,6 +15,8 @@ export type WriteContext = {
   readonly by: string;
   readonly at: Date;
   readonly maxBytes: number;
+  /** The layer's index note patterns. */
+  readonly indexes: readonly string[];
 };
 
 /** Refuses a path or a text that cannot be a note (`input`, `too_large`). */
@@ -53,7 +57,10 @@ export const saveNote = async (
     if (dangling.length > 0) return fail(unresolvedLinks(`layer "${ctx.layer}" is strict and ${path} links to notes that do not exist: ${dangling.join(", ")}`, dangling));
   }
 
-  const note = await tx.save({ layer: ctx.layer, path, content, derived, version: (previous?.version ?? 0) + 1, archived, op, by: ctx.by, at: ctx.at, links });
+  // An index note's list items are parsed in the same transaction; an archived note, and one no pattern names, keeps none.
+  const indexEntries = archived || !matchesAny(ctx.indexes, path) ? [] : parseIndex(path, content);
+
+  const note = await tx.save({ layer: ctx.layer, path, content, derived, version: (previous?.version ?? 0) + 1, archived, op, by: ctx.by, at: ctx.at, links, indexEntries });
   const texts = affectedTexts(before, self);
   if (texts.length > 0) await tx.reresolve(ctx.layer, texts);
   return { note, unresolved: unresolvedOf(links) };

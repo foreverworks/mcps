@@ -58,14 +58,29 @@ export const SCHEMA: readonly string[] = [
      PRIMARY KEY (layer, from_path, target)
    )`,
   "CREATE INDEX IF NOT EXISTS links_target_idx ON links (layer, target)",
+  // The list items of index notes (config `indexes`), kept in step with the note by every write of it.
   `CREATE TABLE IF NOT EXISTS index_entries (
-     id       bigserial PRIMARY KEY,
-     layer    text    NOT NULL,
-     section  text    NOT NULL,
-     position integer NOT NULL,
-     title    text    NOT NULL,
-     target   text    NOT NULL,
-     hook     text
+     id         bigserial PRIMARY KEY,
+     layer      text    NOT NULL,
+     index_path text,
+     section    text    NOT NULL,
+     position   integer NOT NULL,
+     title      text    NOT NULL,
+     target     text    NOT NULL,
+     href       text,
+     hook       text,
+     line       text
    )`,
-  "CREATE INDEX IF NOT EXISTS index_entries_layer_idx ON index_entries (layer, section, position)",
+  // An earlier version made the table without these columns and never wrote a row to it. Rows without an
+  // index note cannot be kept up to date or read back, so a leftover one is dropped; then the columns are required.
+  "ALTER TABLE index_entries ADD COLUMN IF NOT EXISTS index_path text",
+  "ALTER TABLE index_entries ADD COLUMN IF NOT EXISTS href text",
+  "ALTER TABLE index_entries ADD COLUMN IF NOT EXISTS line text",
+  "DELETE FROM index_entries WHERE index_path IS NULL OR href IS NULL OR line IS NULL",
+  "ALTER TABLE index_entries ALTER COLUMN index_path SET NOT NULL",
+  "ALTER TABLE index_entries ALTER COLUMN href SET NOT NULL",
+  "ALTER TABLE index_entries ALTER COLUMN line SET NOT NULL",
+  "DROP INDEX IF EXISTS index_entries_layer_idx",
+  "CREATE INDEX IF NOT EXISTS index_entries_path_idx ON index_entries (layer, index_path, position)",
+  "CREATE INDEX IF NOT EXISTS index_entries_target_idx ON index_entries (layer, target)",
 ];

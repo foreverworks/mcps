@@ -11,6 +11,7 @@ export const POLICY: ToolPolicy = {
   search: { access: "read" },
   history: { access: "read" },
   export: { access: "read" },
+  index: { access: "read" },
   put: { access: "write" },
   rename: { access: "write" },
   archive: { access: "write" },

@@ -242,6 +242,59 @@
     }
   },
   {
+    "name": "index",
+    "title": "Entries of index notes",
+    "description": "The lines of a layer's index notes (notes that list other notes, named by the layer's indexes setting) as a table, kept in step with the text on every write: for each list item with a link to a .md note, its index_path, section (the nearest ## heading above it, or empty), position in that index note (from 1), title (the link text), target (the note's path in the layer, resolved against the index note's folder), href (the link as written), hook (the text after the link, without a leading : or dash; null when none) and line (the whole line as written). Narrow by index_path, section or target. With only target: every line, in any index note, that points at that note; none means no index lists it, two or more mean it is listed twice. A note that is renamed is not rewritten in the index text, so its old target stays until the index note is edited. Returns at most 2000 entries and has_more.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+        },
+        "index_path": {
+          "description": "Only the entries of this index note.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "target": {
+          "description": "Only the entries that point at this note (its path in the layer).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "section": {
+          "description": "Only the entries under this ## heading, by its text; an empty string means before the first ## heading.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "How many entries at most. Default 500.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        }
+      },
+      "required": [
+        "layer"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Entries of index notes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
     "name": "list",
     "title": "List notes",
     "description": "Notes without their content, oldest change first: layer, path, name, description, type, version, sha256, size and when and by whom it last changed. Without a layer it covers every layer this client may read. Narrow by type (the frontmatter type), by a path prefix such as notes/, or by since, the next_cursor of an earlier call, to see only what changed after it. Archived notes are left out unless include_archived. Returns at most 500 notes, next_cursor to continue from and has_more.",

@@ -9,7 +9,7 @@ import { checkBase } from "../src/domain/versioning.js";
 import { sha256Of } from "../src/domain/note.js";
 
 const config: NotesConfig = {
-  layers: { shared: { links: "report" }, "box-a": { links: "report" }, private: { links: "strict" } },
+  layers: { shared: { links: "report", indexes: [] }, "box-a": { links: "report", indexes: [] }, private: { links: "strict", indexes: [] } },
   clients: {
     "box-a": { shared: "write", "box-a": "write", private: "none" },
     indexer: { shared: "read" },

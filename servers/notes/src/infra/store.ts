@@ -1,9 +1,10 @@
 import { once } from "@foreverworks/mcp-kit";
 import pg from "pg";
 
-import type { Change, ListItem, Op, Store, Version, WriteTx } from "../app/ports.js";
+import type { Change, IndexRow, ListItem, Op, Store, Version, WriteTx } from "../app/ports.js";
 import { asAppError, fail } from "../domain/errors.js";
 import type { Frontmatter } from "../domain/frontmatter.js";
+import type { IndexEntry } from "../domain/indexing.js";
 import { resolveLink, type Candidate } from "../domain/links.js";
 import type { LinkView, NoteRecord } from "../domain/note.js";
 import type { Pool } from "./database.js";
@@ -102,6 +103,19 @@ const readNote = async (db: Db, layer: string, path: string, lock: boolean): Pro
 const candidatesOf = async (db: Db, layer: string, texts: readonly string[]): Promise<Candidate[]> =>
   (await query<Candidate>(db, "SELECT path, name, stem FROM notes WHERE layer = $1 AND NOT archived AND (name = ANY($2) OR stem = ANY($2))", [layer, texts])).rows;
 
+/** Makes these entries the ones the index note keeps, whatever it kept before (none when the list is empty). */
+const replaceIndexEntries = async (db: Db, layer: string, path: string, entries: readonly IndexEntry[]): Promise<void> => {
+  await query(db, "DELETE FROM index_entries WHERE layer = $1 AND index_path = $2", [layer, path]);
+  if (entries.length === 0) return;
+  await query(
+    db,
+    `INSERT INTO index_entries (layer, index_path, section, position, title, target, href, hook, line)
+     SELECT $1::text, $2::text, e.section, e.position, e.title, e.target, e.href, e.hook, e.line
+     FROM unnest($3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) AS e(section, position, title, target, href, hook, line)`,
+    [layer, path, entries.map((e) => e.section), entries.map((e) => e.position), entries.map((e) => e.title), entries.map((e) => e.target), entries.map((e) => e.href), entries.map((e) => e.hook), entries.map((e) => e.line)],
+  );
+};
+
 const writeTx = (client: pg.PoolClient): WriteTx => ({
   current: (layer, path) => readNote(client, layer, path, true),
   candidates: (layer, texts) => candidatesOf(client, layer, texts),
@@ -135,6 +149,7 @@ const writeTx = (client: pg.PoolClient): WriteTx => ({
         [change.layer, change.path, change.links.map((l) => l.target), change.links.map((l) => l.path)],
       );
     }
+    await replaceIndexEntries(client, change.layer, change.path, change.indexEntries);
     const row = saved.rows[0];
     if (row === undefined) return fail({ kind: "database", message: "the note was not saved" });
     return {
@@ -156,6 +171,8 @@ const writeTx = (client: pg.PoolClient): WriteTx => ({
       links: change.links.map((l) => ({ target: l.target, resolved: l.path })),
     };
   },
+
+  setIndexEntries: (layer, path, entries) => replaceIndexEntries(client, layer, path, entries),
 
   reresolve: async (layer, texts) => {
     const links = await query<{ from_path: string; target: string; to_path: string | null }>(client, "SELECT from_path, target, to_path FROM links WHERE layer = $1 AND target = ANY($2)", [layer, texts]);
@@ -312,6 +329,27 @@ export const makeStore = (pool: () => Promise<Pool>): Store => {
           [layer, paths],
         );
         return new Map(rows.rows.map((r) => [r.from_path, r.targets] as const));
+      }),
+
+    index: (q) =>
+      guarded(async () => {
+        const db = await ready();
+        const rows = await query<{ index_path: string; section: string; position: number; title: string; target: string; href: string; hook: string | null; line: string }>(
+          db,
+          `SELECT index_path, section, position, title, target, href, hook, line FROM index_entries
+           WHERE layer = $1 AND ($2::text IS NULL OR index_path = $2) AND ($3::text IS NULL OR target = $3) AND ($4::text IS NULL OR section = $4)
+           ORDER BY index_path COLLATE "C", position LIMIT $5`,
+          [q.layer, q.indexPath ?? null, q.target ?? null, q.section ?? null, q.limit + 1],
+        );
+        const entries = rows.rows.slice(0, q.limit).map((r): IndexRow => ({ indexPath: r.index_path, section: r.section, position: r.position, title: r.title, target: r.target, href: r.href, hook: r.hook, line: r.line }));
+        return { entries, hasMore: rows.rows.length > q.limit };
+      }),
+
+    indexedPaths: (layer) =>
+      guarded(async () => {
+        const db = await ready();
+        const rows = await query<{ index_path: string }>(db, "SELECT DISTINCT index_path FROM index_entries WHERE layer = $1 ORDER BY index_path", [layer]);
+        return rows.rows.map((r) => r.index_path);
       }),
 
     transaction: (work) =>

@@ -20,6 +20,7 @@ each client may do ([below](#the-config-file)).
   assistant passes the version it read, so a note someone else changed meanwhile
   is never overwritten.)
 - "Which notes link to the Maintenance Plan note, and which links point nowhere?"
+- "Which lines of the table of contents point at notes/heating.md, and which notes does no table of contents list?"
 - "What did notes/heating.md say three versions ago?"
 - "Move notes/heating.md to home/heating.md and keep its history."
 - "Export the shared layer so I can copy it into my folder of notes."
@@ -70,14 +71,14 @@ The commands above set only what is required; [Configuration](#configuration) ha
 The server starts and lists its tools with none of these set; a tool that needs
 one answers with a `config` error that names it. The tables are created on the
 first call that needs them, by one process at a time, and only if they do not
-exist. Where `MCP_EGRESS_ALLOW` is set, the database host must be listed in it
+exist; a table made by an earlier version is brought up to date in place. Where `MCP_EGRESS_ALLOW` is set, the database host must be listed in it
 ([docs/configuration.md](../../docs/configuration.md)).
 
 ### The config file
 
 ```json
 {
-  "layers": { "shared": { "links": "report" }, "box-a": {} },
+  "layers": { "shared": { "links": "report", "indexes": ["README.md", "topics/*.md"] }, "box-a": {} },
   "clients": {
     "box-a": { "shared": "write", "box-a": "write" },
     "indexer": { "shared": "read" }
@@ -90,7 +91,11 @@ exist. Where `MCP_EGRESS_ALLOW` is set, the database host must be listed in it
   paths: the same path in two layers is two notes. A layer named in a call but
   not listed here does not exist. `links` is `report` (the default: dangling
   links are returned as warnings) or `strict` (a write that adds a link to
-  nothing is refused).
+  nothing is refused). `indexes` lists the path patterns of the layer's
+  [index notes](#how-it-works); it is empty by default. `*` matches inside one
+  folder, `?` one character, and `**` as a whole folder level any number of
+  folders (`topics/**` is everything under `topics/`). A pattern with a leading
+  `/`, an empty or `..` segment or one of `[ ] { }` is a `config` error.
 - **`clients`** says what each client may do in each layer: `none`, `read` or
   `write` (write includes read). A client that is not listed, or a layer a
   client does not name, has no right. The client is the name of the bearer token
@@ -129,6 +134,7 @@ that names it. Every failure is a typed code (`forbidden`, `not_found`,
 | `search` | read | Full-text search over names, descriptions and bodies in the layers the client may read, with a snippet for each hit. |
 | `history` | read | A note's versions, newest first, in pages of about 4 MiB, each with its text, what made it and who. |
 | `export` | read | A layer's notes with their full text and sha256, in order of change and in pages, archived ones included so a folder mirror can delete them. |
+| `index` | read | The lines of the layer's index notes as a table: section, position, title, target and hook of each list item that links to a note, or with `target` every line that points at one note. |
 | `put` | write | Creates a note (`base_version` 0) or replaces it from the version you read; refuses a write that is not based on the current version, returning the current note. |
 | `rename` | write | Moves a note to a new path, keeping its text; the old path becomes an archived note. |
 | `archive` | write | Takes a note out of search and listings, keeping every version; `put` brings it back. |
@@ -162,6 +168,41 @@ whose file name without `.md` is. A link to nothing is kept, marked unresolved,
 and settles by itself when the note it names appears, is renamed or is archived.
 In a `strict` layer a write that adds a new dangling link is refused; links a
 note already had do not block editing it.
+
+**Index notes.** A note that lists other notes (a table of contents, a hub page,
+a `README.md` of links) is an index note when its path matches a pattern of its
+layer's `indexes`. The text stays what people and assistants edit; the server
+derives a table from it and keeps it in step: every `put`, `import`, `rename` and
+`archive` of an index note parses it in the same transaction, so the table is
+never older than the note. `index` reads the table: the lines of one index note,
+of one section, or, with `target`, every line in any index note that points at a
+note (no line means no index lists it; two mean it is listed twice). The rules
+for what a line is:
+
+- A line is a markdown list item (`-`, `*`, `+` or `1.`, at any depth) whose first
+  link to a note is `[title](target)`. `target` is resolved against the index
+  note's folder (`../x.md`, `./x.md`, a leading `/` for the layer's root) and
+  returned as a path in the layer; a `#fragment` or `?query` is dropped and
+  `%20` and the like are decoded. `href` is the destination as written.
+- Only links to a `.md` file inside the layer count. URLs, `mailto:` links, `#anchors`,
+  other file types, images, `[[wiki links]]`, links with no text and links that climb out
+  of the layer give no entry; an item whose first such link is skipped uses the next one.
+- `section` is the text of the nearest `##` heading above the line (empty before the
+  first). `#` and `###` or deeper headings do not change it. Setext headings (underlined
+  with `---`) are not read.
+- `hook` is the rest of the line after the link, without leading spaces, `:`, `-`, en
+  dashes and em dashes, or null when nothing is left. It is plain text as written, markup included.
+- Fenced code blocks, code spans and frontmatter are not read. Only the line of the item
+  is read, not lines that continue it.
+- `position` counts the entries of the index note from 1, and `line` is the whole line as
+  written, so a table of contents can be rebuilt and compared with the note.
+- Archiving an index note removes its entries; renaming it moves them, read again against
+  the new folder. Renaming a note that an index points at does not rewrite the index: the
+  line keeps its old target until someone edits the index note, which is how a dead
+  line is found.
+- After `indexes` changes in the config, the first call of `index` per layer after the
+  restart parses the layer's index notes again and drops the entries of notes that are no
+  longer index notes, so no note needs a new version.
 
 **Archiving.** An archived note keeps its path and its history. It is left out
 of search and listings, appears in `export` marked archived so a mirror deletes
