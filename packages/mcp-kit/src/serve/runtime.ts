@@ -1,10 +1,11 @@
-import { createMcpHandler, type Icon, type McpHttpHandler, McpServer, type ProtocolEra } from "@modelcontextprotocol/server";
+import { createMcpHandler, type Icon, type McpHttpHandler, McpServer, type ProtocolEra, type ServerEventBus } from "@modelcontextprotocol/server";
 
 import type { HandedBack } from "../handedBack.js";
 import { unclassified, type ToolPolicy } from "../policy.js";
 import { type GuardSettings, hasClientCeiling } from "./confirm.js";
 import { guard, registeredNames, type ServerVocabulary } from "./guard.js";
 import { toolIconsOf, type Product } from "./icons.js";
+import type { Live } from "./live.js";
 import type { OwnFiles } from "./ownFiles.js";
 import { checkPublic, PUBLIC_CLIENT, PUBLIC_UNMETERED_CLIENT } from "./public.js";
 import { makeUsage, type Usage } from "./usage.js";
@@ -55,6 +56,12 @@ export type ServeOptions = {
    * would do (serve/public.ts).
    */
   readonly publicRefusal?: string | undefined;
+  /**
+   * GET routes and resource updates beside the one POST route, for a server whose clients want to hear of a
+   * change (serve/live.ts). Over HTTP only; absent, nothing changes. A server with `updates` must register the
+   * resources a client would subscribe to, which `resources/list` and `resources/read` then answer.
+   */
+  readonly live?: Live;
 };
 
 export type Runtime = {
@@ -62,6 +69,8 @@ export type Runtime = {
   readonly toolIcons: ReadonlyMap<string, readonly Icon[]>;
   readonly settings: GuardSettings;
   readonly log: (line: string) => void;
+  /** Whether a 2026-07-28 server built for this runtime tells of resource updates: set by the HTTP listener that serves them (serve/live.ts), never over stdio or on a Worker. */
+  readonly pushesUpdates?: boolean;
   /** Usage data points (serve/usage.ts), on a Worker. */
   readonly usage?: Usage;
 };
@@ -122,7 +131,7 @@ export const runtimeOf = (options: ServeOptions, settings: GuardSettings, report
  * question is the call's own result and the client retries with the answer;
  * the stateless HTTP transport cannot carry a 2025 request back.
  */
-export const fresh = ({ options, toolIcons, settings, log, usage }: Runtime, era: ProtocolEra, transport: "stdio" | "http", ownFiles?: OwnFiles): McpServer => {
+export const fresh = ({ options, toolIcons, settings, log, usage, pushesUpdates }: Runtime, era: ProtocolEra, transport: "stdio" | "http", ownFiles?: OwnFiles): McpServer => {
   const info = {
     name: options.name,
     version: options.version,
@@ -132,6 +141,8 @@ export const fresh = ({ options, toolIcons, settings, log, usage }: Runtime, era
   };
   const server = new McpServer(info, options.instructions ? { instructions: options.instructions } : {});
   const midCall = transport === "stdio" || era === "modern";
+  // Only a modern client's `subscriptions/listen` can be served by a server that keeps no session, so only it is told it may subscribe.
+  if (pushesUpdates === true && era === "modern") server.server.registerCapabilities({ resources: { subscribe: true } });
   options.register(
     guard(server, {
       service: options.name,
@@ -154,5 +165,5 @@ export const fresh = ({ options, toolIcons, settings, log, usage }: Runtime, era
  * caller routes them to a stateless transport of its runtime's kind
  * (serve/gate.ts, dispatchOf).
  */
-export const modernHandler = (runtime: Runtime, maxBodyBytes: number, onerror: (error: Error) => void, ownFiles?: OwnFiles): McpHttpHandler =>
-  createMcpHandler(({ era }) => fresh(runtime, era, "http", ownFiles), { legacy: "reject", onerror, maxRequestBodySize: maxBodyBytes });
+export const modernHandler = (runtime: Runtime, maxBodyBytes: number, onerror: (error: Error) => void, ownFiles?: OwnFiles, bus?: ServerEventBus): McpHttpHandler =>
+  createMcpHandler(({ era }) => fresh(runtime, era, "http", ownFiles), { legacy: "reject", onerror, maxRequestBodySize: maxBodyBytes, ...(bus === undefined ? {} : { bus }) });

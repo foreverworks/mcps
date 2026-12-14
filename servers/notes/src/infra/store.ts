@@ -1,13 +1,15 @@
 import { once } from "@foreverworks/mcp-kit";
 import pg from "pg";
 
-import type { Change, IndexRow, ListItem, Op, Store, Version, WriteTx } from "../app/ports.js";
+import type { Change, EventPage, IndexRow, ListItem, Op, Store, Version, WriteTx } from "../app/ports.js";
 import { asAppError, fail } from "../domain/errors.js";
+import type { EventKind, NoteEvent } from "../domain/events.js";
 import type { Frontmatter } from "../domain/frontmatter.js";
 import type { IndexEntry } from "../domain/indexing.js";
 import { resolveLink, type Candidate } from "../domain/links.js";
 import type { LinkView, NoteRecord } from "../domain/note.js";
 import type { Pool } from "./database.js";
+import { CHANNEL, makeFeed } from "./feed.js";
 import { SCHEMA } from "./schema.js";
 
 type Db = Pool | pg.PoolClient;
@@ -150,6 +152,16 @@ const writeTx = (client: pg.PoolClient): WriteTx => ({
       );
     }
     await replaceIndexEntries(client, change.layer, change.path, change.indexEntries);
+    // The feed's line is written with the change, in this transaction, so a rolled-back change leaves none; the
+    // notification is sent at commit, and a listener that misses it still finds the line.
+    if (change.event !== undefined) {
+      const logged = await query<{ seq: string }>(
+        client,
+        "INSERT INTO note_events (layer, path, from_path, version, kind, actor, at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING seq",
+        [change.layer, change.path, change.event.fromPath, change.version, change.event.kind, change.by, change.at.toISOString()],
+      );
+      await query(client, `SELECT pg_notify('${CHANNEL}', $1)`, [logged.rows[0]?.seq ?? ""]);
+    }
     const row = saved.rows[0];
     if (row === undefined) return fail({ kind: "database", message: "the note was not saved" });
     return {
@@ -201,7 +213,25 @@ const writeTx = (client: pg.PoolClient): WriteTx => ({
   },
 });
 
-export const makeStore = (pool: () => Promise<Pool>): Store => {
+type EventRow = { seq: string; layer: string; path: string; from_path: string | null; version: number; kind: EventKind; actor: string; at: Date };
+
+const eventOf = (r: EventRow): NoteEvent => ({ seq: Number(r.seq), layer: r.layer, path: r.path, fromPath: r.from_path, version: r.version, kind: r.kind, actor: r.actor, at: r.at.toISOString() });
+
+const EVENT_COLUMNS = "seq, layer, path, from_path, version, kind, actor, at";
+
+/** What the store needs beyond the pool, all optional: a feed connection, and how long to keep events. */
+export type StoreOptions = {
+  /** A connection of its own for LISTEN. Without it `watch` fails and the notifications are never waited for. */
+  readonly listen?: () => Promise<pg.Client>;
+  readonly log?: (line: string) => void;
+  /** How long an event is kept, in milliseconds; events older than that are removed (at most every ten minutes, after a write or a read of the feed). Without it none are. */
+  readonly eventRetentionMs?: () => Promise<number>;
+  readonly now?: () => Date;
+};
+
+const PRUNE_EVERY_MS = 10 * 60_000;
+
+export const makeStore = (pool: () => Promise<Pool>, options: StoreOptions = {}): Store => {
   /** The tables exist: made once per process, by one process at a time. */
   const ready = once(async (): Promise<Pool> => {
     const db = await pool();
@@ -214,6 +244,49 @@ export const makeStore = (pool: () => Promise<Pool>): Store => {
     );
     return db;
   });
+
+  const feed = makeFeed({
+    connect: () => (options.listen === undefined ? fail({ kind: "config", message: "no database connection for the change feed is configured" }) : options.listen()),
+    after: async (since, limit) => {
+      const db = await ready();
+      const rows = await query<EventRow>(db, `SELECT ${EVENT_COLUMNS} FROM note_events WHERE seq > $1 ORDER BY seq LIMIT $2`, [since, limit]);
+      return rows.rows.map(eventOf);
+    },
+    head: async () => {
+      const db = await ready();
+      return Number((await query<{ head: string }>(db, "SELECT coalesce(max(seq), 0) AS head FROM note_events")).rows[0]?.head ?? 0);
+    },
+    log: options.log ?? ((line) => console.error(line)),
+  });
+
+  const prune = async (before: Date): Promise<number> => {
+    const db = await ready();
+    const removed = await query<{ n: string }>(
+      db,
+      `WITH gone AS (DELETE FROM note_events WHERE at < $1 RETURNING layer, seq),
+            marked AS (
+              INSERT INTO note_event_floor (layer, seq) SELECT layer, max(seq) FROM gone GROUP BY layer
+              ON CONFLICT (layer) DO UPDATE SET seq = greatest(note_event_floor.seq, EXCLUDED.seq))
+       SELECT count(*) AS n FROM gone`,
+      [before.toISOString()],
+    );
+    return Number(removed.rows[0]?.n ?? 0);
+  };
+
+  let lastPrune = 0;
+  /** Removes events past their retention, at most every ten minutes in this process; a failure is logged, never the caller's. */
+  const maybePrune = async (): Promise<void> => {
+    if (options.eventRetentionMs === undefined) return;
+    const now = (options.now ?? (() => new Date()))();
+    if (now.getTime() - lastPrune < PRUNE_EVERY_MS && lastPrune !== 0) return;
+    lastPrune = now.getTime();
+    try {
+      await prune(new Date(now.getTime() - (await options.eventRetentionMs())));
+    } catch (error: unknown) {
+      lastPrune = 0;
+      (options.log ?? ((line) => console.error(line)))(`notes: removing old events failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
 
   return {
     get: (layer, path) =>
@@ -362,10 +435,54 @@ export const makeStore = (pool: () => Promise<Pool>): Store => {
         return rows.rows.map((r) => r.index_path);
       }),
 
+    events: (q) =>
+      guarded(async (): Promise<EventPage> => {
+        const db = await ready();
+        await maybePrune();
+        if (q.layers.length === 0) return { events: [], hasMore: false, head: 0, pruned: 0 };
+        const scope = [q.layers, q.path ?? null, q.prefix ?? null];
+        // The newest event in scope is read first, and the floor last: an event committed between the reads is a later one, never one the cursor skips.
+        const head = Number((await query<{ head: string }>(db, "SELECT coalesce(max(seq), 0) AS head FROM note_events WHERE layer = ANY($1) AND ($2::text IS NULL OR path = $2 OR from_path = $2) AND ($3::text IS NULL OR starts_with(path, $3) OR starts_with(from_path, $3))", scope)).rows[0]?.head ?? 0);
+        const since = q.since === "now" ? head : q.since;
+        const rows =
+          q.since === "now"
+            ? []
+            : (
+                await query<EventRow>(
+                  db,
+                  `SELECT ${EVENT_COLUMNS} FROM note_events
+                   WHERE layer = ANY($1) AND ($2::text IS NULL OR path = $2 OR from_path = $2) AND ($3::text IS NULL OR starts_with(path, $3) OR starts_with(from_path, $3))
+                     AND ($4::bigint IS NULL OR seq > $4) AND ($5::text IS NULL OR actor <> $5)
+                   ORDER BY seq LIMIT $6`,
+                  [...scope, since ?? null, q.excludeActor ?? null, q.limit + 1],
+                )
+              ).rows;
+        const pruned = Number((await query<{ pruned: string }>(db, "SELECT coalesce(max(seq), 0) AS pruned FROM note_event_floor WHERE layer = ANY($1)", [q.layers])).rows[0]?.pruned ?? 0);
+        return { events: rows.slice(0, q.limit).map(eventOf), hasMore: rows.length > q.limit, head, pruned };
+      }),
+
+    eventsAfter: (since, limit) =>
+      guarded(async () => {
+        const db = await ready();
+        return (await query<EventRow>(db, `SELECT ${EVENT_COLUMNS} FROM note_events WHERE seq > $1 ORDER BY seq LIMIT $2`, [since, limit])).rows.map(eventOf);
+      }),
+
+    eventHead: () =>
+      guarded(async () => {
+        const db = await ready();
+        return Number((await query<{ head: string }>(db, "SELECT coalesce(max(seq), 0) AS head FROM note_events")).rows[0]?.head ?? 0);
+      }),
+
+    pruneEvents: (before) => guarded(() => prune(before)),
+
+    watch: (listener) => guarded(() => feed.watch(listener)),
+
     transaction: (work) =>
       guarded(async () => {
         const db = await ready();
-        return inTransaction(db, (client) => work(writeTx(client)), WRITE_LOCK);
+        const result = await inTransaction(db, (client) => work(writeTx(client)), WRITE_LOCK);
+        void maybePrune();
+        return result;
       }),
   };
 };

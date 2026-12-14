@@ -109,7 +109,7 @@ export const renameNote = async (deps: Deps, a: { readonly layer: string; readon
     if (target !== undefined && !target.archived) return fail(exists(`${a.newPath} already exists in layer ${a.layer} at version ${target.version}`, toView(target)));
     await saveNote(tx, ctx, { path: a.path, content: current.content, op: "rename", archived: true, previous: current });
     // The moved note keeps the links it had: a strict layer does not refuse a rename for them.
-    const saved = await saveNote(tx, ctx, { path: a.newPath, content: current.content, op: "rename", archived: false, previous: target, alreadyLinked: current.links.map((l) => l.target) });
+    const saved = await saveNote(tx, ctx, { path: a.newPath, content: current.content, op: "rename", archived: false, previous: target, alreadyLinked: current.links.map((l) => l.target), renamedFrom: a.path });
     return { ...summary(saved.note, true, saved.unresolved), renamed_from: a.path };
   });
 };

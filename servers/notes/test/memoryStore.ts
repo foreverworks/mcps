@@ -1,4 +1,5 @@
-import type { Change, Hit, IndexRow, ListItem, Store, Version, WriteTx } from "../src/app/ports.js";
+import type { Change, EventPage, Hit, IndexRow, ListItem, Store, Version, WriteTx } from "../src/app/ports.js";
+import { eventMatches, type NoteEvent } from "../src/domain/events.js";
 import type { IndexEntry } from "../src/domain/indexing.js";
 import { resolveLink, type Candidate } from "../src/domain/links.js";
 import { withinBudget } from "../src/domain/budget.js";
@@ -10,6 +11,12 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
   let versions = new Map<string, Version[]>();
   let entries = new Map<string, readonly IndexEntry[]>();
   let seq = 0;
+  // The change feed: its lines, how far retention has removed from each layer, and who is waiting for new ones.
+  let events: NoteEvent[] = [];
+  let eventSeq = 0;
+  let floors = new Map<string, number>();
+  const listeners = new Set<(events: readonly NoteEvent[]) => void>();
+  let fresh: NoteEvent[] = [];
   const key = (layer: string, path: string): string => `${layer}\u0000${path}`;
   const stemOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/u, "");
   const live = (layer: string): NoteRecord[] => [...notes.values()].filter((n) => n.layer === layer && !n.archived);
@@ -48,6 +55,12 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
         links: c.links.map((l) => ({ target: l.target, resolved: l.path })),
       };
       notes.set(key(c.layer, c.path), note);
+      if (c.event !== undefined) {
+        eventSeq += 1;
+        const line: NoteEvent = { seq: eventSeq, layer: c.layer, path: c.path, fromPath: c.event.fromPath, version: c.version, kind: c.event.kind, actor: c.by, at: c.at.toISOString() };
+        events.push(line);
+        fresh.push(line);
+      }
       const history = versions.get(key(c.layer, c.path)) ?? [];
       history.push({ version: c.version, content: c.content, sha256: c.derived.sha256, archived: c.archived, op: c.op, updatedAt: note.updatedAt, updatedBy: c.by });
       versions.set(key(c.layer, c.path), history);
@@ -128,16 +141,44 @@ export const memoryStore = (): Store & { readonly notes: () => readonly NoteReco
       return { entries: rows.slice(0, q.limit), hasMore: rows.length > q.limit };
     },
     indexedPaths: async (layer) => [...entries.keys()].filter((k) => k.startsWith(`${layer}\u0000`)).map((k) => k.slice(k.indexOf("\u0000") + 1)).sort(),
+    events: async (q): Promise<EventPage> => {
+      const scoped = events.filter((e) => q.layers.includes(e.layer) && eventMatches(e, q));
+      const head = scoped.at(-1)?.seq ?? 0;
+      const since = q.since === "now" ? head : q.since;
+      const rows = q.since === "now" ? [] : scoped.filter((e) => (since === undefined || e.seq > since) && (q.excludeActor === undefined || e.actor !== q.excludeActor));
+      const pruned = Math.max(0, ...q.layers.map((l) => floors.get(l) ?? 0));
+      return { events: rows.slice(0, q.limit), hasMore: rows.length > q.limit, head, pruned };
+    },
+    eventsAfter: async (since, limit) => events.filter((e) => e.seq > since).slice(0, limit),
+    eventHead: async () => eventSeq,
+    pruneEvents: async (before) => {
+      const old = events.filter((e) => Date.parse(e.at) < before.getTime());
+      for (const e of old) floors.set(e.layer, Math.max(floors.get(e.layer) ?? 0, e.seq));
+      events = events.filter((e) => !old.includes(e));
+      return old.length;
+    },
+    watch: async (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
     transaction: async (work) => {
-      const saved = { notes: new Map(notes), versions: new Map([...versions].map(([k, v]) => [k, [...v]])), entries: new Map(entries), seq };
+      const saved = { notes: new Map(notes), versions: new Map([...versions].map(([k, v]) => [k, [...v]])), entries: new Map(entries), seq, events: [...events], eventSeq };
+      fresh = [];
       try {
-        return await work(tx());
+        const result = await work(tx());
+        // Told once the transaction has committed, as the database's notification is.
+        if (fresh.length > 0) for (const listener of [...listeners]) listener(fresh);
+        return result;
       } catch (thrown) {
         notes = saved.notes;
         versions = saved.versions;
         entries = saved.entries;
         seq = saved.seq;
+        events = saved.events;
+        eventSeq = saved.eventSeq;
         throw thrown;
+      } finally {
+        fresh = [];
       }
     },
   };

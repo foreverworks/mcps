@@ -2,7 +2,7 @@ import { once, requestContext } from "@foreverworks/mcp-kit";
 
 import type { Deps } from "./app/ports.js";
 import { makeCatchUp } from "./app/usecases/indexes.js";
-import { makePool } from "./infra/database.js";
+import { makeListener, makePool } from "./infra/database.js";
 import { loadConfig } from "./infra/config.js";
 import { makeStore } from "./infra/store.js";
 
@@ -17,7 +17,7 @@ import { makeStore } from "./infra/store.js";
  */
 export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => {
   const config = once(() => loadConfig(env["NOTES_CONFIG"]?.trim() || undefined));
-  const store = makeStore(makePool(env));
+  const store = makeStore(makePool(env), { listen: makeListener(env), eventRetentionMs: async () => (await config()).eventRetentionDays * 86_400_000 });
   return {
     config,
     store,

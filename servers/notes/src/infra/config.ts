@@ -1,7 +1,7 @@
 import { readConfigFile } from "@foreverworks/mcp-kit";
 import { z } from "zod";
 
-import { DEFAULT_MAX_NOTE_BYTES, type NotesConfig } from "../domain/config.js";
+import { DEFAULT_EVENT_RETENTION_DAYS, DEFAULT_MAX_NOTE_BYTES, type NotesConfig } from "../domain/config.js";
 import { configError, fail } from "../domain/errors.js";
 import { globProblem } from "../domain/glob.js";
 
@@ -17,6 +17,7 @@ const file = z.strictObject({
   layers: z.record(z.string().regex(NAME, "a layer name is letters, digits, . _ - (at most 63)"), z.strictObject({ links: z.enum(["report", "strict"]).default("report"), indexes: z.array(glob).max(100).default([]) })),
   clients: z.record(z.string().min(1), z.record(z.string(), z.enum(["none", "read", "write"]))).default({}),
   maxNoteBytes: z.number().int().positive().default(DEFAULT_MAX_NOTE_BYTES),
+  eventRetentionDays: z.number().positive().default(DEFAULT_EVENT_RETENTION_DAYS),
 });
 
 /**
@@ -33,5 +34,5 @@ export const loadConfig = async (path: string | undefined): Promise<NotesConfig>
       if (!known.has(layer)) return fail(configError(`clients.${client} names the layer "${layer}", which layers does not define`, VARIABLE));
     }
   }
-  return { layers: parsed.layers, clients: parsed.clients, maxNoteBytes: parsed.maxNoteBytes };
+  return { layers: parsed.layers, clients: parsed.clients, maxNoteBytes: parsed.maxNoteBytes, eventRetentionDays: parsed.eventRetentionDays };
 };

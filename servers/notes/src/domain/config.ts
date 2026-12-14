@@ -13,6 +13,10 @@ export type NotesConfig = {
   readonly layers: Readonly<Record<string, LayerConfig>>;
   readonly clients: Readonly<Record<string, Readonly<Record<string, Right>>>>;
   readonly maxNoteBytes: number;
+  /** How many days the change feed keeps an event: a cursor older than that is `gone`. */
+  readonly eventRetentionDays: number;
 };
 
 export const DEFAULT_MAX_NOTE_BYTES = 2 * 1024 * 1024;
+
+export const DEFAULT_EVENT_RETENTION_DAYS = 30;

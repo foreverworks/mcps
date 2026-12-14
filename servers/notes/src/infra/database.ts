@@ -27,7 +27,8 @@ export const poolConfigOf = (url: string, password: string | undefined): pg.Pool
   application_name: "mcp-notes",
 });
 
-export const makePool = (env: NodeJS.ProcessEnv): (() => Promise<Pool>) =>
+/** The connection settings, checked and with the password read: once, a failure is not cached. */
+const settingsOf = (env: NodeJS.ProcessEnv): (() => Promise<pg.PoolConfig>) =>
   once(async () => {
     const url = env["NOTES_DATABASE_URL"]?.trim();
     if (!url) return fail(configError("NOTES_DATABASE_URL is not set: a postgresql:// URL of the database that holds the notes", "NOTES_DATABASE_URL"));
@@ -40,8 +41,29 @@ export const makePool = (env: NodeJS.ProcessEnv): (() => Promise<Pool>) =>
     const allowed = egressFrom(env);
     if (allowed !== undefined && !hostAllowed(host, allowed)) return fail(configError(`the database host ${host} is not in MCP_EGRESS_ALLOW`, "MCP_EGRESS_ALLOW"));
     const password = await readSecret(env, SECRET, (message) => fail(configError(message, SECRET.file)));
-    const pool = new pg.Pool(poolConfigOf(url, password));
+    return poolConfigOf(url, password);
+  });
+
+export const makePool = (env: NodeJS.ProcessEnv): (() => Promise<Pool>) => {
+  const settings = settingsOf(env);
+  return once(async () => {
+    const pool = new pg.Pool(await settings());
     // An idle client whose server went away emits here; without a listener that would end the process.
     pool.on("error", (error) => console.error("notes: idle database connection failed:", error.message));
     return pool;
   });
+};
+
+/**
+ * A connection of its own, outside the pool, for waiting on the database's notifications (LISTEN holds a
+ * connection for as long as it lasts). It is made, and connected, each time it is asked for.
+ */
+export const makeListener = (env: NodeJS.ProcessEnv): (() => Promise<pg.Client>) => {
+  const settings = settingsOf(env);
+  return async () => {
+    const { max: _max, idleTimeoutMillis: _idle, ...rest } = await settings();
+    const client = new pg.Client({ ...rest, application_name: "mcp-notes-feed", keepAlive: true });
+    await client.connect();
+    return client;
+  };
+};

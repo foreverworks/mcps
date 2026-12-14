@@ -145,6 +145,41 @@ Both transports serve both protocol generations ([below](#protocol-version)):
 a client of 2025-11-25 or earlier and one of 2026-07-28 see the same tools,
 instructions and icons, which `check-docs` holds every server to.
 
+### Telling clients of a change: `live`
+
+A stateless server answers requests and keeps no one waiting. A server whose
+clients want to hear of a change (a shared store that other clients edit) can
+pass `live` to `serve` for two opt-in additions to its HTTP listener
+(`serve/live.ts`); a server that passes nothing behaves exactly as before, and
+neither exists over stdio or on a Worker.
+
+- **`live.routes`: GET routes** below the MCP route (`/events` on `/mcp` is
+  `/mcp/events`). A caller passes the same door as a tool call (the bearer
+  token, the Host check, the rate limit) and the handler runs as that client,
+  so the server's own `client()` works. The per-request time limit does not
+  apply: it exists for a call that never returns, and a stream is meant to stay.
+  `openEventStream` writes the Server-Sent Events headers, a reconnect delay and
+  a heartbeat, and the kit ends every open route when the server closes.
+- **`live.updates`: resource updates.** The MCP notification
+  `notifications/resources/updated` over `subscriptions/listen`, which protocol
+  revision 2026-07-28 defines as one long request, so a server with no session
+  can serve it: a change reaches the clients that hold a stream open, and a
+  client that was away reads what it missed another way. A 2025-era client
+  would need a session for `resources/subscribe` and is not offered the
+  capability. The source starts with the first open stream and stops with the
+  last, and `mayHear` keeps a notification from a stream whose caller may not
+  read the resource (a subscription names an exact URI, so the server publishes
+  one URI for each breadth a client may want).
+
+`live.limits` holds the streams to a number: `maxPerClient` (16), `maxTotal`
+(256) and `maxAgeMs` (one hour). A GET route, a long poll and a
+`subscriptions/listen` request each take one place, before anything is served;
+over a cap the answer is `429` with `Retry-After`. At its age a stream's signal
+is aborted, and one that has not finished two seconds later is cut, so a
+client resumes (a route's `Last-Event-ID`, a new listen) instead of holding a
+socket for ever. A source of updates that fails to start is retried with a
+growing delay for as long as a stream waits for it.
+
 ## The guard
 
 `serve` hands a server's `register` function a proxy of the `McpServer` whose

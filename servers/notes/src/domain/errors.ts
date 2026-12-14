@@ -23,6 +23,8 @@ export type AppError =
   | { readonly kind: "too_large"; readonly message: string; readonly limit: number }
   /** A strict layer refuses a write that adds a link to nothing. */
   | { readonly kind: "unresolved_links"; readonly message: string; readonly unresolved_links: readonly string[] }
+  /** A change cursor older than the oldest event kept: the client must read again in full. */
+  | { readonly kind: "gone"; readonly message: string; readonly oldest_kept: number }
   /** The database refused or could not be reached. */
   | { readonly kind: "database"; readonly message: string; readonly code?: string };
 
@@ -31,6 +33,8 @@ export const configError = (message: string, variable?: string): AppError =>
 export const inputError = (message: string): AppError => ({ kind: "input", message });
 export const forbidden = (message: string): AppError => ({ kind: "forbidden", message });
 export const notFound = (message: string): AppError => ({ kind: "not_found", message });
+
+export const gone = (message: string, oldestKept: number): AppError => ({ kind: "gone", message, oldest_kept: oldestKept });
 
 export const tooLarge = (message: string, limit: number): AppError => ({ kind: "too_large", message, limit });
 export const unresolvedLinks = (message: string, unresolved: readonly string[]): AppError => ({ kind: "unresolved_links", message, unresolved_links: unresolved });
@@ -60,6 +64,8 @@ export const remedyFor = (error: AppError): string => {
       return "split the note, or ask the operator to raise maxNoteBytes in the notes config";
     case "unresolved_links":
       return "create the notes the links name first, or fix the link text; a layer set to report instead of strict only warns";
+    case "gone":
+      return "the cursor is older than the events kept: read the layer again in full (export or list), then call changes with since set to now";
     case "database":
       return "check that the database answers; the message is Postgres's own and names what it refused";
   }

@@ -1,11 +1,14 @@
-import type { McpServer } from "@foreverworks/mcp-kit";
+import { ResourceTemplate, type McpServer } from "@foreverworks/mcp-kit";
 import { z } from "zod";
 
 import type { Deps } from "../app/ports.js";
+import { changes, DEFAULT_CHANGES, MAX_CHANGES } from "../app/usecases/changes.js";
 import { archiveNote, getNote, listNotes, noteHistory, putNote, renameNote, searchNotes, MAX_LIST } from "../app/usecases/notes.js";
 import { DEFAULT_INDEX, indexEntries, MAX_INDEX } from "../app/usecases/indexes.js";
 import { exportLayer, importFiles, MAX_EXPORT } from "../app/usecases/sync.js";
+import { parseNoteUri } from "../domain/events.js";
 import { MAX_PATH } from "../domain/path.js";
+import { fail, inputError } from "../domain/errors.js";
 import { handled } from "./envelope.js";
 
 const layer = z.string().trim().min(1).max(63).describe("The layer the note lives in, such as shared. A client sees only the layers it has a right to.");
@@ -17,6 +20,14 @@ const FILE = z.strictObject({
   path: path,
   content: z.string().describe("The file's whole text, exactly as it is on disk: frontmatter, line endings and a final newline included."),
 });
+
+const TOPIC = z
+  .strictObject({
+    layer,
+    path: path.optional().describe("Only this note, including a rename to or from it."),
+    prefix: z.string().optional().describe("Only notes whose path starts with this, such as notes/ (a rename counts at both of its paths). Not together with path."),
+  })
+  .describe("What to watch: a layer, one note of it, or the notes under a path prefix. Omitted: every layer this client may read.");
 
 /** The whole tool surface. */
 export const registerAll = (server: McpServer, deps: Deps): void => {
@@ -185,5 +196,46 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       },
     },
     handled((a) => importFiles(deps, { layer: a.layer, files: a.files, ...(a.deleted === undefined ? {} : { deleted: a.deleted }), ...(a.complete_prefix === undefined ? {} : { completePrefix: a.complete_prefix }) })),
+  );
+  server.registerTool(
+    "changes",
+    {
+      title: "Changes to notes",
+      description:
+        "What changed since a cursor, without waiting: one event per change (created, updated, renamed, archived) with layer, path, version, who made it and when, " +
+        "never the note's text, oldest first. A rename is one event at the new path with from_path set to the old one. Only notes this client may read appear. " +
+        "Call get to read a changed note, and pass its version as base_version to change it. since is the next_cursor of an earlier call; " +
+        '"now" returns no events and the cursor to start watching from, and omitting it starts from the oldest event kept. ' +
+        "A cursor older than the events kept (eventRetentionDays) is refused (gone): read the layer again in full, then start from now. " +
+        "include_self (default true) says whether this client's own changes are included. " +
+        `Returns at most ${MAX_CHANGES} events, next_cursor and has_more. Over HTTP, GET events below the MCP address (/mcp/events) streams or long-polls the same events.`,
+      inputSchema: {
+        topic: TOPIC.optional(),
+        since: z.union([z.number().int().min(0), z.literal("now")]).optional().describe('A cursor: the next_cursor of an earlier call. "now": no events, and the cursor to start from.'),
+        limit: z.number().int().min(1).max(MAX_CHANGES).optional().describe(`How many events at most. Default ${DEFAULT_CHANGES}.`),
+        include_self: z.boolean().optional().describe("Also return changes this client made. Default true."),
+      },
+    },
+    handled((a) =>
+      changes(deps, {
+        ...(a.topic === undefined ? {} : { topic: { layer: a.topic.layer, ...(a.topic.path === undefined ? {} : { path: a.topic.path }), ...(a.topic.prefix === undefined ? {} : { prefix: a.topic.prefix }) } }),
+        ...(a.since === undefined ? {} : { since: a.since }),
+        ...(a.limit === undefined ? {} : { limit: a.limit }),
+        includeSelf: a.include_self ?? true,
+      }),
+    ),
+  );
+
+  // A note as a resource: what a client that subscribes (2026-07-28 `subscriptions/listen`) re-reads when told it changed.
+  server.registerResource(
+    "note",
+    new ResourceTemplate("notes://{layer}/{+path}", { list: undefined }),
+    { title: "A note", description: "One note's text, by layer and path. Subscribe to a note, to a folder (notes://layer/folder/) or to a layer (notes://layer/) to be told when it changes.", mimeType: "text/markdown" },
+    async (uri) => {
+      const named = parseNoteUri(uri.href);
+      if (named === undefined) return fail(inputError(`${uri.href} is not a note: use notes://<layer>/<path>.md`));
+      const note = await getNote(deps, named);
+      return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: note.content }] };
+    },
   );
 };

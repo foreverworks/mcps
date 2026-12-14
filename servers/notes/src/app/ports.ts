@@ -1,10 +1,14 @@
 import type { NotesConfig } from "../domain/config.js";
+import type { EventKind, Narrowing, NoteEvent } from "../domain/events.js";
 import type { Candidate, Resolution } from "../domain/links.js";
 import type { IndexEntry } from "../domain/indexing.js";
 import type { Derived, NoteRecord } from "../domain/note.js";
 
 /** Why a version exists. */
 export type Op = "create" | "revive" | "update" | "restore" | "rename" | "archive";
+
+/** The feed's line for a change: what it was and, for a rename, where the note came from. */
+export type EventDraft = { readonly kind: EventKind; readonly fromPath: string | null };
 
 /** One change to one note: the next version of it. */
 export type Change = {
@@ -21,6 +25,8 @@ export type Change = {
   readonly links: readonly Resolution[];
   /** The index entries of the new version: those of an index note, none for any other note and for an archived one. They replace what the path had. */
   readonly indexEntries: readonly IndexEntry[];
+  /** What the change feed records for it, in the same transaction; none when the change is not one a reader of the feed sees (the old half of a rename). */
+  readonly event: EventDraft | undefined;
 };
 
 /**
@@ -119,6 +125,24 @@ export type IndexCursor = { readonly indexPath: string; readonly position: numbe
 
 /** An index entry with the index note it belongs to. */
 export type IndexRow = IndexEntry & { readonly indexPath: string };
+export type EventQuery = Narrowing & {
+  /** The layers to read: the ones the client may read, narrowed to the topic's. */
+  readonly layers: readonly string[];
+  /** A cursor: only events after it; `now` is the newest event in scope, so nothing is returned and the cursor is where a client starts watching. Omitted: from the oldest event kept. */
+  readonly since: number | "now" | undefined;
+  /** Leave out events made by this client. */
+  readonly excludeActor: string | undefined;
+  readonly limit: number;
+};
+
+export type EventPage = {
+  readonly events: readonly NoteEvent[];
+  readonly hasMore: boolean;
+  /** The newest event in the query's layers and topic, whoever made it and whatever the cursor: a client that is caught up may move its cursor there. */
+  readonly head: number;
+  /** The newest event that retention removed from these layers (0: none): a cursor below it has lost events. */
+  readonly pruned: number;
+};
 
 export type Store = {
   readonly get: (layer: string, path: string) => Promise<NoteRecord | undefined>;
@@ -136,6 +160,19 @@ export type Store = {
   readonly index: (query: IndexQuery) => Promise<{ readonly entries: readonly IndexRow[]; readonly hasMore: boolean }>;
   /** The paths of the notes that have index entries in a layer. */
   readonly indexedPaths: (layer: string) => Promise<readonly string[]>;
+  /** The change feed: events in seq order, only of `layers` (and the topic), which the caller has already checked the client may read. */
+  readonly events: (query: EventQuery) => Promise<EventPage>;
+  /** Every event after a cursor, of every layer, for the process's own fan-out (never for a client). */
+  readonly eventsAfter: (since: number, limit: number) => Promise<readonly NoteEvent[]>;
+  /** The newest event of any layer, 0 when there is none. */
+  readonly eventHead: () => Promise<number>;
+  /** Removes the events made before a time, remembering how far they went; answers how many. */
+  readonly pruneEvents: (before: Date) => Promise<number>;
+  /**
+   * Calls `listener` with each batch of new events, as they are committed, until the returned function is called. The first listener
+   * starts the one connection that waits for them (rejecting here when it cannot); it ends with the last.
+   */
+  readonly watch: (listener: (events: readonly NoteEvent[]) => void) => Promise<() => void>;
   readonly transaction: <T>(work: (tx: WriteTx) => Promise<T>) => Promise<T>;
 };
 

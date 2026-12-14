@@ -16,6 +16,7 @@ const config: NotesConfig = {
     ghost: { nowhere: "write" },
   },
   maxNoteBytes: 100,
+  eventRetentionDays: 30,
 };
 
 describe("rights", () => {

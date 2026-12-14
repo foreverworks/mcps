@@ -34,6 +34,7 @@ const CONFIG: NotesConfig = {
   layers: { shared: { links: "report", indexes: [] }, strict: { links: "strict", indexes: [] }, wiki: { links: "report", indexes: ["index.md", "hubs/*.md"] } },
   clients: { laptop: { shared: "write", strict: "write", wiki: "write" }, indexer: { shared: "read", wiki: "read" } },
   maxNoteBytes: 4 * 1024 * 1024,
+  eventRetentionDays: 30,
 };
 
 const sha = (text: string): string => createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
@@ -83,7 +84,7 @@ describe.skipIf(adminUrl === "")("the Postgres store", () => {
     const fresh = [makeStore(pool), makeStore(pool), makeStore(pool)];
     await Promise.all(fresh.map((s) => s.get("shared", "none.md")));
     const tables = await sql<{ table_name: string }>("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name");
-    expect(tables.map((t) => t.table_name)).toEqual(["index_entries", "links", "note_versions", "notes"]);
+    expect(tables.map((t) => t.table_name)).toEqual(["index_entries", "links", "note_event_floor", "note_events", "note_versions", "notes"]);
     const extensions = await sql<{ extname: string }>("SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'");
     expect(extensions).toEqual([]);
   });

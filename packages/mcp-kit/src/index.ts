@@ -93,6 +93,8 @@ export {
   type ClientTokens,
 } from "./serve.js";
 export type { Product } from "./serve/icons.js";
+export type { GetCall, GetRoute, Live, LiveLimits, ResourceUpdates } from "./serve/live.js";
+export { openEventStream, sseComment, sseFrame, type EventStream } from "./serve/sse.js";
 export { hostAccepted, PUBLIC_CLIENT, PUBLIC_UNMETERED_CLIENT, type AllowedHost, type PublicHost } from "./serve/public.js";
 export { allowedHostText, isLoopbackAddress, LOOPBACK_ADDRESS, urlHost } from "./serve/bind.js";
 export { makeVerifier, oauthResourceFrom, resourceMetadataOf, type CallerIdentity, type OAuthResource } from "./serve/oauthResource.js";
@@ -220,6 +222,7 @@ export {
   getDefaultEnvironment,
   InMemoryTransport,
   McpServer,
+  ResourceTemplate,
   StdioClientTransport,
   StreamableHTTPClientTransport,
   type CallToolResult,

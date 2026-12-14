@@ -28,7 +28,9 @@ import {
   type Refused,
   routeRefusal,
   tooManyRequests,
+  tooManyStreams,
 } from "./serve/gate.js";
+import { checkRoutes, isListenRequest, makeOpenCalls, makeUpdateBus, routeFor, runRoute } from "./serve/live.js";
 import { makeOwnFiles, type OwnFiles } from "./serve/ownFiles.js";
 import { requestContext } from "./serve/guard.js";
 import { type CallerIdentity, makeVerifier, metadataPathsFor, type OAuthResource, oauthResourceFrom, resourceHostOf, resourceMetadataOf, resourceMetadataUrlFor } from "./serve/oauthResource.js";
@@ -457,7 +459,12 @@ const serveHttp = async (
   const state = { bound: 0 };
   const onerror = (error: Error): void => console.error(`${options.name}: request failed:`, error);
   const ownFiles = ownFilesFor(files, runtime.settings);
-  const modern = modernHandler(runtime, limits.maxBodyBytes, onerror, ownFiles);
+  // GET routes and resource updates (serve/live.ts), for a server that asked for them.
+  const { live } = options;
+  const openCalls = makeOpenCalls(live?.limits);
+  const updateBus = live?.updates === undefined ? undefined : makeUpdateBus(live.updates, runtime.log);
+  const modernRuntime: Runtime = updateBus === undefined ? runtime : { ...runtime, pushesUpdates: true };
+  const modern = modernHandler(modernRuntime, limits.maxBodyBytes, onerror, ownFiles, updateBus);
   const serveModern = toNodeHandler(modern, { onerror, maxRequestBodySize: limits.maxBodyBytes });
 
   // With an inbox on, nothing but these bounds stops a body from taking as long as it likes to arrive
@@ -493,6 +500,16 @@ const serveHttp = async (
       const limited = hasClientCeiling(runtime.settings, client);
       return serveFile({ files, service: options.name, client, limited, ...(ownFiles === undefined ? {} : { ownFiles }), log: runtime.log, reply, timeoutMs: limits.timeoutMs }, fileRoute, req, res);
     }
+    // A GET route of the server's own: the same door and the same rate, and no time limit, since a stream has no end to wait for.
+    const route = routeFor(live, req.url, where.path);
+    if (route !== undefined) {
+      if (req.method !== "GET") return refuse(res, { status: 405, message: "GET only", headers: { allow: "GET" } }, early);
+      const turn = admitted(caller);
+      if (!turn.allowed) return refuse(res, tooManyRequests(turn.retryAfterSec), early);
+      const place = openCalls.admit(client, res);
+      if ("retryAfterSec" in place) return refuse(res, tooManyStreams(place.retryAfterSec), early);
+      return runRoute(route, { client, ...(identity === undefined ? {} : { identity }), req, res, signal: place.signal, target: req.url }, runtime.log);
+    }
     const offRoute = routeRefusal(req.url, req.method, where.path);
     if (offRoute !== undefined) return refuse(res, offRoute, early);
 
@@ -508,6 +525,11 @@ const serveHttp = async (
     // Node's request types a method as optional; the SDK's adapter wants it, and a request always has one.
     const incoming = req as NodeIncomingMessageLike;
     if (caller.authInfo !== undefined) incoming.auth = caller.authInfo;
+    // A `subscriptions/listen` request is a stream: it takes a place like a GET route does, before anything is served.
+    if (live?.updates !== undefined && isListenRequest(read.body)) {
+      const place = openCalls.admit(client, res);
+      if ("retryAfterSec" in place) return refuse(res, tooManyStreams(place.retryAfterSec));
+    }
     const dispatch = await dispatchOf(await toWebRequest(incoming, read.body), read.body);
     const server = dispatch.era === "legacy" ? fresh(runtime, "legacy", "http", ownFiles) : undefined;
     res.on("close", () => void server?.close());
@@ -565,6 +587,8 @@ const serveHttp = async (
     address: (http.address() as AddressInfo).address,
     close: async () => {
       await sweeping?.stop();
+      openCalls.closeAll();
+      await updateBus?.close();
       await modern.close();
       await new Promise<void>((resolve) => http.close(() => resolve()));
     },
@@ -574,6 +598,7 @@ const serveHttp = async (
 export const serve = async (options: ServeOptions): Promise<Served> => {
   const env = options.env ?? process.env;
   checkPolicy(options.name, options.register, options.policy);
+  checkRoutes(options.name, options.live?.routes);
   const listen = listenFrom(env);
   const settings = options.settings ?? guardSettingsFrom(env);
   if (listen.kind === "public") checkPublicServer(options, settings, (listen.unmetered ?? []).length > 0);

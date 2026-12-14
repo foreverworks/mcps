@@ -28,6 +28,7 @@ const CONFIG: NotesConfig = {
     indexer: { shared: "read" },
   },
   maxNoteBytes: 200,
+  eventRetentionDays: 30,
 };
 
 const connected = async (over: { readonly client?: string; readonly config?: NotesConfig } = {}) => {
@@ -55,7 +56,7 @@ describe("the tool surface", () => {
     const { tools } = await mcp.listTools();
     await expect(`${JSON.stringify(tools, null, 2)}\n`).toMatchFileSnapshot("./tools.snapshot.json");
     expect(() => checkPolicy("notes", (s) => registerAll(s, buildDeps({})), POLICY)).not.toThrow();
-    expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual(["export", "get", "history", "index", "list", "search"]);
+    expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual(["changes", "export", "get", "history", "index", "list", "search"]);
     expect(idempotentWrites(POLICY)).toEqual(["import"]);
   });
 
@@ -85,7 +86,7 @@ describe("the config file", () => {
 
   it("reads layers, rights and the limit, with the defaults", async () => {
     const config = await loadConfig(await write(JSON.stringify({ layers: { shared: { links: "strict" }, "box-a": {} }, clients: { "box-a": { shared: "write" } } })));
-    expect(config).toEqual({ layers: { shared: { links: "strict", indexes: [] }, "box-a": { links: "report", indexes: [] } }, clients: { "box-a": { shared: "write" } }, maxNoteBytes: 2 * 1024 * 1024 });
+    expect(config).toEqual({ layers: { shared: { links: "strict", indexes: [] }, "box-a": { links: "report", indexes: [] } }, clients: { "box-a": { shared: "write" } }, maxNoteBytes: 2 * 1024 * 1024, eventRetentionDays: 30 });
   });
 
   it("reads a layer's index patterns, and refuses one that is not a pattern, naming it", async () => {

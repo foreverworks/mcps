@@ -45,6 +45,78 @@
     }
   },
   {
+    "name": "changes",
+    "title": "Changes to notes",
+    "description": "What changed since a cursor, without waiting: one event per change (created, updated, renamed, archived) with layer, path, version, who made it and when, never the note's text, oldest first. A rename is one event at the new path with from_path set to the old one. Only notes this client may read appear. Call get to read a changed note, and pass its version as base_version to change it. since is the next_cursor of an earlier call; \"now\" returns no events and the cursor to start watching from, and omitting it starts from the oldest event kept. A cursor older than the events kept (eventRetentionDays) is refused (gone): read the layer again in full, then start from now. include_self (default true) says whether this client's own changes are included. Returns at most 500 events, next_cursor and has_more. Over HTTP, GET events below the MCP address (/mcp/events) streams or long-polls the same events.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "object",
+          "properties": {
+            "layer": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "description": "The layer the note lives in, such as shared. A client sees only the layers it has a right to."
+            },
+            "path": {
+              "description": "Only this note, including a rename to or from it.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "prefix": {
+              "description": "Only notes whose path starts with this, such as notes/ (a rename counts at both of its paths). Not together with path.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "layer"
+          ],
+          "additionalProperties": false,
+          "description": "What to watch: a layer, one note of it, or the notes under a path prefix. Omitted: every layer this client may read."
+        },
+        "since": {
+          "description": "A cursor: the next_cursor of an earlier call. \"now\": no events, and the cursor to start from.",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "const": "now"
+            }
+          ]
+        },
+        "limit": {
+          "description": "How many events at most. Default 100.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "include_self": {
+          "description": "Also return changes this client made. Default true.",
+          "type": "boolean"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Changes to notes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
     "name": "export",
     "title": "Export a layer",
     "description": "Every note of a layer with its full text, in order of change, to keep a folder in step with the layer. Archived notes are included, marked archived, so the mirror can delete them. Each file has path, content, sha256 (of the content's bytes), version and archived. Pass the next_cursor of the last page as since to get only what changed after it; has_more says another page follows. A page holds at most 500 notes and about 4 MiB.",

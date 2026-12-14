@@ -86,6 +86,9 @@ export const routeRefusal = (target: string | undefined, method: string | undefi
 /** Step 5's refusal: the bucket is empty, and says when a token is back. */
 export const tooManyRequests = (retryAfterSec: number): Refused => ({ status: 429, message: "too many requests", headers: { "retry-after": String(retryAfterSec) } });
 
+/** A stream or long poll over a cap (`Live.limits`): the client is told to try again when one of its own has ended. */
+export const tooManyStreams = (retryAfterSec: number): Refused => ({ status: 429, message: "too many open streams", headers: { "retry-after": String(retryAfterSec) } });
+
 /** Step 6, before a byte is read: a body whose declared length is over the limit. */
 export const declaredTooLarge = (contentLength: string | null | undefined, maxBytes: number): boolean => Number(contentLength ?? "0") > maxBytes;
 

@@ -6,7 +6,7 @@ import { affectedTexts, extractLinks, resolveLinks, unresolvedOf } from "../../d
 import { byteLength, contentProblem, deriveNote, type NoteRecord } from "../../domain/note.js";
 import { pathProblem, stemOf } from "../../domain/path.js";
 import type { LinkMode } from "../../domain/config.js";
-import type { Op, WriteTx } from "../ports.js";
+import type { EventDraft, Op, WriteTx } from "../ports.js";
 
 /** What every write of one call shares. */
 export type WriteContext = {
@@ -26,6 +26,17 @@ export const requireNote = (path: string, content: string, maxBytes: number): vo
   if (byteLength(content) > maxBytes) return fail(tooLargeError(`the note is ${byteLength(content)} bytes; the limit is ${maxBytes}`, maxBytes));
 };
 
+/**
+ * What the feed records for a version: a new or revived note is `created`, a changed one `updated`, an archived
+ * one `archived`, and a rename is one event at the new path naming the path it left (the archive of the old path
+ * is the other half of the same rename and adds nothing).
+ */
+export const eventOf = (op: Op, archived: boolean, renamedFrom: string | undefined): EventDraft | undefined => {
+  if (op === "rename") return archived || renamedFrom === undefined ? undefined : { kind: "renamed", fromPath: renamedFrom };
+  if (archived) return { kind: "archived", fromPath: null };
+  return { kind: op === "update" ? "updated" : "created", fromPath: null };
+};
+
 const asCandidate = (path: string, name: string | null, stem: string): Candidate => ({ path, name, stem });
 
 /**
@@ -39,7 +50,7 @@ const asCandidate = (path: string, name: string | null, stem: string): Candidate
 export const saveNote = async (
   tx: WriteTx,
   ctx: WriteContext,
-  args: { readonly path: string; readonly content: string; readonly op: Op; readonly archived: boolean; readonly previous: NoteRecord | undefined; readonly batch?: readonly Candidate[]; readonly alreadyLinked?: readonly string[] },
+  args: { readonly path: string; readonly content: string; readonly op: Op; readonly archived: boolean; readonly previous: NoteRecord | undefined; readonly batch?: readonly Candidate[]; readonly alreadyLinked?: readonly string[]; readonly renamedFrom?: string },
 ): Promise<{ readonly note: NoteRecord; readonly unresolved: readonly string[] }> => {
   const { path, content, op, archived, previous } = args;
   const derived = deriveNote(path, content);
@@ -60,7 +71,7 @@ export const saveNote = async (
   // An index note's list items are parsed in the same transaction; an archived note, and one no pattern names, keeps none.
   const indexEntries = archived || !matchesAny(ctx.indexes, path) ? [] : parseIndex(path, content);
 
-  const note = await tx.save({ layer: ctx.layer, path, content, derived, version: (previous?.version ?? 0) + 1, archived, op, by: ctx.by, at: ctx.at, links, indexEntries });
+  const note = await tx.save({ layer: ctx.layer, path, content, derived, version: (previous?.version ?? 0) + 1, archived, op, by: ctx.by, at: ctx.at, links, indexEntries, event: eventOf(op, archived, args.renamedFrom) });
   const texts = affectedTexts(before, self);
   if (texts.length > 0) await tx.reresolve(ctx.layer, texts);
   return { note, unresolved: unresolvedOf(links) };

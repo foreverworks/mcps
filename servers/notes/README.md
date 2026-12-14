@@ -105,6 +105,8 @@ exist; a table made by an earlier version is brought up to date in place. Where 
   names but `layers` does not define stops the server's first call with a
   `config` error.
 - **`maxNoteBytes`** is the largest note, in bytes of UTF-8 text. Default 2 MiB.
+- **`eventRetentionDays`** is how long the change feed keeps its events
+  ([below](#hearing-about-changes)). Default 30.
 
 The file is read on the first call that needs it, and a restart picks up a
 change.
@@ -138,6 +140,7 @@ that names it. Every failure is a typed code (`forbidden`, `not_found`,
 | `put` | write | Creates a note (`base_version` 0) or replaces it from the version you read; refuses a write that is not based on the current version, returning the current note. |
 | `rename` | write | Moves a note to a new path, keeping its text; the old path becomes an archived note. |
 | `archive` | write | Takes a note out of search and listings, keeping every version; `put` brings it back. |
+| `changes` | read | What changed since a cursor, without waiting: one event per created, updated, renamed or archived note, with its version and who made it, never its text. Narrowed to a layer, a folder or one note. |
 | `import` | write | Makes a layer hold the given files, with no base version: unchanged files change nothing, `deleted` and `complete_prefix` archive what is gone. Running it twice changes nothing the second time. |
 
 ## How it works
@@ -241,6 +244,97 @@ kept in the stored text like every other character.
 description (weighted higher) and body, queried with `websearch_to_tsquery`. It
 does not stem or drop words, so it behaves the same in any language, and it needs
 no extension.
+
+### Hearing about changes
+
+When several assistants work on the same notes from different machines, each
+needs to learn that another changed a note it is working on, without polling
+and without missing a change while it was away. Every change writes one event,
+in the same transaction as the change, to a log in the same database: layer,
+path (and `from_path` for a rename), the new version, the kind (`created`,
+`updated`, `renamed`, `archived`), the client token that made it, and when.
+Events carry no text. A client receives an event only for a note it may read, by
+the same layer rights as `get`. A topic is a filter, not an object: a layer, a
+folder (`shared:notes/`) or one note (`shared:notes/a.md`); an open stream or a
+saved cursor is the whole subscription.
+
+Events older than `eventRetentionDays` are pruned. A cursor older than the
+oldest event kept is refused (`gone` from the tool, `410` over HTTP): read the
+layer again in full, then start from `now`. Two cases are not refused, because
+nothing tells them from a fresh start: no `since` at all, and `since: 0`, which
+begin at the oldest event still kept, so after pruning that is a partial
+history. A client that needs all of it reads the layer with `export` and
+follows from `now`.
+
+**The feed starts empty.** The events table is created the first time the
+server runs with this version, and nothing is written into it for notes that
+already exist: there is no backfill. A client that wants what is stored lists or
+exports the layer first (`export` pages through it), takes `next_cursor` from
+`changes` with `since: "now"` before it starts reading, and follows from there.
+Reading the cursor first and the notes second means a change made in between is
+seen twice rather than missed.
+
+There are three ways in, and the version check of `put` stays the guard that
+catches whatever a client did not hear in time.
+
+- **The `changes` tool** answers at once with the events after a cursor and a
+  new `next_cursor`. `since: "now"` returns no events and the cursor to start
+  from. It includes the caller's own changes unless `include_self` is false, so
+  a mirror can see the number of its own write.
+- **HTTP**, for an HTTP server (a stream, a long poll or a subscription each
+  takes one of 16 places for a token and 256 for the server, and is ended after
+  an hour; over the cap the answer is `429` with `Retry-After`, and an ended
+  stream is resumed with `Last-Event-ID`): `GET /mcp/events?topic=shared:notes/` with the
+  same bearer token. With `Accept: text/event-stream` it is a Server-Sent Events
+  stream (`id` is the cursor, resumed with the standard `Last-Event-ID` header,
+  with a heartbeat that keeps it open); without, a long poll that answers on the
+  first event or after `wait` seconds (25 by default, at most 55). Both leave out
+  the caller's own changes unless `include_self=1`. The server holds one
+  Postgres `LISTEN` connection and fans a `NOTIFY` out to its open streams, and
+  a stream catches up from the log when the connection was lost.
+- **MCP resource updates**, for clients of protocol revision 2026-07-28: a note
+  is the resource `notes://<layer>/<path>`, and a client may subscribe to one
+  note, a folder (`notes://shared/notes/`) or a layer (`notes://shared/`) and
+  is sent `notifications/resources/updated`. A client of an older revision has
+  no session to subscribe in (the server keeps none) and is not offered
+  subscriptions; it uses the tool or HTTP.
+
+#### `mcp-notes watch`
+
+```sh
+mcp-notes watch shared:notes/ --url https://notes.example.net/mcp --token-file ~/.config/notes/token --once
+```
+
+Reads the stream and prints one JSON line for each change. The cursor is kept
+for each server, topic, token and `--include-self` choice under `$XDG_STATE_HOME/notes/` (`~/.local/state/notes/`
+when unset), so `--since` is optional. The client's own changes are left out
+unless `--include-self`. Changes that arrive within `--window` seconds (30 by
+default) of each other are printed together as one batch. `--once` exits after
+the first batch; an agent runs it in the background and is woken when it exits.
+The first change after a quiet spell is printed at once, and changes that follow
+within the window wait and are printed together when it ends, so an agent is
+told within a moment and a burst of writes costs one batch for each window.
+The saved cursor only moves forward and is flushed to disk before it is
+reported. Exit status 3 means the saved cursor is older than the events kept:
+the file then holds a marker instead of a cursor, and a rerun is refused (again
+with status 3) until the notes have been read in full and `--since now` is
+given, so a start from the present cannot hide what was lost. It is a
+subcommand of the server's own program, so `npx -y @foreverworks/mcp-notes watch ...`
+works where the server is installed. `mcp-notes help`, `--help` and `-h` print
+its usage instead of starting the server.
+
+It reads the server's address and token from `--url` and `--token-file`, or from
+`NOTES_URL` and `NOTES_TOKEN_FILE` (`NOTES_TOKEN` holds the token directly).
+
+#### Agents working on the same note
+
+1. Read the note with `get` and keep its `version`.
+2. Start `mcp-notes watch <layer>:<path> --once` in the background.
+3. Work. When the watcher exits it printed the changes: `get` the note again,
+   merge, and continue from the new version.
+4. Write with `put` and the version you hold. If another client wrote first
+   without your watcher having woken yet, `put` is refused as `stale` and
+   carries the current note; merge and try again.
 
 ## Limitations
 

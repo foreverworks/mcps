@@ -83,4 +83,21 @@ export const SCHEMA: readonly string[] = [
   "DROP INDEX IF EXISTS index_entries_layer_idx",
   "CREATE INDEX IF NOT EXISTS index_entries_path_idx ON index_entries (layer, index_path, position)",
   "CREATE INDEX IF NOT EXISTS index_entries_target_idx ON index_entries (layer, target)",
+  `CREATE TABLE IF NOT EXISTS note_events (
+     seq       bigserial   PRIMARY KEY,
+     layer     text        NOT NULL,
+     path      text        NOT NULL,
+     from_path text,
+     version   integer     NOT NULL,
+     kind      text        NOT NULL,
+     actor     text        NOT NULL,
+     at        timestamptz NOT NULL
+   )`,
+  "CREATE INDEX IF NOT EXISTS note_events_layer_seq_idx ON note_events (layer, seq)",
+  "CREATE INDEX IF NOT EXISTS note_events_at_idx ON note_events (at)",
+  // The newest event retention removed from a layer, so a cursor below it is known to have lost events.
+  `CREATE TABLE IF NOT EXISTS note_event_floor (
+     layer text   PRIMARY KEY,
+     seq   bigint NOT NULL
+   )`,
 ];

@@ -7,5 +7,5 @@
  */
 export { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 export { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-export { McpServer } from "@modelcontextprotocol/server";
+export { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 export type { CallToolResult, Icon, Implementation, ProtocolEra, Tool, ToolAnnotations, Transport } from "@modelcontextprotocol/server";
