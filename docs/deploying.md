@@ -501,6 +501,11 @@ packages so that nothing else comes along:
 To build it yourself, from a checkout:
 `docker build --target rag -t mcps-rag .`
 
+The parsers can also run apart from the server: `MCP_SERVER=rag-extractor` starts the rag package's extractor
+sidecar from this image, which serves them over HTTP with no database and no folders, and the server then runs from
+the plain image with `RAG_EXTRACT_URL` set. The [rag README](../servers/rag/README.md#run-the-parsers-in-a-container-of-their-own)
+has the settings and a Compose file.
+
 ## A server on another machine
 
 When a server runs in a container on another host, its clients no longer share

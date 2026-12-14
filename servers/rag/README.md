@@ -94,6 +94,9 @@ The commands above set only what is required; [Configuration](#configuration) ha
 | `RAG_SOURCE_ROOTS` | no | Folders, separated by `:`, the server may index from in place, besides `MCP_FILE_ROOTS`. Links inside them are never followed. |
 | `RAG_OCR_LANGUAGE` | no | Tesseract language code(s) for OCR when a call names none. Default `eng`. |
 | `RAG_MAX_FILE_BYTES` | no | Largest file it reads. Default 200 MiB. |
+| `RAG_EXTRACT_URL` | no | Base URL of an [extractor sidecar](#run-the-parsers-in-a-container-of-their-own), such as `http://extractor:8081`. Set, the server sends each file's bytes there instead of running the parsers itself, and `health` lists the sidecar's tools. Unset, the parsers run in this process. A URL that is not `http(s)` or whose host `MCP_EGRESS_ALLOW` does not list stops the server at start. |
+| `RAG_EXTRACT_TOKEN_FILE` | with `RAG_EXTRACT_URL` | File holding the bearer token the sidecar requires; the sidecar reads the same setting for the same file's content. Read on each call, so a rotated token needs no restart. |
+| `RAG_EXTRACT_TIMEOUT_MS` | no | Deadline for one file at the sidecar. Default 900000 (15 minutes), long enough for OCR of a long scan. |
 | `RAG_EMBED_BATCH` | no | Texts per embed request. Default 32, text-embeddings-inference's default limit. |
 | `RAG_RERANK_BATCH` | no | Passages per rerank request; a search with more candidates sends several. Default 32, text-embeddings-inference's default `--max-client-batch-size`. |
 | `RAG_CLOUDFLARE_ACCOUNT_ID` | no, yes for [Workers AI alone](#workers-ai-alone) | The Cloudflare account that runs Workers AI, for collections indexed there. |
@@ -969,6 +972,79 @@ sorted, with `named_only_unknown` for names that match no collection yet and
 `named_only_invalid` (health not ok) for entries that are not collection names.
 A collection on both lists is local-only, and its replies say so. The variable
 is read when the server starts.
+
+### Run the parsers in a container of their own
+
+The parsers (`pdftotext`, `ocrmypdf`, `tesseract`, `pandoc`) read files that came from anywhere, and a bug in one
+should not reach the index. The package has a second entry point, `dist/extractor.js` (`npm run start:extractor` in a clone), that serves them over HTTP with no
+database, no file folders and no secret but a bearer token: run it beside the server, on a network that holds nothing
+else, and the server needs no parsers of its own.
+
+On the server, set `RAG_EXTRACT_URL` and `RAG_EXTRACT_TOKEN_FILE`. The sidecar reads only these:
+
+| Variable | Meaning |
+|---|---|
+| `RAG_EXTRACT_TOKEN_FILE` | Required. File holding the bearer token callers must present; compared in constant time. Without it the sidecar does not start. |
+| `RAG_EXTRACT_PORT` | Required. The port to listen on. |
+| `RAG_EXTRACT_HOST` | The address to bind. Default `127.0.0.1`; use `0.0.0.0` inside a container. |
+| `RAG_MAX_FILE_BYTES` | The largest body it accepts, the same setting and default (200 MiB) as the server's: a larger body is refused with 413 before it is read when its length is declared. |
+
+The wire, in case another client wants it:
+
+- `POST /extract` with `Authorization: Bearer <token>`, the file's bytes as the body (`application/octet-stream`) and
+  the rest in headers: `X-Rag-Name` (the file name, percent-encoded), `X-Rag-Kind` (JSON, one of
+  `{"kind":"pdf"}`, `{"kind":"image"}`, `{"kind":"pandoc","from":"docx"}`, `{"kind":"markdown"}`, `{"kind":"text"}`),
+  `X-Rag-Language` (Tesseract codes) and `X-Rag-Ocr` (`true` or `false`). The answer is the extraction as JSON:
+  `{"sections":[{"location","text"}],"pages"?,"ocrPages"?,"warnings":[],"complete":true}`.
+- `GET /tools` with the token: each tool and its version, or why it is missing. `GET /healthz` needs no token and
+  answers `ok` while the process serves.
+- A failure is `{"error": {"kind": ..., ...}}` with one of the server's own error kinds (`extract` for a parser that
+  failed on the file, `input` for a body that is too large), so a caller sees what it would have seen in process. A
+  wrong token is 401 and surfaces as a `config` error naming `RAG_EXTRACT_TOKEN_FILE`; a sidecar that does not answer
+  is an `extract` error naming `RAG_EXTRACT_URL`, and `health` reports it as a missing extractor.
+
+The image has both: the `rag` stage (`:<sha>-rag`) holds the parsers and runs the sidecar with `MCP_SERVER=rag-extractor`,
+and the plain image (`:<sha>`) runs the server, which then needs no parsers. With Compose:
+
+```yaml
+services:
+  rag:
+    image: ghcr.io/foreverworks/mcps:<sha>          # the plain image: no parsers
+    environment:
+      MCP_SERVER: rag
+      MCP_HTTP_PORT: "8080"
+      MCP_HTTP_HOST: 0.0.0.0
+      RAG_DATABASE_URL: postgresql://rag@db:5432/rag
+      RAG_EXTRACT_URL: http://extractor:8081
+      RAG_EXTRACT_TOKEN_FILE: /run/secrets/extract-token
+      # ...the embedding and rerank settings above
+    secrets: [extract-token]
+    networks: [default, parsers]
+
+  extractor:
+    image: ghcr.io/foreverworks/mcps:<sha>-rag      # the rag stage: the parsers
+    environment:
+      MCP_SERVER: rag-extractor
+      RAG_EXTRACT_PORT: "8081"
+      RAG_EXTRACT_HOST: 0.0.0.0
+      RAG_EXTRACT_TOKEN_FILE: /run/secrets/extract-token
+    secrets: [extract-token]
+    networks: [parsers]
+    read_only: true
+    tmpfs: [/tmp]
+
+networks:
+  parsers:
+    internal: true      # no route out: the sidecar needs none
+
+secrets:
+  extract-token:
+    file: ./extract-token
+```
+
+The sidecar writes each file to a temporary folder to run the parsers on it, so it needs a writable `/tmp` and nothing
+else. Indexing a file now costs one HTTP round trip with its bytes, in both directions of the same network; for a
+folder of large scans that is small next to OCR.
 
 ## Limitations
 
