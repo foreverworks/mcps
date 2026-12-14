@@ -69,6 +69,12 @@
         "required": false,
         "description": "Path of a JSON file naming a notes server and the collections to keep in step with its notes as they change."
       },
+      "RAG_RIGHTS_FILE": {
+        "title": "Rights of each client",
+        "type": "file",
+        "required": false,
+        "description": "Path of a JSON file giving each client the collections it reads and writes and the notes layers it sees. Unset, every client may do everything."
+      },
       "RAG_SOURCE_MIGRATION_FILE": {
         "title": "Source migration plan",
         "type": "file",

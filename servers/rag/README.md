@@ -104,6 +104,9 @@ The commands above set only what is required; [Configuration](#configuration) ha
 | `RAG_REMOTE_CONCURRENCY` | no | Files indexed at once for a collection embedded at a remote provider. Default 8; the local endpoint always takes one at a time. |
 | `RAG_FOLLOW_FILE` | no | A JSON file that names a [notes server](../notes/README.md) to follow and the collections to keep in step with it. Unset, nothing is followed. A file that cannot be used stops the server at start. See [Keeping a collection in step with a notes server](#keeping-a-collection-in-step-with-a-notes-server). |
 | `RAG_SOURCE_MIGRATION_FILE` | no | A JSON plan that gives collections made before [source kinds](#source-kinds) their kind at start, in place, keeping their embeddings. A plan that cannot be used stops the server at start. See [Migrating collections made before kinds](#migrating-collections-made-before-kinds). |
+| `RAG_RIGHTS_FILE` | no | A JSON file that gives each client its own rights: the collections it reads and writes, the notes layers it sees, and whether it administers the server. Unset, every client may do everything. A file that cannot be used stops the server at start. See [Several clients, each with its own rights](#several-clients-each-with-its-own-rights). |
+| `RAG_WRITE_CONCURRENCY` | no | Write calls (`index_path`, `import_chunks`, `import_collection`, `remove_source`) that run at once, for every client together; the others wait their turn. Searches never wait for them. Default 2. |
+| `RAG_OUTBOX_DIR` | no | The folder `export_collection` writes its files to. Default `outbox` in the server's state folder (`RAG_STATE_DIR`, see [docs/configuration.md](../../docs/configuration.md)). |
 
 Without them the server still starts and lists its tools, and each call that
 needs one answers a `config` error naming it. Files are read from
@@ -279,6 +282,9 @@ token and sends your text to Cloudflare.
 **read** changes nothing; **write** changes this server's own index, which the
 files can always rebuild; `drop_collection` is marked for a person to approve
 each call (see Confirmation in [docs/security.md](../../docs/security.md)).
+With a [rights file](#several-clients-each-with-its-own-rights), each client
+sees and changes only what its rights give it, and `create_collection`,
+`snapshot_collections` and `drop_collection` are for administrators.
 
 | Tool | Access | What it does |
 |---|---|---|
@@ -295,6 +301,8 @@ each call (see Confirmation in [docs/security.md](../../docs/security.md)).
 | `expand` | read | The chunks around a search result, in order, with what the document is. |
 | `similar` | read | The documents of a collection that say most nearly the same thing as one you name: a score (1 for identical text), how much of each is found in the other, and the closest pair of passages. For duplicates to merge, related documents, or a document's neighbours before you write a new one. |
 | `read_document` | read | A document's indexed text, chunk by chunk with locations, a page of it at a time. |
+| `export_collection` | read | Writes a collection, or the documents under a key prefix, to one gzipped JSONL file in the outbox: what each document is and every chunk with its embedding, so another server can take it without embedding anything again. |
+| `import_collection` | write | Takes a file `export_collection` wrote into a collection of this server made with the same embedding model, its own kind or another one, with `rekey` moving every reference from one prefix to another. A document already there with the same content is passed over; nothing is embedded. |
 
 ### Confirmation
 
@@ -814,6 +822,84 @@ What changes from a server with local endpoints:
 - A server with a local embedding endpoint and no `RAG_RERANK_URL` scores
   candidates at Workers AI the same way when `RAG_QUERY_PROVIDER=cloudflare`,
   and has no local reranker to fall back on.
+
+### Several clients, each with its own rights
+
+One server can serve several clients, each seeing only its share: two machines
+that each read their own notes layer and the shared one, a writer that fills one
+collection, an administrator that sees everything. Over HTTP each client comes
+with its own bearer token, and the token's name is the client's name
+(`MCP_HTTP_TOKENS_DIR` in [docs/configuration.md](../../docs/configuration.md)).
+`RAG_RIGHTS_FILE` names a JSON file that says what each name may do:
+
+```json
+{
+  "clients": {
+    "box-a": { "read": ["memory", "docs"], "layers": ["shared", "box-a"] },
+    "box-b": { "read": ["memory", "docs"], "layers": ["shared", "box-b"] },
+    "writer": { "write": ["docs"] },
+    "admin": { "read": ["*"], "write": ["*"], "layers": ["*"], "admin": true }
+  }
+}
+```
+
+- `read` and `write` list collection names; `"*"` alone means every
+  collection. A client may read what it may write.
+- `layers` lists the notes layers the client sees in a collection of the `notes`
+  kind (its documents are `notes:<layer>/<path>`); `"*"` alone means every
+  layer. Collections of other kinds are not split by layer.
+- `admin` lets the client create, snapshot and drop collections, see every
+  entry of `health`, and the names of the clients in the file.
+- Every key is checked: a key the file does not know, a name that is not a
+  collection or layer name, or `"*"` next to other names stops the server at
+  start, saying what is wrong. The file is read once, at start.
+
+A client the file does not name gets no rights at all. Over stdio there is no
+token, and the client's name is `stdio`.
+Without the file every client may do everything, and `health` says
+`"rights": "off"`; with it, `"rights": "on"`.
+
+The rights hold in every tool. A collection a client may not read, and a
+document in a layer it does not see, are answered exactly as if they did not
+exist: `search`, `similar`, `list_collections`, `list_sources`, `expand`,
+`read_document` and `export_collection` never return them, and a call that
+names them gets the same `not_found` a missing name gets. A write to a
+collection the client reads but may not write is `forbidden`, and so is a
+document written into a layer it does not see. A search narrowed to a few
+layers of a large collection finds the nearest passages it may see, however
+many nearer ones belong to others, as the filter is applied inside the vector
+index's scan.
+
+### Moving a collection to another server
+
+`export_collection` writes a collection to one gzipped JSONL file in the
+outbox: a first line that describes the collection (its kind and embedding
+model), then one line per document with what it is and every chunk with its
+embedding (little-endian float32, base64). `prefix` exports only the documents
+whose key starts with it. The file comes back by path, with its SHA-256 and
+size.
+
+`import_collection` takes that file into a collection of the receiving server
+made with the same embedding model, so nothing is embedded again:
+
+```json
+{
+  "collection": "memory",
+  "file": { "path": "/srv/rag/inbox/rag-export-docs.jsonl.gz" },
+  "rekey": { "from": "file:/srv/notes/box-a/", "to": "notes:box-a/" }
+}
+```
+
+`rekey` moves every reference that starts with `from` to start with `to`
+instead, as a migration plan's `prefix` rule does, so a folder of markdown files
+indexed as `file` documents can become the notes of one layer. The receiving
+collection's kind checks each document, and one it cannot take is counted under
+`refused` with the reason, and the rest are still imported. A document already
+there with the same content is passed over, so running the import again adds
+nothing. Moved into another kind, a document's version is reset (to `0` for a
+kind with whole-number versions), so a notes follower that later compares the
+collection with its notes server finds the same text, records the note's version
+and embeds nothing.
 
 ### Local-only collections
 
