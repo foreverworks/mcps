@@ -37,6 +37,7 @@ export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } =
   const collections = new Map<string, Omit<CollectionRow, "documents" | "chunks">>();
   const documents = new Map<string, Doc & { collection: string }>();
   let chunks: Row[] = [];
+  const cursors = new Map<string, number>();
   const docKey = (c: string, s: string) => `${c}\u0000${s}`;
   const inScope = (r: Row, scope: { collections: readonly string[]; sourcePrefix?: string | undefined }) =>
     scope.collections.includes(r.collection) && (scope.sourcePrefix === undefined || r.source.startsWith(scope.sourcePrefix));
@@ -134,6 +135,12 @@ export const memoryStore = (): Store & { readonly rows: () => readonly Row[] } =
       const all = [...documents.values()].filter((d) => d.collection === collection && (prefix === undefined || d.source.startsWith(prefix))).sort((a, b) => a.source.localeCompare(b.source));
       return { total: all.length, rows: all.slice(offset, offset + limit).map(docRow) };
     },
+    followCursor: async (feed, layer) => cursors.get(`${feed}\u0000${layer}`),
+    saveFollowCursor: async (feed, layer, cursor) => {
+      const key = `${feed}\u0000${layer}`;
+      cursors.set(key, Math.max(cursors.get(key) ?? cursor, cursor));
+    },
+    clearFollowCursor: async (feed, layer) => void cursors.delete(`${feed}\u0000${layer}`),
     nearest: async (scope, embedding, limit) =>
       chunks
         .filter((r) => inScope(r, scope))

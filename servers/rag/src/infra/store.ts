@@ -104,6 +104,10 @@ const schemaSql = (dimension: number): readonly string[] => [
   "CREATE INDEX IF NOT EXISTS rag_chunk_document ON rag_chunk (collection, source, ordinal)",
 ];
 
+/** Where a followed notes feed's cursor is kept: the last event handled, per feed address and layer. */
+const FOLLOW_TABLE = `CREATE TABLE IF NOT EXISTS rag_follow_cursor (
+  feed text NOT NULL, layer text NOT NULL, cursor bigint NOT NULL, updated timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (feed, layer))`;
+
 /** The index every collection shared before each had its own. */
 const SHARED_INDEX = "rag_chunk_embedding";
 
@@ -314,6 +318,17 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
     });
     upgraded = true;
     return true;
+  };
+
+  /** The feed cursors' table: made on first use, whatever the vector dimension, so a follower can keep its place before any collection exists. */
+  let followReady = false;
+  const followTable = async (db: Pool): Promise<void> => {
+    if (followReady) return;
+    await inTransaction(db, async (client) => {
+      await query(client, "SELECT pg_advisory_xact_lock(hashtext('rag_schema'))");
+      await query(client, FOLLOW_TABLE);
+    });
+    followReady = true;
   };
 
   return {
@@ -537,6 +552,30 @@ export const makeStore = (pool: () => Promise<Pool>, tuning: { readonly similarT
       const total = await query<{ n: string }>(db, `SELECT count(*) AS n FROM rag_document d WHERE ${where}`, [collection, prefix ?? null]);
       const rows = await query<DocumentSql>(db, `SELECT ${DOCUMENT_COLUMNS} FROM rag_document d WHERE ${where} ORDER BY d.source LIMIT $3 OFFSET $4`, [collection, prefix ?? null, limit, offset]);
       return { total: Number(total.rows[0]?.n ?? 0), rows: rows.rows.map(documentOf) };
+    },
+
+    followCursor: async (feed, layer) => {
+      const db = await pool();
+      await followTable(db);
+      const r = await query<{ cursor: string }>(db, "SELECT cursor FROM rag_follow_cursor WHERE feed = $1 AND layer = $2", [feed, layer]);
+      return r.rows[0] === undefined ? undefined : Number(r.rows[0].cursor);
+    },
+
+    saveFollowCursor: async (feed, layer, cursor) => {
+      const db = await pool();
+      await followTable(db);
+      await query(
+        db,
+        `INSERT INTO rag_follow_cursor (feed, layer, cursor) VALUES ($1, $2, $3)
+         ON CONFLICT (feed, layer) DO UPDATE SET cursor = GREATEST(rag_follow_cursor.cursor, EXCLUDED.cursor), updated = now()`,
+        [feed, layer, cursor],
+      );
+    },
+
+    clearFollowCursor: async (feed, layer) => {
+      const db = await pool();
+      await followTable(db);
+      await query(db, "DELETE FROM rag_follow_cursor WHERE feed = $1 AND layer = $2", [feed, layer]);
     },
 
     nearest: async (scope, embedding, limit) =>

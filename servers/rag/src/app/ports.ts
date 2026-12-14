@@ -264,6 +264,12 @@ export type Store = {
    */
   readonly prune: (collection: string, folder: string, options: { readonly present: ReadonlySet<string>; readonly recursive: boolean }) => Promise<number>;
   readonly documents: (collection: string, options: { readonly prefix?: string | undefined; readonly limit: number; readonly offset: number }) => Promise<{ readonly total: number; readonly rows: readonly DocumentRow[] }>;
+  /** The last change a followed feed sent that was handled (app/follow), kept per feed address and layer; undefined when there is none. Makes its own table. */
+  readonly followCursor: (feed: string, layer: string) => Promise<number | undefined>;
+  /** Keeps a feed's cursor; one that is not past the kept one changes nothing, so a late write never moves it back. */
+  readonly saveFollowCursor: (feed: string, layer: string, cursor: number) => Promise<void>;
+  /** Forgets a feed's cursor, for a feed that no longer holds the events it points at. */
+  readonly clearFollowCursor: (feed: string, layer: string) => Promise<void>;
   /** Nearest by cosine, over collections embedded by one model; value is the cosine similarity. */
   readonly nearest: (scope: SearchScope, embedding: readonly number[], limit: number) => Promise<readonly Hit[]>;
   /**
@@ -289,7 +295,49 @@ export type Settings = {
   readonly remoteConcurrency: number;
 };
 
+/** What health says of a collection kept in step with a notes server: one entry per follow. */
+export type FollowStatus = {
+  readonly url: string;
+  readonly reconcile_minutes: number;
+  readonly follows: readonly {
+    readonly layer: string;
+    readonly prefix: string;
+    readonly recursive: boolean;
+    readonly collection: string;
+    readonly source_root: string;
+    /** Whether the layer's change feed is open now. */
+    readonly connected: boolean;
+    /** The last change handled, which a restart resumes after; absent before the first. */
+    readonly cursor?: number;
+    /** When the newest change received was made, by the notes server's clock. */
+    readonly last_event_at?: string;
+    /** The newest note indexed from a change, and how long after the change it was (this server's clock less the notes server's). */
+    readonly last_indexed?: { readonly source: string; readonly at: string; readonly lag_ms: number };
+    readonly last_reconcile?: {
+      readonly at: string;
+      readonly notes: number;
+      readonly indexed: number;
+      readonly unchanged: number;
+      readonly removed: number;
+      readonly failed: number;
+      readonly refused_removal?: string;
+      readonly error?: string;
+    };
+    readonly last_error?: string;
+  }[];
+};
+
+/** The part of the server that follows a notes server's feed (app/follow): started once it is serving, stopped at shutdown. */
+export type Follower = {
+  readonly start: () => void;
+  /** Ends the connections and waits for the work in hand, so a change is never half indexed. */
+  readonly stop: () => Promise<void>;
+  readonly status: () => FollowStatus;
+};
+
 export type Deps = {
+  /** Present only when RAG_FOLLOW_FILE names a configuration. */
+  readonly follower?: Follower | undefined;
   readonly inference?: QueryInference | undefined;
   /** A per-call remote deadline, without changing the primary provider or future calls. */
   readonly inferenceForOptions?: ((options: { readonly timeoutMs?: number | undefined; readonly rerankModel?: string | undefined }) => QueryInference) | undefined;

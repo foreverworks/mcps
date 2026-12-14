@@ -35,6 +35,7 @@ languages you need, and `pandoc`.
 - "Before I write a new page on onboarding, show me the documents already
   closest to the old onboarding guide."
 - "Remove the drafts folder from the index."
+- "How long after the last edit to my shared notes did the index catch up?"
 - "Make a collection for the court archive indexed at Cloudflare, index it,
   and tell me what it cost."
 
@@ -101,6 +102,7 @@ The commands above set only what is required; [Configuration](#configuration) ha
 | `RAG_CLOUDFLARE_BATCH` | no | Texts per Workers AI request. Default 64. |
 | `RAG_CLOUDFLARE_RERANK_MODEL` | no | Remote relevance model: `@cf/baai/bge-reranker-base` (default), `@cf/cloudflare/clef-flash`, or `@cf/cloudflare/clef`. Decision models score each passage on a fixed five-level rubric. |
 | `RAG_REMOTE_CONCURRENCY` | no | Files indexed at once for a collection embedded at a remote provider. Default 8; the local endpoint always takes one at a time. |
+| `RAG_FOLLOW_FILE` | no | A JSON file that names a [notes server](../notes/README.md) to follow and the collections to keep in step with it. Unset, nothing is followed. A file that cannot be used stops the server at start. See [Keeping a collection in step with a notes server](#keeping-a-collection-in-step-with-a-notes-server). |
 
 Without them the server still starts and lists its tools, and each call that
 needs one answers a `config` error naming it. Files are read from
@@ -432,6 +434,120 @@ unchanged. Search, `expand`, `similar` and `read_document` treat imported
 chunks as indexed ones, and `remove_source` removes an imported document by
 its source exactly as written: that source only, nothing under it.
 
+### Keeping a collection in step with a notes server
+
+If your notes live in the [notes server](../notes/README.md) of this repository,
+this server can keep a collection in step with them, so a note you or an
+assistant just wrote is searchable within a couple of seconds, with no folder to
+export and no `index_path` to run. An edit is indexed, an archived note leaves
+the index, and a renamed one moves. It is off unless `RAG_FOLLOW_FILE` names a
+file like this one:
+
+```json
+{
+  "url": "http://notes.example.com:8525/mcp",
+  "token_file": "/run/secrets/notes-token",
+  "reconcile_minutes": 60,
+  "follows": [
+    {
+      "layer": "shared",
+      "prefix": "memory/",
+      "recursive": false,
+      "collection": "memory",
+      "source_root": "/data/notes/memory",
+      "description": "The shared memory notes",
+      "embedding_provider": "local"
+    }
+  ]
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `url` | The notes server's MCP address. Its change feed is at `<url>/events`. |
+| `token_file` | A file holding the bearer token this server presents. It needs read access to every layer it follows, and is read again each time it is used, so a token you replace on disk is picked up. |
+| `reconcile_minutes` | How often every follow is compared with the notes server in full. Default 60. |
+| `layer`, `prefix` | Which notes: those in this layer whose path starts with `prefix`, which is empty for the whole layer or a folder that ends in `/`. |
+| `recursive` | Whether notes in folders below the prefix count. Default true, as for `index_path`. With false, `memory/a.md` is followed and `memory/old/b.md` is not. |
+| `collection` | Where they go. It is created when it is missing. |
+| `source_root` | An absolute folder name. A note is stored under `source_root`, then `/`, then its path below the prefix: `memory/a.md` is `/data/notes/memory/a.md`. |
+| `description`, `embedding_provider` | What a collection that is missing is made with, as `create_collection` takes them. Optional. |
+
+The source is the string `index_path` gives for the same file, so a folder that
+mirrors the notes and this follower write one document, not two: give
+`source_root` as the folder's real path, with no links in it. Like a folder walk,
+the follower skips a note with a dot at the start of a name in its path
+(`memory/.draft.md`) and any file this server does not read. Two follows may not
+write to one collection under folders that contain one another, because each
+removes what its notes no longer cover.
+
+Add the notes server's host to `MCP_EGRESS_ALLOW` when you set it, as for any
+host this server reaches; with it unset the host is not checked. A host that is
+missing from the list stops the server at start, with a message naming it.
+
+**What it does.** One connection to the notes server's feed is kept for each
+layer, and it is opened again, waiting from 1 to 30 seconds, when it drops. The
+changes that arrive within half a second are gathered, each note is counted
+once, and the server then reads the note as it is now and indexes it. A note
+that is archived or gone has its document removed. A note whose stored sha256
+already matches is passed over without being read again. One source is never
+indexed twice at once, and a note the embedding provider refuses is tried again
+a few times at once and then by the next full comparison.
+
+**Where it resumes.** The last change handled is kept in the server's own
+database (the table `rag_follow_cursor`, made on first use) for each notes
+server and layer, and moves forward only past changes that were handled. A
+restart reads what was changed while the server was stopped from there. The
+first time, with no cursor, it takes the feed's position and keeps it only once
+a full comparison has finished, so a stop in between repeats the comparison.
+When the notes server no longer holds the events back to the cursor (it keeps
+them for the days its `eventRetentionDays` says), the follower compares in full
+and carries on from where the feed is.
+
+**The full comparison.** On every connection, and every `reconcile_minutes`, each
+follow lists the notes it covers (without their text) and compares each note's
+sha256 with the document stored for its source. A note that is missing or
+differs is read and indexed. A stored document under `source_root` that no
+note covers is removed. Removing is the one step that loses anything, so it is
+refused, and says why, when:
+
+- the listing failed or did not reach its end;
+- the listing is empty while the collection holds documents under
+  `source_root` (a layer the token cannot read, a wrong prefix);
+
+and each document is asked about again just before it is removed, so a note
+written after the listing was read is never removed as an orphan.
+
+**What `health` shows.** With a follower configured, `health` has a `follow`
+entry with one element for each follow:
+
+```json
+{
+  "follow": {
+    "url": "http://notes.example.com:8525/mcp",
+    "reconcile_minutes": 60,
+    "follows": [
+      {
+        "layer": "shared", "prefix": "memory/", "recursive": false, "collection": "memory", "source_root": "/data/notes/memory",
+        "connected": true,
+        "cursor": 1042,
+        "last_event_at": "2026-01-01T09:00:00.120Z",
+        "last_indexed": { "source": "/data/notes/memory/a.md", "at": "2026-01-01T09:00:00.690Z", "lag_ms": 570 },
+        "last_reconcile": { "at": "2026-01-01T08:00:00.000Z", "notes": 214, "indexed": 0, "unchanged": 214, "removed": 0, "failed": 0 }
+      }
+    ]
+  }
+}
+```
+
+`lag_ms` is the time on this server's clock when the note was indexed, less the
+time on the notes server's clock when it was changed, so it is only as good as
+the two clocks agree. `last_reconcile` adds `refused_removal` when a removal was
+refused and `error` when the comparison could not finish; `last_error` says what
+went wrong last. A follow that is not connected and has an error makes `health`
+not ok. Each batch and each comparison also writes one JSON line to standard
+error (`follow_batch`, `follow_reconcile`) with the counts and the lag.
+
 ### Query inference at Workers AI
 
 Set `RAG_QUERY_PROVIDER=cloudflare` to send questions to the same Workers AI
@@ -633,7 +749,8 @@ is read when the server starts.
 - **One remote provider**, Cloudflare Workers AI, supported for indexing and
   optional query inference. Its reranker differs from the local one; evaluate
   it on your language and corpus before choosing it.
-- **No scheduling.** Nothing watches the folders; call `index_path` again.
+- **No watching of folders.** Nothing watches a folder; call `index_path` again, or keep a collection in step with a [notes server](#keeping-a-collection-in-step-with-a-notes-server).
+- **Followed notes are text only.** A note is a markdown file, so a followed collection holds markdown and nothing that needs OCR, and the feed carries the notes of one notes server (more than one is a second `rag` server).
 - **`similar` compares a sample of a long document.** One of more than 64 chunks
   is compared by 64 spread evenly through it, so a change confined to the
   chunks between them goes unseen; `sampled`, on the reply for the document you

@@ -60,6 +60,9 @@ export const checkHealth = async (deps: Deps) => {
   const namedOnly = [...deps.namedOnly].sort();
   const namedUnknown = existing.ok ? namedOnly.filter((name) => !existing.names.includes(name)) : [];
   const list = models.ok ? models.list : [];
+  const follow = deps.follower?.status();
+  // A follow that is not connected and says why: connecting for the first time, or after a clean end, has no error to report yet.
+  const unfollowed = (follow?.follows ?? []).filter((f) => !f.connected && f.last_error !== undefined);
   // The local endpoint of a configured model matters to health only when every question is embedded there.
   const localNeeded = (deps.inference?.status().primary ?? "local") === "local";
   const embedding_models = list.map(({ m, described, local }) => ({
@@ -90,6 +93,7 @@ export const checkHealth = async (deps: Deps) => {
         : [],
     ),
     ...(rerank.ok ? [] : [`rerank: ${rerank.error}`]),
+    ...unfollowed.map((f) => `follow (${f.layer}${f.prefix === "" ? "" : `:${f.prefix}`} into ${f.collection}): not connected to the notes server: ${f.last_error ?? ""}`),
     ...unconfigured.map(({ name, missing }) => `${name}: ${missing.join(", ")} not set, and it is the only provider here that embeds or reranks`),
     ...deps.localOnlyInvalid.map((entry) => `RAG_LOCAL_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it protects nothing`),
     ...deps.namedOnlyInvalid.map((entry) => `RAG_NAMED_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it matches nothing`),
@@ -100,7 +104,7 @@ export const checkHealth = async (deps: Deps) => {
       .filter(([, v]) => v.startsWith("missing"))
       .map(([name, v]) => `${name}: ${v}`),
   ];
-  const ok = database.ok && database.vector !== undefined && models.ok && list.every((x) => x.described.ok && (x.local === undefined || x.local.ok || !localNeeded)) && rerank.ok && unconfigured.length === 0 && deps.localOnlyInvalid.length === 0 && deps.namedOnlyInvalid.length === 0;
+  const ok = database.ok && database.vector !== undefined && models.ok && list.every((x) => x.described.ok && (x.local === undefined || x.local.ok || !localNeeded)) && rerank.ok && unfollowed.length === 0 && unconfigured.length === 0 && deps.localOnlyInvalid.length === 0 && deps.namedOnlyInvalid.length === 0;
   const first = embedding_models[0];
   return {
     ok,
@@ -114,6 +118,8 @@ export const checkHealth = async (deps: Deps) => {
     // What each remote provider would need, read from the settings: health never spends a provider's units.
     providers: Object.fromEntries(providers.map(({ name, missing }) => [name, { configured: missing.length === 0, ...(missing.length === 0 ? {} : { missing }) }])),
     ...(deps.inference === undefined ? {} : { query_inference: deps.inference.status() }),
+    // Collections kept in step with a notes server: per follow, the connection, the cursor, the lag of the newest note indexed and the last full comparison.
+    ...(follow === undefined ? {} : { follow }),
     // Whose questions and passages stay on this machine even when a remote query provider is configured.
     local_only_collections: localOnly,
     ...(unknown.length === 0 ? {} : { local_only_unknown: unknown }),

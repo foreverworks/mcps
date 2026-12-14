@@ -38,7 +38,8 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "the prompt its questions get and its counterpart at each remote provider (the first is the default), the rerank endpoint (model), and the " +
         "text extractors found on PATH (pdftotext, ocrmypdf, tesseract with its languages, pandoc), plus the folders it may index from, the " +
         "local-only collections (searched and indexed on this machine only), and whether each remote embedding provider is configured " +
-        "(read from the settings, without calling it). Run this before concluding the server is broken.",
+        "(read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, " +
+        "when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. Run this before concluding the server is broken.",
       inputSchema: {},
     },
     handled(() => checkHealth(deps)),

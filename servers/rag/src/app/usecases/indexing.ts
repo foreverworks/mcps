@@ -1,10 +1,10 @@
-import { callSignal, reportProgress } from "@foreverworks/mcp-kit";
+import { callSignal, reportProgress, sha256Of } from "@foreverworks/mcp-kit";
 import { posix } from "node:path";
 
 import { chunkDocument, type Chunk } from "../../domain/chunk.js";
 import { asAppError, describeFailure, fail, inputError } from "../../domain/errors.js";
 import { extractionKey, incompleteKey } from "../../domain/extraction.js";
-import { kindOf, SUPPORTED_EXTENSIONS } from "../../domain/kinds.js";
+import { kindOf, SUPPORTED_EXTENSIONS, type Kind } from "../../domain/kinds.js";
 import { addUsage, batches, batchesWithinTokenBudget, NO_USAGE, type Usage } from "../../domain/provider.js";
 import { normaliseText } from "../../domain/text.js";
 import type { CollectionInfo, Deps, DocumentToStore, EmbeddingModel, RemoteEmbedder } from "../ports.js";
@@ -27,7 +27,7 @@ export type IndexArgs = {
   readonly maxFiles: number;
 };
 
-type Outcome =
+export type Outcome =
   | {
       readonly status: "indexed";
       readonly source: string;
@@ -50,7 +50,7 @@ const cancelled = (): boolean => callSignal()?.aborted === true;
 type Embedded = { readonly vectors: readonly (readonly number[])[]; readonly usage: Usage };
 
 /** The collection a call indexes into, with the model that embeds it and the remote provider, if any, that its chunks go to. */
-type Target = { readonly collection: CollectionInfo; readonly model: EmbeddingModel; readonly remote: RemoteEmbedder | undefined };
+export type Target = { readonly collection: CollectionInfo; readonly model: EmbeddingModel; readonly remote: RemoteEmbedder | undefined };
 
 /**
  * Embeds texts where the collection's chunks are embedded, in batches that
@@ -112,15 +112,20 @@ const save = async (deps: Deps, target: Target, document: DocumentToStore, chunk
   return fail(inputError(`${document.source} was changed in the index by another call while this one indexed it; index it again`));
 };
 
-const indexOne = async (deps: Deps, target: Target, source: string, args: IndexArgs, language: string): Promise<Outcome> => {
+/** The bytes of one file or note, with the sha256 and size that decide whether it changed. */
+type Bytes = { readonly bytes: Buffer; readonly sha256: string; readonly size: number };
+
+/**
+ * The core both ways in share: a file read from disk (index_path) and bytes handed over under a source name
+ * (a note followed from a feed). Passed over when the stored sha256 and the way it was read are unchanged;
+ * otherwise extracted, cut into chunks, and saved with only the new chunks embedded.
+ */
+const indexBytes = async (deps: Deps, target: Target, source: string, kind: Kind, file: Bytes, options: { readonly ocr: boolean; readonly force: boolean }, language: string): Promise<Outcome> => {
   const { collection } = target;
-  const kind = kindOf(source);
-  if (kind === undefined) return { status: "skipped", source, reason: "not a format this server reads" };
-  const wanted = extractionKey(kind, { language, ocr: args.ocr });
-  const file = await deps.sources.read({ path: source });
+  const wanted = extractionKey(kind, { language, ocr: options.ocr });
   const existing = await deps.store.document(collection.name, source);
-  if (existing !== undefined && existing.sha256 === file.sha256 && existing.extraction === wanted && !args.force) return { status: "unchanged", source };
-  const extracted = await deps.extractor.extract({ name: basename(source), bytes: file.bytes, kind }, { language, ocr: args.ocr });
+  if (existing !== undefined && existing.sha256 === file.sha256 && existing.extraction === wanted && !options.force) return { status: "unchanged", source };
+  const extracted = await deps.extractor.extract({ name: basename(source), bytes: file.bytes, kind }, { language, ocr: options.ocr });
   const sections = extracted.sections.map((s) => ({ location: normaliseText(s.location, language), text: normaliseText(s.text, language) }));
   const chunks = chunkDocument(source, sections);
   // Saved even with no chunks: the old ones go, and an unchanged file with no text is not read (or OCRed) again on every run.
@@ -138,6 +143,36 @@ const indexOne = async (deps: Deps, target: Target, source: string, args: IndexA
     ...(extracted.ocrPages ? { ocrPages: extracted.ocrPages } : {}),
     ...(extracted.warnings.length > 0 ? { warnings: extracted.warnings } : {}),
   };
+};
+
+const indexOne = async (deps: Deps, target: Target, source: string, args: IndexArgs, language: string): Promise<Outcome> => {
+  const kind = kindOf(source);
+  if (kind === undefined) return { status: "skipped", source, reason: "not a format this server reads" };
+  const file = await deps.sources.read({ path: source });
+  return indexBytes(deps, target, source, kind, file, args, language);
+};
+
+/**
+ * Indexes bytes under a source name, as index_path would index a file of that name holding them: the same
+ * sha256, the same way of reading, so a document written here and one written by a file pass are one
+ * document, and either finds the other unchanged. For a note kept in step with a feed (app/follow).
+ */
+export const indexDocument = async (deps: Deps, target: Target, input: { readonly source: string; readonly bytes: Buffer }): Promise<Outcome> => {
+  const kind = kindOf(input.source);
+  if (kind === undefined) return { status: "skipped", source: input.source, reason: "not a format this server reads" };
+  return indexBytes(deps, target, input.source, kind, { bytes: input.bytes, sha256: sha256Of(input.bytes), size: input.bytes.length }, { ocr: true, force: false }, deps.settings.language);
+};
+
+/**
+ * The collection a call indexes into, with the model that embeds it and the provider its chunks go to.
+ * Refused for a snapshot, and for a local-only collection that is set to a remote provider.
+ */
+export const targetFor = async (deps: Deps, name: string): Promise<Target> => {
+  const collection = await findCollection(deps, name);
+  if (collection.snapshot) return fail(inputError("a snapshot is frozen; index into a regular collection"));
+  refuseRemoteForLocalOnly(deps, collection.name, collection.provider);
+  const model = await modelFor(deps, collection);
+  return { collection, model, remote: remoteFor(collection, model) };
 };
 
 /**
@@ -176,11 +211,8 @@ const stopsTheCall = (thrown: unknown): boolean => {
  */
 export const indexPath = async (deps: Deps, args: IndexArgs) => {
   const started = deps.now().getTime();
-  const collection = await findCollection(deps, args.collection);
-  if (collection.snapshot) return fail(inputError("a snapshot is frozen; index into a regular collection"));
-  refuseRemoteForLocalOnly(deps, collection.name, collection.provider);
-  const model = await modelFor(deps, collection);
-  const target: Target = { collection, model, remote: remoteFor(collection, model) };
+  const target = await targetFor(deps, args.collection);
+  const { collection, model } = target;
   const language = args.language?.trim() || deps.settings.language;
   if (!/^[a-z_]+(\+[a-z_]+)*$/u.test(language)) return fail(inputError(`"${language}" is not a tesseract language: codes such as eng, ron or ron+eng`));
   const listing = await deps.sources.list(args.path, { recursive: args.recursive, limit: MAX_LISTED, readable: (name) => kindOf(name) !== undefined });

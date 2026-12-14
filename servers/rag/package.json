@@ -62,6 +62,12 @@
         "type": "file",
         "required": false,
         "description": "Path of a file holding a Cloudflare API token allowed to run Workers AI on that account."
+      },
+      "RAG_FOLLOW_FILE": {
+        "title": "Notes server to follow",
+        "type": "file",
+        "required": false,
+        "description": "Path of a JSON file naming a notes server and the collections to keep in step with its notes as they change."
       }
     }
   },

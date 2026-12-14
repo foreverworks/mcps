@@ -1,15 +1,19 @@
-import { fileRootsFrom } from "@foreverworks/mcp-kit";
+import { egressFrom, fileRootsFrom, hostAllowed } from "@foreverworks/mcp-kit";
+import { readFileSync } from "node:fs";
 import { delimiter, resolve } from "node:path";
 import { z } from "zod";
 
 import type { Deps, EmbeddingModel, QueryInference } from "./app/ports.js";
 import { makeConfiguredModel } from "./app/configured.js";
+import { feedHost, parseFollowConfig, type FollowConfig } from "./app/follow/config.js";
+import { makeFollower } from "./app/follow/follower.js";
 import { makeHostedModel } from "./app/hosted.js";
 import { makeQueryInference } from "./app/inference.js";
 import { COLLECTION_NAME } from "./app/usecases/collections.js";
 import { configError, fail } from "./domain/errors.js";
 import { makePool } from "./infra/database.js";
 import { makeExtractor } from "./infra/extract.js";
+import { makeNotesFeed } from "./infra/notesFeed.js";
 import { cloudflareUnset, DEFAULT_MODEL, makeCloudflareEmbedder, makeCloudflareReranker } from "./infra/cloudflare.js";
 import { makeEmbedder, makeReranker } from "./infra/models.js";
 import { makeSources } from "./infra/sources.js";
@@ -157,6 +161,27 @@ export const localOnlyFrom = (env: NodeJS.ProcessEnv) => collectionNamesFrom(env
 export const namedOnlyFrom = (env: NodeJS.ProcessEnv) => collectionNamesFrom(env, "RAG_NAMED_ONLY_COLLECTIONS");
 
 /**
+ * RAG_FOLLOW_FILE's configuration: undefined when it is unset (the feature is off), else the file read and
+ * checked now, so a server given a file that cannot be used stops at start with what is wrong. The notes
+ * server's host must be one MCP_EGRESS_ALLOW lets this process reach, when that is set.
+ */
+export const followConfigFrom = (env: NodeJS.ProcessEnv): FollowConfig | undefined => {
+  const file = env["RAG_FOLLOW_FILE"]?.trim();
+  if (!file) return undefined;
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (thrown) {
+    return fail(configError(`RAG_FOLLOW_FILE names ${file}, which cannot be read (${(thrown as NodeJS.ErrnoException).code ?? "error"})`, "RAG_FOLLOW_FILE"));
+  }
+  const config = parseFollowConfig(text);
+  const allowed = egressFrom(env);
+  if (allowed !== undefined && !hostAllowed(feedHost(config), allowed))
+    return fail(configError(`RAG_FOLLOW_FILE follows ${feedHost(config)}, which is not in MCP_EGRESS_ALLOW: add it, or this server cannot reach the notes server`, "MCP_EGRESS_ALLOW"));
+  return config;
+};
+
+/**
  * The composition root: the only module naming both a port and what
  * implements it. Nothing is opened here: the database pool, the model
  * endpoints and every extractor are reached when a tool needs them, so the
@@ -212,7 +237,7 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => {
         : undefined;
   const localOnly = localOnlyFrom(env);
   const namedOnly = namedOnlyFrom(env);
-  return {
+  const base: Deps = {
     inferenceForOptions,
     inference: refusal === undefined ? inference : {
       ...inference,
@@ -238,4 +263,6 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => {
     },
     now: () => new Date(),
   };
+  const follow = followConfigFrom(env);
+  return follow === undefined ? base : { ...base, follower: makeFollower({ deps: base, config: follow, feed: makeNotesFeed({ url: follow.url, tokenFile: follow.tokenFile }) }) };
 };
