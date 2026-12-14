@@ -19,7 +19,7 @@ export const fileArg = (what: string, files: InputFiles) =>
         .describe("Hex SHA-256 of the source file, as sha256sum prints it: required with content_base64, checked with path. A mismatch fails as checksum_mismatch and nothing is stored."),
       filename: z.string().optional(),
     })
-    .describe(`${what}: { path } or { content_base64, sha256 }. ${files.help}`);
+    .describe(`${what}: { path } or { content_base64, sha256 }. ${files.help} With rights on, a client that is not an administrator gives a path only inside the folders its rights list (paths), and sends any other file's bytes.`);
 
 export type FileArg = {
   readonly path?: string | undefined;

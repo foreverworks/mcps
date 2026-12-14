@@ -12,8 +12,9 @@ import { readFrontmatter } from "../../domain/sources/frontmatter.js";
 import type { SourceKind } from "../../domain/sources/kind.js";
 import { parseWhere } from "../../domain/sources/where.js";
 import { normaliseText } from "../../domain/text.js";
-import { partitionRefusal, type Scope, writeRefusal } from "../../domain/scope.js";
+import { partitionRefusal, type Scope } from "../../domain/scope.js";
 import type { CollectionInfo, Deps, DescriptionToStore, DocumentToStore, EmbeddingModel, RemoteEmbedder } from "../ports.js";
+import { requirePath, requireRealPath, writeGate } from "./access.js";
 import { findCollection, kindOfCollection, modelFor, originalOf, pathPrefixes, refuseRemoteForLocalOnly, remoteFor } from "./collections.js";
 
 /** How many entries each list in a reply shows; the counts always cover everything. */
@@ -258,10 +259,8 @@ export const indexDocument = async (deps: Deps, scope: Scope, target: Target, in
  * local-only collection that is set to a remote provider.
  */
 export const targetFor = async (deps: Deps, scope: Scope, name: string): Promise<Target> => {
-  const collection = await findCollection(deps, scope, name);
   // Refused before a file is read or a chunk embedded, which may cost; the store refuses the write itself all the same.
-  const refused = writeRefusal(scope, name);
-  if (refused !== undefined) return fail(refused);
+  const collection = await writeGate(deps, scope, { collection: name });
   if (collection.snapshot) return fail(inputError("a snapshot is frozen; index into a regular collection"));
   const kind = kindOfCollection(collection);
   refuseRemoteForLocalOnly(deps, collection.name, collection.provider);
@@ -309,7 +308,10 @@ export const indexPath = async (deps: Deps, scope: Scope, args: IndexArgs) => {
   const { collection, model } = target;
   const language = args.language?.trim() || deps.settings.language;
   if (!/^[a-z_]+(\+[a-z_]+)*$/u.test(language)) return fail(inputError(`"${language}" is not a tesseract language: codes such as eng, ron or ron+eng`));
+  await requirePath(deps, scope, args.path);
   const listing = await deps.sources.list(args.path, { recursive: args.recursive, limit: MAX_LISTED, readable: (name) => kindOf(name) !== undefined });
+  // What was listed is what the path really is now: inside the client's folders too, or nothing of it is read.
+  await requireRealPath(deps, scope, listing.path);
   const outcomes: Outcome[] = [];
   let read = 0;
   let more = false;
@@ -400,7 +402,7 @@ export const indexPath = async (deps: Deps, scope: Scope, args: IndexArgs) => {
 };
 
 export const removeSource = async (deps: Deps, scope: Scope, args: { readonly collection: string; readonly path: string }) => {
-  const collection = await findCollection(deps, scope, args.collection);
+  const collection = await writeGate(deps, scope, { collection: args.collection, removes: args.path.trim() });
   if (collection.snapshot) return fail(inputError("a snapshot is frozen; drop the snapshot to remove it"));
   const given = args.path.trim();
   // A key (a reference, or an imported document's name) is removed exactly, never a subtree, so a short value matches at most itself.

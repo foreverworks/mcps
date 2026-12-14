@@ -1,4 +1,5 @@
 import { readConfigFile } from "@foreverworks/mcp-kit";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 import { COLLECTION_NAME } from "../domain/names.js";
@@ -16,16 +17,26 @@ const names = (what: string, pattern: RegExp) =>
     .superRefine((list, ctx) => {
       if (list.includes("*") && list.length > 1) ctx.addIssue({ code: "custom", message: `"*" means every ${what} and stands alone in its list` });
       for (const name of list) if (name !== "*" && !pattern.test(name)) ctx.addIssue({ code: "custom", message: `"${name.slice(0, 80)}" is not a ${what} name` });
-    })
-    .default([]);
+    });
+
+/** Absolute folders, each normalised as it is compared: no "*", no relative path, no empty one. */
+const folders = z
+  .array(z.string().max(4096))
+  .max(1000)
+  .superRefine((list, ctx) => {
+    for (const path of list)
+      if (!isAbsolute(path) || path.includes("\0")) ctx.addIssue({ code: "custom", message: `"${path.slice(0, 80)}" is not an absolute folder: paths lists folders such as /srv/inbox/writer` });
+  });
 
 const file = z.strictObject({
   clients: z.record(
     z.string().min(1).max(200),
     z.strictObject({
-      read: names("collection", COLLECTION_NAME),
-      write: names("collection", COLLECTION_NAME),
-      layers: names("layer", LAYER),
+      read: names("collection", COLLECTION_NAME).default([]),
+      write: names("collection", COLLECTION_NAME).default([]),
+      layers: names("layer", LAYER).default([]),
+      write_layers: names("layer", LAYER).optional(),
+      paths: folders.optional(),
       admin: z.boolean().default(false),
     }),
   ),
@@ -41,5 +52,12 @@ export const loadRights = async (env: NodeJS.ProcessEnv): Promise<Rights | undef
   const path = env[VARIABLE]?.trim();
   if (!path) return undefined;
   const parsed = await readConfigFile(path, file, (message) => fail(configError(message.replace(/^app config/u, "the rights file"), VARIABLE)));
-  return { clients: parsed.clients };
+  // Absent optional fields stay absent: write_layers then means the client's layers, paths none.
+  const clients = Object.fromEntries(
+    Object.entries(parsed.clients).map(([name, c]) => [
+      name,
+      { read: c.read, write: c.write, layers: c.layers, admin: c.admin, ...(c.write_layers === undefined ? {} : { write_layers: c.write_layers }), ...(c.paths === undefined ? {} : { paths: c.paths }) },
+    ]),
+  );
+  return { clients };
 };

@@ -54,7 +54,7 @@ export const memoryStore = (options: { readonly now?: () => Date } = {}): Store 
   /** What a scope lets a call read (or change) of a collection's document by its key, as the SQL's access condition says. */
   const sees = (scope: Scope, collection: string, source: string, grant: "read" | "write" = "read"): boolean => {
     if (!(grant === "read" ? canRead(scope, collection) : canWrite(scope, collection))) return false;
-    const prefixes = partitionPrefixes(scope);
+    const prefixes = partitionPrefixes(scope, grant);
     if (prefixes === undefined) return true;
     const kind = collections.get(collection)?.source_kind;
     return !PARTITIONED_KINDS.some((k) => k.name === kind) || prefixes.some((p) => source.startsWith(p));

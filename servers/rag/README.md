@@ -107,7 +107,7 @@ The commands above set only what is required; [Configuration](#configuration) ha
 | `RAG_REMOTE_CONCURRENCY` | no | Files indexed at once for a collection embedded at a remote provider. Default 8; the local endpoint always takes one at a time. |
 | `RAG_FOLLOW_FILE` | no | A JSON file that names a [notes server](../notes/README.md) to follow and the collections to keep in step with it. Unset, nothing is followed. A file that cannot be used stops the server at start. See [Keeping a collection in step with a notes server](#keeping-a-collection-in-step-with-a-notes-server). |
 | `RAG_SOURCE_MIGRATION_FILE` | no | A JSON plan that gives collections made before [source kinds](#source-kinds) their kind at start, in place, keeping their embeddings. A plan that cannot be used stops the server at start. See [Migrating collections made before kinds](#migrating-collections-made-before-kinds). |
-| `RAG_RIGHTS_FILE` | no | A JSON file that gives each client its own rights: the collections it reads and writes, the notes layers it sees, and whether it administers the server. Unset, every client may do everything. A file that cannot be used stops the server at start. See [Several clients, each with its own rights](#several-clients-each-with-its-own-rights). |
+| `RAG_RIGHTS_FILE` | no | A JSON file that gives each client its own rights: the collections it reads and writes, the notes layers it sees and writes, the folders it may name files in, and whether it administers the server. Unset, every client may do everything. A file that cannot be used stops the server at start. See [Several clients, each with its own rights](#several-clients-each-with-its-own-rights). |
 | `RAG_WRITE_CONCURRENCY` | no | Write calls (`index_path`, `import_chunks`, `import_collection`, `remove_source`) that run at once, for every client together; the others wait their turn. Searches never wait for them. Default 2. |
 | `RAG_OUTBOX_DIR` | no | The folder `export_collection` writes its files to. Default `outbox` in the server's state folder (`RAG_STATE_DIR`, see [docs/configuration.md](../../docs/configuration.md)). |
 
@@ -840,22 +840,38 @@ with its own bearer token, and the token's name is the client's name
   "clients": {
     "box-a": { "read": ["memory", "docs"], "layers": ["shared", "box-a"] },
     "box-b": { "read": ["memory", "docs"], "layers": ["shared", "box-b"] },
-    "writer": { "write": ["docs"] },
+    "box-a-writer": { "write": ["memory"], "layers": ["shared", "box-a"], "write_layers": ["box-a"] },
+    "writer": { "write": ["docs"], "paths": ["/srv/inbox/writer"] },
     "admin": { "read": ["*"], "write": ["*"], "layers": ["*"], "admin": true }
   }
 }
 ```
 
 - `read` and `write` list collection names; `"*"` alone means every
-  collection. A client may read what it may write.
+  collection. A client may read what it may write. Default: none.
 - `layers` lists the notes layers the client sees in a collection of the `notes`
   kind (its documents are `notes:<layer>/<path>`); `"*"` alone means every
-  layer. Collections of other kinds are not split by layer.
-- `admin` lets the client create, snapshot and drop collections, see every
-  entry of `health`, and the names of the clients in the file.
+  layer. Collections of other kinds are not split by layer. Default: none.
+- `write_layers` lists the layers whose documents the client may write
+  (`index_path`, `import_chunks`, `import_collection`, `remove_source`) in a
+  collection it writes; `"*"` alone means every layer. A layer must be in both
+  `write_layers` and `layers`. Default: its `layers`.
+- `paths` lists absolute folders under which the client may name a file by
+  its path: `index_path`'s `path`, the `{ "path" }` form of `import_chunks`' and
+  `import_collection`'s `file`, and a path given to `remove_source`. The path is
+  compared made absolute and normalised, and the file it really resolves to (links
+  followed) must be inside too; a folder matches whole path components only, so
+  `/srv/inbox/writer` does not hold `/srv/inbox/writer-2`. Anywhere else the
+  client sends the file's bytes (`content_base64` with `sha256`), and naming the
+  path is `forbidden`, with the same answer whether or not a file is there.
+  An administrator names any file in the server's folders. Default: none.
+- `admin` lets the client create, snapshot and drop collections, move one to
+  another embedding provider, see every entry of `health` with the server's
+  configuration, and the names of the clients in the file.
 - Every key is checked: a key the file does not know, a name that is not a
-  collection or layer name, or `"*"` next to other names stops the server at
-  start, saying what is wrong. The file is read once, at start.
+  collection or layer name, a folder that is not absolute, or `"*"` next to
+  other names stops the server at start, saying what is wrong. The file is read
+  once, at start.
 
 A client the file does not name gets no rights at all. Over stdio there is no
 token, and the client's name is `stdio`.
@@ -868,7 +884,21 @@ exist: `search`, `similar`, `list_collections`, `list_sources`, `expand`,
 `read_document` and `export_collection` never return them, and a call that
 names them gets the same `not_found` a missing name gets. A write to a
 collection the client reads but may not write is `forbidden`, and so is a
-document written into a layer it does not see. A search narrowed to a few
+document written into a layer it does not see or may not write. A write the
+rights refuse is refused before it waits for a write turn
+(`RAG_WRITE_CONCURRENCY`), so it never holds up the writes that may go on.
+`create_collection` from a client that is not an administrator answers as for
+an administrator when the collection exists, the client may write it, and the
+call asks for the same kind, model and provider: a producer can make sure its
+collection is there each time it starts. Making a collection, or changing one,
+stays the administrator's.
+
+`health` tells a client that is not an administrator whether each part works
+(`database`, `embed`, `rerank`, `extractors`, its follows), its problems in plain
+words, and the collections and counts it may read; the folders, addresses,
+models, provider settings and error texts are the administrator's.
+
+A search narrowed to a few
 layers of a large collection finds the nearest passages it may see, however
 many nearer ones belong to others, as the filter is applied inside the vector
 index's scan.

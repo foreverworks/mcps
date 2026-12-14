@@ -5,9 +5,10 @@ import { fail, inputError } from "../../domain/errors.js";
 import { importExtraction, parseImport, type ImportedDocument } from "../../domain/importChunks.js";
 import { sameDescription } from "../../domain/sources/document.js";
 import { FILE } from "../../domain/sources/file.js";
-import { partitionRefusal, type Scope, writeRefusal } from "../../domain/scope.js";
+import { partitionRefusal, type Scope } from "../../domain/scope.js";
+import { requireRealPath, writeGate } from "./access.js";
 import type { ChunkToStore, Deps, DocumentToStore } from "../ports.js";
-import { findCollection, kindOfCollection, refuseRemoteForLocalOnly } from "./collections.js";
+import { kindOfCollection, refuseRemoteForLocalOnly } from "./collections.js";
 import { toStore } from "./indexing.js";
 
 /** How many entries each list in a reply shows; the counts always cover everything. */
@@ -97,10 +98,8 @@ export const importChunks = async (deps: Deps, scope: Scope, args: ImportArgs) =
   if (!args.prune && args.prefix !== undefined) return fail(inputError("prefix is only for prune: set prune to true, or leave prefix out"));
   if (args.prefix !== undefined && (args.prefix.length < MIN_PREFIX_CHARS || args.prefix.startsWith("/")))
     return fail(inputError(`prefix must be at least ${MIN_PREFIX_CHARS} characters and must not start with /: it names imported sources such as url:https://example.org/doc, never files`));
-  const collection = await findCollection(deps, scope, args.collection);
   // Refused before the file is read; the store refuses each write itself all the same.
-  const refused = writeRefusal(scope, collection.name);
-  if (refused !== undefined) return fail(refused);
+  const collection = await writeGate(deps, scope, { collection: args.collection, reads: [args.file.path] });
   if (collection.snapshot) return fail(inputError("a snapshot is frozen; import into a regular collection"));
   const kind = kindOfCollection(collection);
   if (kind.name === FILE.name) return fail(inputError(`collection "${collection.name}" holds files, which index_path reads from their folder; import into a collection of another kind`));
@@ -112,6 +111,8 @@ export const importChunks = async (deps: Deps, scope: Scope, args: ImportArgs) =
     return fail({ kind: "mismatch", message: `collection "${collection.name}" records ${collection.dimension}-dimension vectors and the tables hold ${tables}` });
 
   const file = await deps.sources.read(args.file);
+  // The file as opened, links resolved: inside the client's folders as well, or nothing of it is used.
+  if (file.path !== undefined) await requireRealPath(deps, scope, file.path);
   const parsed = parseImport(file.bytes, collection.dimension, kind);
   if (!parsed.ok) return fail(inputError(parsed.line === 0 ? parsed.message : `line ${parsed.line}: ${parsed.message}`));
   // A document of a partition the client does not see is refused with the whole file, before anything is written.

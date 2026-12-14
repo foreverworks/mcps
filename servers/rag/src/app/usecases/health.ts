@@ -74,7 +74,9 @@ export const sourcesReport = (rows: readonly Verification[], now: Date) => {
  *
  * It says only what the caller's scope reads: the collections it reads and the counts of what it sees there,
  * the follows into those collections of layers it sees, the migration entries of those collections. An
- * administrator sees all of it, and the clients the rights file names.
+ * administrator sees all of it, the server's configuration, and the clients the rights file names; any other
+ * client (rights on) gets whether each part works and its problems in plain words, without the folders,
+ * addresses, models, provider settings or error texts, which are the operator's.
  */
 export const checkHealth = async (deps: Deps, scope: Scope) => {
   const [rawDatabase, models, rerank, tools, providers, existing, verification] = await Promise.all([
@@ -98,9 +100,6 @@ export const checkHealth = async (deps: Deps, scope: Scope) => {
   const sources = verification.ok ? sourcesReport(verification.rows, deps.now()) : undefined;
   const fullMigration = deps.migration?.status();
   const migration = fullMigration === undefined || scope.admin ? fullMigration : { ...fullMigration, entries: fullMigration.entries.filter((e) => canRead(scope, e.collection)) };
-  const migrationProblems = (migration?.entries ?? []).flatMap((e) =>
-    e.status === "failed" ? [`source migration of ${e.collection} to ${e.source_kind} (${e.rule}): ${e.error}`] : e.status === "missing" ? [`source migration: RAG_SOURCE_MIGRATION_FILE names collection ${e.collection}, which does not exist`] : [],
-  );
   const localOnly = [...deps.localOnly].filter((name) => scope.admin || canRead(scope, name)).sort();
   // Informational: a collection can be created later and is covered from then on. Left out when the database did not answer.
   const unknown = existing.ok ? localOnly.filter((name) => !existing.names.includes(name)) : [];
@@ -128,41 +127,95 @@ export const checkHealth = async (deps: Deps, scope: Scope) => {
   // The providers that something here is served by alone: they must be configured, as there is no local endpoint to use instead.
   const needed = new Set([...list.flatMap(({ m }) => (m.remoteOnly === undefined ? [] : [m.remoteOnly])), ...(deps.hostedRerank === undefined ? [] : [deps.hostedRerank.provider])]);
   const unconfigured = providers.filter(({ name, missing }) => (needed as ReadonlySet<string>).has(name) && missing.length > 0);
-  const problems = [
-    ...(database.ok ? [] : [`database: ${database.error}`]),
-    ...(database.ok && database.vector === undefined ? ["database: the vector extension is not installed in this database"] : []),
-    ...(models.ok ? [] : [`embed: ${models.error}`]),
-    ...list.flatMap(({ m, described }) => (described.ok ? [] : [`embed (${m.name}): ${described.error}`])),
+  // Each problem as the operator reads it, and as any other client does (`plain`): no setting, address, path or
+  // error text, only what is wrong with something it may use. Undefined `plain`: nothing a client acts on.
+  const issues: { readonly full: string; readonly plain?: string | undefined }[] = [
+    ...(database.ok ? [] : [{ full: `database: ${database.error}`, plain: "database: not answering" }]),
+    ...(database.ok && database.vector === undefined ? [{ full: "database: the vector extension is not installed in this database", plain: "database: not ready for search" }] : []),
+    ...(models.ok ? [] : [{ full: `embed: ${models.error}`, plain: "embedding: not available" }]),
+    ...list.flatMap(({ m, described }) => (described.ok ? [] : [{ full: `embed (${m.name}): ${described.error}`, plain: "embedding: not available" }])),
     ...list.flatMap(({ m, local }) =>
       local === undefined || local.ok
         ? []
-        : [`embed (${m.name}): the local endpoint is not usable (${local.error}); the model is described by RAG_EMBED_IDENTITY and RAG_EMBED_DIMENSION, ${localNeeded ? "and RAG_QUERY_PROVIDER=local needs it for every question" : "and questions are embedded at Workers AI meanwhile"}`],
+        : [
+            {
+              full: `embed (${m.name}): the local endpoint is not usable (${local.error}); the model is described by RAG_EMBED_IDENTITY and RAG_EMBED_DIMENSION, ${localNeeded ? "and RAG_QUERY_PROVIDER=local needs it for every question" : "and questions are embedded at Workers AI meanwhile"}`,
+              plain: localNeeded ? "embedding: not available" : undefined,
+            },
+          ],
     ),
     ...list.flatMap(({ m, described }) =>
       described.ok && dimension !== undefined && described.dimension !== dimension
-        ? [`the tables hold ${dimension}-dimension vectors, the ${m.name} model makes ${described.dimension}: it cannot have collections in this database`]
+        ? [{ full: `the tables hold ${dimension}-dimension vectors, the ${m.name} model makes ${described.dimension}: it cannot have collections in this database` }]
         : [],
     ),
-    ...(rerank.ok ? [] : [`rerank: ${rerank.error}`]),
-    ...unfollowed.map((f) => `follow (${f.layer}${f.prefix === "" ? "" : `:${f.prefix}`} into ${f.collection}): ${f.connected ? "indexing is failing" : "not connected to the notes server"}: ${f.last_error ?? ""}`),
+    ...(rerank.ok ? [] : [{ full: `rerank: ${rerank.error}`, plain: "rerank: not available" }]),
+    ...unfollowed.map((f) => {
+      const what = `follow (${f.layer}${f.prefix === "" ? "" : `:${f.prefix}`} into ${f.collection}): ${f.connected ? "indexing is failing" : "not connected to the notes server"}`;
+      return { full: `${what}: ${f.last_error ?? ""}`, plain: what };
+    }),
     ...(follow?.follows ?? []).flatMap((f) =>
-      f.source_root_ignored === undefined ? [] : [`follow (${f.layer}${f.prefix === "" ? "" : `:${f.prefix}`} into ${f.collection}): source_root is no longer used (a note is stored as notes:<layer>/<path>); remove it from RAG_FOLLOW_FILE`],
+      f.source_root_ignored === undefined ? [] : [{ full: `follow (${f.layer}${f.prefix === "" ? "" : `:${f.prefix}`} into ${f.collection}): source_root is no longer used (a note is stored as notes:<layer>/<path>); remove it from RAG_FOLLOW_FILE` }],
     ),
-    ...(sources?.problems ?? []),
-    ...(verification.ok ? [] : [`sources: ${verification.error}`]),
-    ...migrationProblems,
-    ...unconfigured.map(({ name, missing }) => `${name}: ${missing.join(", ")} not set, and it is the only provider here that embeds or reranks`),
-    ...localOnlyInvalid.map((entry) => `RAG_LOCAL_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it protects nothing`),
-    ...namedOnlyInvalid.map((entry) => `RAG_NAMED_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it matches nothing`),
+    ...(sources?.problems ?? []).map((p) => ({ full: p, plain: p })),
+    ...(verification.ok ? [] : [{ full: `sources: ${verification.error}`, plain: "sources: cannot be read now" }]),
+    ...(migration?.entries ?? []).flatMap((e) =>
+      e.status === "failed"
+        ? [{ full: `source migration of ${e.collection} to ${e.source_kind} (${e.rule}): ${e.error}`, plain: `source migration of ${e.collection} to ${e.source_kind}: failed` }]
+        : e.status === "missing"
+          ? [{ full: `source migration: RAG_SOURCE_MIGRATION_FILE names collection ${e.collection}, which does not exist` }]
+          : [],
+    ),
+    ...unconfigured.map(({ name, missing }) => ({ full: `${name}: ${missing.join(", ")} not set, and it is the only provider here that embeds or reranks`, plain: "configuration: incomplete (an administrator's health names what)" })),
+    ...localOnlyInvalid.map((entry) => ({ full: `RAG_LOCAL_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it protects nothing` })),
+    ...namedOnlyInvalid.map((entry) => ({ full: `RAG_NAMED_ONLY_COLLECTIONS lists "${entry}", which is not a collection name (lowercase letters, digits, - and _): it matches nothing` })),
     ...(database.ok && database.unindexed.length > 0
-      ? [`collections without a vector index of their own, searched through the shared one: ${database.unindexed.join(", ")}; create_collection with each name builds it`]
+      ? [{ full: `collections without a vector index of their own, searched through the shared one: ${database.unindexed.join(", ")}; create_collection with each name builds it` }]
       : []),
     ...Object.entries(tools)
       .filter(([, v]) => v.startsWith("missing"))
-      .map(([name, v]) => `${name}: ${v}`),
+      .map(([name, v]) => ({ full: `${name}: ${v}`, plain: "extractors: some are missing, so some files cannot be read" })),
   ];
+  const problems = issues.map((i) => i.full);
   const ok = database.ok && database.vector !== undefined && models.ok && list.every((x) => x.described.ok && (x.local === undefined || x.local.ok || !localNeeded)) && rerank.ok && unfollowed.length === 0 && unconfigured.length === 0 && localOnlyInvalid.length === 0 && namedOnlyInvalid.length === 0;
   const first = embedding_models[0];
+  if (!scope.admin) {
+    // With rights on, a client that is not an administrator is told whether it can work and what it may read, never
+    // the server's configuration: no folders, addresses, models, provider settings, feed address or error texts.
+    const plain = [...new Set(issues.flatMap((i) => (i.plain === undefined ? [] : [i.plain])))];
+    return {
+      ok,
+      ...(plain.length === 0 ? {} : { problems: plain }),
+      ...rightsReport(deps.rights, scope),
+      database: database.ok ? { ok: true, collections: database.collections } : { ok: false },
+      embed: { ok: models.ok && list.every((x) => x.described.ok && (x.local === undefined || x.local.ok || !localNeeded)) && unconfigured.length === 0 },
+      rerank: { ok: rerank.ok },
+      extractors: { ok: !Object.values(tools).some((v) => v.startsWith("missing")) },
+      ...(follow === undefined
+        ? {}
+        : {
+            follow: {
+              follows: follow.follows.map((f) => ({
+                layer: f.layer,
+                prefix: f.prefix,
+                collection: f.collection,
+                connected: f.connected,
+                ...(f.cursor === undefined ? {} : { cursor: f.cursor }),
+                ...(f.last_event_at === undefined ? {} : { last_event_at: f.last_event_at }),
+                ...(f.last_indexed === undefined ? {} : { last_indexed: f.last_indexed }),
+                ...(f.last_reconcile === undefined
+                  ? {}
+                  : { last_reconcile: { at: f.last_reconcile.at, notes: f.last_reconcile.notes, indexed: f.last_reconcile.indexed, unchanged: f.last_reconcile.unchanged, removed: f.last_reconcile.removed, failed: f.last_reconcile.failed } }),
+                ...(f.indexing_failing === undefined ? {} : { indexing_failing: f.indexing_failing }),
+              })),
+            },
+          }),
+      ...(sources === undefined ? {} : { sources: sources.collections }),
+      ...(migration === undefined ? {} : { source_migration: { running: migration.running, entries: migration.entries.map((e) => ({ collection: e.collection, source_kind: e.source_kind, status: e.status })) } }),
+      local_only_collections: localOnly,
+      named_only_collections: namedOnly,
+    };
+  }
   return {
     ok,
     ...(problems.length === 0 ? {} : { problems }),

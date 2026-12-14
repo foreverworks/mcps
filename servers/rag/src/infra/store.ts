@@ -258,7 +258,7 @@ const likePrefix = (prefix: string): string => `${prefix.replace(/[\\%_]/gu, "\\
 /**
  * What a scope lets a statement read (or, with `grant` write, change) of rows whose collection and key are the
  * columns `collection` and `source` of `alias`: the collections it reads (or writes), and in a collection whose
- * kind is partitioned (domain/sources/kind.ts) only the keys of the partitions it sees. Each condition starts
+ * kind is partitioned (domain/sources/kind.ts) only the keys of the partitions it sees (or writes). Each condition starts
  * with AND; its values are pushed onto `values` and numbered after what is there. Empty for a scope that sees
  * everything, so an administrator's query is the query it always was.
  */
@@ -270,7 +270,7 @@ const access = (scope: Scope, alias: string, values: unknown[], grant: "read" | 
   const parts: string[] = [];
   const allowed = grant === "read" ? readable(scope) : scope.write;
   if (!allowed.all) parts.push(`${alias}.collection = ANY(${param([...allowed.names])}::text[])`);
-  const prefixes = partitionPrefixes(scope);
+  const prefixes = partitionPrefixes(scope, grant);
   if (prefixes !== undefined) {
     const kinds = param(PARTITIONED_KINDS.map((k) => k.name));
     parts.push(

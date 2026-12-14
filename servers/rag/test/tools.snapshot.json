@@ -2,7 +2,7 @@
   {
     "name": "create_collection",
     "title": "Create a collection",
-    "description": "Make a named collection of one kind of source (source_kind: file (file:<absolute path>), notes (notes:<layer>/<path>), github-issue (github-issue:<owner>/<repo>#<number>), legislatie (legislatie:<act>/<unit>), onrc (onrc:<entity>/<operation>), url (url:<https URL>)), to index documents into, embedded by one of the server's embedding models (embedding_model, the default unless named); it records that model's revision and dimension, and only that model can search or grow it later. Creating one that exists with the same description is a no-op, except that a collection made before each had a vector index of its own gets it built (minutes for a large one; search and indexing go on meanwhile). The first collection also creates the tables. embedding_provider says where its chunks are embedded when indexed: local (the server's own embed endpoint, the default) or a remote service running the same model, which is faster for a large corpus and sends the documents' text there. A remote provider is accepted only after it embeds probe texts as the local endpoint does (cosine at least 0.999). Naming another provider for an existing collection moves it there, with the same probe; chunks already embedded stay, as both providers' vectors are alike. A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with. Only an administrator of the server may create collections.",
+    "description": "Make a named collection of one kind of source (source_kind: file (file:<absolute path>), notes (notes:<layer>/<path>), github-issue (github-issue:<owner>/<repo>#<number>), legislatie (legislatie:<act>/<unit>), onrc (onrc:<entity>/<operation>), url (url:<https URL>)), to index documents into, embedded by one of the server's embedding models (embedding_model, the default unless named); it records that model's revision and dimension, and only that model can search or grow it later. Creating one that exists with the same description is a no-op, except that a collection made before each had a vector index of its own gets it built (minutes for a large one; search and indexing go on meanwhile). The first collection also creates the tables. embedding_provider says where its chunks are embedded when indexed: local (the server's own embed endpoint, the default) or a remote service running the same model, which is faster for a large corpus and sends the documents' text there. A remote provider is accepted only after it embeds probe texts as the local endpoint does (cosine at least 0.999). Naming another provider for an existing collection moves it there, with the same probe; chunks already embedded stay, as both providers' vectors are alike. A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with. Only an administrator of the server may create a collection or change one; a client that may write an existing collection may call this with the same kind, model and provider (a producer making sure its collection is there at start), and is answered as for an administrator, with nothing built or moved.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -179,7 +179,7 @@
   {
     "name": "health",
     "title": "Health",
-    "description": "Whether search and indexing can work: the database (its vector and unaccent extensions, the tables and their vector dimension, how many collections, and any without a vector index of its own), each embedding model by name with its endpoint's model, revision and dimension, the prompt its questions get and its counterpart at each remote provider (the first is the default), the rerank endpoint (model), and the text extractors found on PATH (pdftotext, ocrmypdf, tesseract with its languages, pandoc), plus the folders it may index from, the local-only collections (searched and indexed on this machine only), and whether each remote embedding provider is configured (read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. `sources` gives each collection's kind of source, its documents no feeder has confirmed since a migration and the oldest confirmation (a problem when older than the kind allows); a collection with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. `rights` says whether each client has rights of its own (on) or every client may do everything (off). Collections, counts and follows are only those this client may read. Run this before concluding the server is broken.",
+    "description": "Whether search and indexing can work: the database (its vector and unaccent extensions, the tables and their vector dimension, how many collections, and any without a vector index of its own), each embedding model by name with its endpoint's model, revision and dimension, the prompt its questions get and its counterpart at each remote provider (the first is the default), the rerank endpoint (model), and the text extractors found on PATH (pdftotext, ocrmypdf, tesseract with its languages, pandoc), plus the folders it may index from, the local-only collections (searched and indexed on this machine only), and whether each remote embedding provider is configured (read from the settings, without calling it). When the server follows a notes server, `follow` says per follow whether its feed is connected, the cursor, when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. `sources` gives each collection's kind of source, its documents no feeder has confirmed since a migration and the oldest confirmation (a problem when older than the kind allows); a collection with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. `rights` says whether each client has rights of its own (on) or every client may do everything (off). Collections, counts and follows are only those this client may read. With rights on, a client that is not an administrator gets whether each part works and its problems in plain words, without the server's folders, addresses, models, provider settings or error texts. Run this before concluding the server is broken.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -229,7 +229,7 @@
               "type": "string"
             }
           },
-          "description": "The JSONL file of documents and their chunks: { path } or { content_base64, sha256 }. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/rag/inbox and give its path, or have a script that read the file send content_base64 with its sha256."
+          "description": "The JSONL file of documents and their chunks: { path } or { content_base64, sha256 }. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/rag/inbox and give its path, or have a script that read the file send content_base64 with its sha256. With rights on, a client that is not an administrator gives a path only inside the folders its rights list (paths), and sends any other file's bytes."
         },
         "model": {
           "type": "string",
@@ -299,7 +299,7 @@
               "type": "string"
             }
           },
-          "description": "The .jsonl.gz file export_collection wrote: { path } or { content_base64, sha256 }. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/rag/inbox and give its path, or have a script that read the file send content_base64 with its sha256."
+          "description": "The .jsonl.gz file export_collection wrote: { path } or { content_base64, sha256 }. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/rag/inbox and give its path, or have a script that read the file send content_base64 with its sha256. With rights on, a client that is not an administrator gives a path only inside the folders its rights list (paths), and sends any other file's bytes."
         },
         "collection": {
           "type": "string",
@@ -365,7 +365,7 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "A file or folder under /srv/rag/inbox; a relative path is taken from the first. Links are refused."
+          "description": "A file or folder under /srv/rag/inbox; a relative path is taken from the first. Links are refused. With rights on, a client that is not an administrator names only paths inside the folders its rights list (paths)."
         },
         "recursive": {
           "default": true,
@@ -563,7 +563,7 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "The absolute path of a file it was read from (list_sources shows it as origin), or a folder above several; or a document's key (source) exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."
+          "description": "The absolute path of a file it was read from (list_sources shows it as origin), or a folder above several; or a document's key (source) exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything. With rights on, a path from a client that is not an administrator must be inside the folders its rights list (paths); a key is taken as it is."
         }
       },
       "required": [
