@@ -2,7 +2,8 @@ import { callSignal, reportProgress, type FileSource } from "@foreverworks/mcp-k
 import { gunzipSync } from "node:zlib";
 
 import { fail, inputError } from "../../domain/errors.js";
-import { partitionRefusal, type Scope, writeRefusal } from "../../domain/scope.js";
+import { partitionRefusal, type Scope } from "../../domain/scope.js";
+import { requireRealPath, writeGate } from "./access.js";
 import { documentLine, EXPORT_FORMAT, headerLine, parseExport, rekeyedChunks, retarget, type Rekey } from "../../domain/transfer.js";
 import type { Deps, DocumentToStore } from "../ports.js";
 import { findCollection, kindOfCollection, pathPrefixes } from "./collections.js";
@@ -78,15 +79,15 @@ export type ImportCollectionArgs = { readonly file: FileSource; readonly collect
  */
 export const importCollection = async (deps: Deps, scope: Scope, args: ImportCollectionArgs) => {
   const started = deps.now().getTime();
-  const collection = await findCollection(deps, scope, args.collection);
   // Refused before the file is read; the store refuses each write itself all the same.
-  const refused = writeRefusal(scope, collection.name);
-  if (refused !== undefined) return fail(refused);
+  const collection = await writeGate(deps, scope, { collection: args.collection, reads: [args.file.path] });
   if (collection.snapshot) return fail(inputError("a snapshot is frozen; import into a regular collection"));
   const kind = kindOfCollection(collection);
   if (args.rekey !== undefined && (args.rekey.from === "" || args.rekey.to === "")) return fail(inputError("rekey needs both from and to, neither empty"));
 
   const file = await deps.sources.read(args.file);
+  // The file as opened, links resolved: inside the client's folders as well, or nothing of it is used.
+  if (file.path !== undefined) await requireRealPath(deps, scope, file.path);
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(gunzipSync(file.bytes, { maxOutputLength: MAX_UNPACKED_BYTES }));

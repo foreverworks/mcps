@@ -2,7 +2,7 @@ import { configError, fail, inputError, notFound } from "../../domain/errors.js"
 import { compareProbe, PROBE_TEXTS, type Provider, type ProbeResult, type RemoteProvider } from "../../domain/provider.js";
 import { describeKind, sourceKindNamed } from "../../domain/sources/index.js";
 import { parseRef, type Original, type SourceKind } from "../../domain/sources/kind.js";
-import { noCollection, type Scope } from "../../domain/scope.js";
+import { adminRefusal, canWrite, noCollection, type Scope } from "../../domain/scope.js";
 import { modelId } from "../configured.js";
 import type { CollectionInfo, Deps, DocumentInfo, DocumentRow, EmbeddingModel, ProviderSetting, RemoteEmbedder } from "../ports.js";
 
@@ -205,6 +205,10 @@ export const createCollection = async (
   if (!COLLECTION_NAME.test(args.name)) return fail(inputError(`"${args.name}" is not a collection name: lowercase letters, digits, - and _, at most 63, starting with a letter or digit`));
   const kind = sourceKindNamed(args.sourceKind) ?? fail(inputError(`"${args.sourceKind}" is not a source kind this server knows`));
   const existing = (await deps.store.collectionInfos(scope)).find((c) => c.name === args.name);
+  // Only an administrator makes a collection or changes one. Any other client may call this for a collection it
+  // writes, with the same definition, and is answered as an administrator would be by an existing one; a name it
+  // cannot write, existing or not, is refused alike, so the refusal tells it nothing.
+  if (!scope.admin && (existing === undefined || !canWrite(scope, existing.name))) return fail(adminRefusalOf(scope));
   if (existing?.snapshot) return fail(inputError("a snapshot is frozen; create a new collection to index or change providers"));
   if (existing !== undefined && existing.source_kind === null) return fail(inputError(`collection "${args.name}" ${LEGACY}`));
   if (existing !== undefined && existing.source_kind !== kind.name)
@@ -212,11 +216,18 @@ export const createCollection = async (
   if (existing !== undefined && args.description !== undefined && existing.description !== args.description)
     return fail(inputError(`collection "${args.name}" exists with another description ("${existing.description}"); drop it first or keep its description`));
   const wanted = args.provider ?? existing?.provider ?? "local";
+  // Moving a collection to another provider is an administrator's change, as making one is.
+  if (!scope.admin && existing !== undefined && wanted !== existing.provider) return fail(adminRefusalOf(scope));
   refuseRemoteForLocalOnly(deps, args.name, wanted);
   const embedding = existing !== undefined && args.embeddingModel === undefined ? await modelFor(deps, existing) : modelNamed(deps, args.embeddingModel);
   const model = await describeModel(embedding);
   if (existing !== undefined && existing.model !== model.model)
     return fail(inputError(`collection "${args.name}" was embedded with ${existing.model}, and ${embedding.name} serves ${model.model}: a collection keeps its model, so make another one for this model`));
+  // A writer that makes sure its collection is there at start: the same definition is the no-op it always was, with nothing built or moved.
+  if (!scope.admin && existing !== undefined) {
+    const row = (await deps.store.collections(scope)).find((c) => c.name === args.name) ?? fail(noCollection(args.name));
+    return { created: false, embedding_model: embedding.name, collection: row };
+  }
   // A collection already recorded as local stays as it is; making or moving one there needs something local.
   if (embedding.remoteOnly !== undefined && args.provider === "local" && existing?.provider !== "local")
     return fail(configError(`the ${embedding.name} model has no local endpoint (RAG_EMBED_URL is not set): its chunks are embedded at ${embedding.remoteOnly}, so embedding_provider "local" is not possible`, "RAG_EMBED_URL"));
@@ -239,6 +250,9 @@ export const createCollection = async (
     collection: row,
   };
 };
+
+/** What create_collection tells a client that is not an administrator (only ever called for one). */
+const adminRefusalOf = (scope: Scope) => adminRefusal(scope, "create_collection") ?? fail(inputError("an administrator is never refused"));
 
 export const dropCollection = async (deps: Deps, scope: Scope, name: string) => {
   const removed = await deps.store.dropCollection(scope, name);

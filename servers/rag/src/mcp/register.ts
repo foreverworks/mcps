@@ -2,6 +2,7 @@ import { requestContext, type McpServer } from "@foreverworks/mcp-kit";
 import { z } from "zod";
 
 import type { Deps } from "../app/ports.js";
+import { writeGate, type WriteRequest } from "../app/usecases/access.js";
 import { createCollection, dropCollection, listCollections, snapshotCollections } from "../app/usecases/collections.js";
 import { checkHealth } from "../app/usecases/health.js";
 import { indexPath, listSources, removeSource } from "../app/usecases/indexing.js";
@@ -10,6 +11,7 @@ import { expand, readDocument, search } from "../app/usecases/search.js";
 import { similar } from "../app/usecases/similar.js";
 import { exportCollection, importCollection } from "../app/usecases/transfer.js";
 import { SUPPORTED_EXTENSIONS } from "../domain/kinds.js";
+import type { Scope } from "../domain/scope.js";
 import { CLOUDFLARE_RERANK_MODELS, MIN_PROBE_COSINE, PROVIDERS } from "../domain/provider.js";
 import { MAX_IMPORT_DOCUMENTS, NORM_RANGE } from "../domain/importChunks.js";
 import { SAMPLE_CHUNKS } from "../domain/similar.js";
@@ -50,8 +52,13 @@ export const ALSO_HOW =
 export const registerAll = (server: McpServer, deps: Deps): void => {
   // The calling client's scope, from the name its token has (RAG_RIGHTS_FILE): every call reads it afresh.
   const scope = () => deps.scopeOf(requestContext.getStore()?.client ?? "stdio");
-  // Writes take turns server-wide (RAG_WRITE_CONCURRENCY); reads never wait on them.
-  const writing = <T>(work: () => Promise<T>): Promise<T> => deps.writeSlots(work);
+  // Writes take turns server-wide (RAG_WRITE_CONCURRENCY); reads never wait on them. A write the caller's rights
+  // refuse is refused before it takes a turn, so it never waits in the queue or holds a slot.
+  const writing = async <T>(request: WriteRequest, work: (scope: Scope) => Promise<T>): Promise<T> => {
+    const caller = scope();
+    await writeGate(deps, caller, request);
+    return deps.writeSlots(() => work(caller));
+  };
   const roots = deps.sources.roots.length === 0 ? "no folder is configured yet (health says so)" : `under ${deps.sources.roots.join(" or ")}`;
 
   server.registerTool(
@@ -68,7 +75,8 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "when the newest change was made, the newest note indexed with its lag in ms, and the last full comparison. `sources` gives each collection's kind of " +
         "source, its documents no feeder has confirmed since a migration and the oldest confirmation (a problem when older than the kind allows); a collection " +
         "with no kind is a problem; `source_migration` says what RAG_SOURCE_MIGRATION_FILE did at start. `rights` says whether each client has rights of its own " +
-        "(on) or every client may do everything (off). Collections, counts and follows are only those this client may read. Run this before concluding the server is broken.",
+        "(on) or every client may do everything (off). Collections, counts and follows are only those this client may read. With rights on, a client that is not an " +
+        "administrator gets whether each part works and its problems in plain words, without the server's folders, addresses, models, provider settings or error texts. Run this before concluding the server is broken.",
       inputSchema: {},
     },
     handled(() => checkHealth(deps, scope())),
@@ -102,7 +110,8 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         `embeds probe texts as the local endpoint does (cosine at least ${MIN_PROBE_COSINE}). Naming another ` +
         "provider for an existing collection moves it there, with the same probe; chunks already embedded stay, as both providers' vectors are alike. " +
         "A server with no local embed endpoint embeds everything at the remote service: there it is the default for a new collection, and recorded without a probe, as nothing local exists to compare it with. " +
-        "Only an administrator of the server may create collections.",
+        "Only an administrator of the server may create a collection or change one; a client that may write an existing collection may call this with the same kind, " +
+        "model and provider (a producer making sure its collection is there at start), and is answered as for an administrator, with nothing built or moved.",
       inputSchema: {
         name: z.string().trim().describe("Lowercase letters, digits, - and _, at most 63 characters."),
         source_kind: z
@@ -164,7 +173,11 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "a file without a valid one is refused and named. A file whose text is unchanged and whose description changed only has its description written (described).",
       inputSchema: {
         collection,
-        path: z.string().trim().min(1).describe(`A file or folder ${roots}; a relative path is taken from the first. Links are refused.`),
+        path: z
+          .string()
+          .trim()
+          .min(1)
+          .describe(`A file or folder ${roots}; a relative path is taken from the first. Links are refused. With rights on, a client that is not an administrator names only paths inside the folders its rights list (paths).`),
         recursive: z.boolean().default(true).describe("Also index the folders inside a folder."),
         language: z
           .string()
@@ -185,7 +198,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe("Files read in this call; unchanged files are passed over without counting, so calling again goes on with the rest."),
       },
     },
-    handled((a) => writing(() => indexPath(deps, scope(), { collection: a.collection, path: a.path, recursive: a.recursive, language: a.language, ocr: a.ocr, force: a.force, prune: a.prune, maxFiles: a.max_files }))),
+    handled((a) => writing({ collection: a.collection, reads: [a.path] }, (caller) => indexPath(deps, caller, { collection: a.collection, path: a.path, recursive: a.recursive, language: a.language, ocr: a.ocr, force: a.force, prune: a.prune, maxFiles: a.max_files }))),
   );
 
   server.registerTool(
@@ -220,7 +233,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe(`For prune: the document keys it may remove start with this (at least ${MIN_PREFIX_CHARS} characters, never starting with /, e.g. legislatie:12345/). Keys outside it are never touched.`),
       },
     },
-    handled((a) => writing(() => importChunks(deps, scope(), { collection: a.collection, file: fileSourceOf(a.file), model: a.model, force: a.force, prune: a.prune, prefix: a.prefix }))),
+    handled((a) => writing({ collection: a.collection, reads: [a.file.path] }, (caller) => importChunks(deps, caller, { collection: a.collection, file: fileSourceOf(a.file), model: a.model, force: a.force, prune: a.prune, prefix: a.prefix }))),
   );
 
   server.registerTool(
@@ -234,10 +247,13 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .string()
           .trim()
           .min(1)
-          .describe("The absolute path of a file it was read from (list_sources shows it as origin), or a folder above several; or a document's key (source) exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything."),
+          .describe(
+            "The absolute path of a file it was read from (list_sources shows it as origin), or a folder above several; or a document's key (source) exactly as list_sources shows it (only that one is removed). Not / itself: drop_collection removes everything. " +
+              "With rights on, a path from a client that is not an administrator must be inside the folders its rights list (paths); a key is taken as it is.",
+          ),
       },
     },
-    handled((a) => writing(() => removeSource(deps, scope(), a))),
+    handled((a) => writing({ collection: a.collection, removes: a.path }, (caller) => removeSource(deps, caller, a))),
   );
 
   server.registerTool(
@@ -411,6 +427,6 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
           .describe("Rewrite the start of each document's reference. A document whose reference does not start with from is refused."),
       },
     },
-    handled((a) => writing(() => importCollection(deps, scope(), { file: fileSourceOf(a.file), collection: a.collection, rekey: a.rekey }))),
+    handled((a) => writing({ collection: a.collection, reads: [a.file.path] }, (caller) => importCollection(deps, caller, { file: fileSourceOf(a.file), collection: a.collection, rekey: a.rekey }))),
   );
 };

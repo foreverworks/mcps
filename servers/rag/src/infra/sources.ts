@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { Sources } from "../app/ports.js";
 import { fail, inputError } from "../domain/errors.js";
+import { normalisePath } from "../domain/scope.js";
 
 const inside = (root: string, path: string): boolean => {
   const rel = relative(root, path);
@@ -64,5 +65,10 @@ export const makeSources = (roots: readonly string[], options: { readonly maxByt
     return { files, unreadable, links, truncated, folder: true, path: start.endsWith(sep) && start !== sep ? start.slice(0, -1) : start };
   };
 
-  return { read, list, roots };
+  const locate: Sources["locate"] = async (path) => {
+    const wanted = normalisePath(path, roots[0] ?? "/");
+    return { path: wanted, real: await realpath(wanted).catch(() => undefined) };
+  };
+
+  return { read, list, locate, roots };
 };

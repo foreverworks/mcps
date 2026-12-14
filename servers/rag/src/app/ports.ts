@@ -143,6 +143,11 @@ export type Sources = {
   /** Reads one file byte for byte, inside a root, with its sha256. */
   readonly read: InputFiles;
   readonly list: (path: string, options: { readonly recursive: boolean; readonly limit: number; readonly readable: (name: string) => boolean }) => Promise<Listing>;
+  /**
+   * Where a path given to a tool points, without reading it: made absolute (a relative path from the first root,
+   * as read and list take it) and normalised, and the real path it resolves to now when it exists.
+   */
+  readonly locate: (path: string) => Promise<{ readonly path: string; readonly real?: string | undefined }>;
   readonly roots: readonly string[];
 };
 

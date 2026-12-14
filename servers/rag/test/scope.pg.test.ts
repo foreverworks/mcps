@@ -5,8 +5,8 @@
  * an administrator sees everything, and a client the rights file does not name sees nothing. Every tool the
  * server lists has a case: a tool added later without one fails the test.
  */
-import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -26,6 +26,7 @@ import { makeSources } from "../src/infra/sources.js";
 import { makeStore } from "../src/infra/store.js";
 import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
+import { makeWriteSlots } from "../src/app/writeSlots.js";
 import { accessDeps } from "./accessDeps.js";
 import { fakeEmbed, fakeRerankScore } from "./memoryStore.js";
 
@@ -33,19 +34,26 @@ const adminUrl = inject("ragTestDatabaseUrl");
 
 const DIMENSION = 64;
 
-const RIGHTS: Rights = {
+/** The rights, with the folders each writer may name files in: inside the test's inbox, made at start. */
+const rightsFor = (inbox: string): Rights => ({
   clients: {
     "box-a": { read: ["memory", "files", "big"], write: [], layers: ["fleet", "box-a"], admin: false },
     "box-b": { read: ["memory", "files", "big"], write: [], layers: ["fleet", "box-b"], admin: false },
     "box-a-only": { read: ["big"], write: [], layers: ["box-a"], admin: false },
-    writer: { read: [], write: ["files"], layers: [], admin: false },
-    "layer-writer": { read: [], write: ["memory"], layers: ["box-a"], admin: false },
+    writer: { read: [], write: ["files"], layers: [], paths: [join(inbox, "docs")], admin: false },
+    "layer-writer": { read: [], write: ["memory"], layers: ["box-a"], paths: [join(inbox, "docs")], admin: false },
+    // Sees the fleet layer and its own, writes only its own, and names files only in its own upload folder.
+    "box-a-writer": { read: [], write: ["memory", "files"], layers: ["fleet", "box-a"], write_layers: ["box-a"], paths: [join(inbox, "uploads", "box-a")], admin: false },
     admin: { read: ["*"], write: ["*"], layers: ["*"], admin: true },
   },
-};
+});
+let RIGHTS: Rights = { clients: {} };
 
 /** What box-a must never receive: box-b's text and keys, the unreadable collection's name and text. */
 const FORBIDDEN = ["zanzibar", "notes:box-b", "box-b/", "quokka", "vault"];
+
+/** A file argument carrying the bytes themselves, as a client sends a file that is not in a folder its rights list. */
+const inline = (text: string) => ({ content_base64: Buffer.from(text).toString("base64"), sha256: createHash("sha256").update(text).digest("hex"), filename: "upload.jsonl" });
 
 const unit = (index: number, dimension = DIMENSION): number[] => Array.from({ length: dimension }, (_, i) => (i === index ? 1 : 0));
 const normalised = (v: readonly number[]): number[] => {
@@ -88,6 +96,7 @@ describe.skipIf(adminUrl === "")("each client's rights, against Postgres", () =>
       await admin.end();
     }
     inbox = await mkdtemp(join(tmpdir(), "rag-scope-inbox-"));
+    RIGHTS = rightsFor(inbox);
     await mkdir(join(inbox, "docs"), { recursive: true });
     await writeFile(join(inbox, "docs", "lease.md"), "# Lease\n\nThe tenant pays the rent by the fifth day of each month.");
     await writeFile(join(inbox, "docs", "other-layer.md"), "---\nrag:\n  ref: notes:box-b/planted.md\n  version: 1\n  meta: {layer: box-b, path: planted.md, modified: 2026-01-01T00:00:00Z}\n---\nA note planted in another box's layer.");
@@ -144,9 +153,9 @@ describe.skipIf(adminUrl === "")("each client's rights, against Postgres", () =>
   }, 60_000);
 
   /** A connection as one client: its scope fixed, so each call is that client's. */
-  const as = async (client: string) => {
+  const as = async (client: string, over: Partial<Deps> = {}) => {
     const server = new McpServer({ name: "rag", version: "test" });
-    registerAll(guard(server, { service: "rag", policy: POLICY, log: () => undefined }), { ...deps, scopeOf: () => scopeFor(RIGHTS, client) });
+    registerAll(guard(server, { service: "rag", policy: POLICY, log: () => undefined }), { ...deps, ...over, scopeOf: () => scopeFor(RIGHTS, client) });
     const connection = await connectInMemory(server);
     const raw = async (name: string, args: Record<string, unknown> = {}): Promise<{ readonly text: string; readonly error: boolean }> => {
       const result = (await connection.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text?: string }[] };
@@ -312,9 +321,8 @@ describe.skipIf(adminUrl === "")("each client's rights, against Postgres", () =>
       { ref: "notes:box-a/new.md", version: "1", meta: { layer: "box-a", path: "new.md", modified: "2026-01-01T00:00:00Z" }, chunks: [{ location: "", body: "A new box-a note.", vector: vector.toString("base64") }] },
       { ref: "notes:box-b/planted.md", version: "1", meta: { layer: "box-b", path: "planted.md", modified: "2026-01-01T00:00:00Z" }, chunks: [{ location: "", body: "Planted.", vector: vector.toString("base64") }] },
     ];
-    const file = join(inbox, "planted.jsonl");
-    await writeFile(file, lines.map((l) => JSON.stringify(l)).join("\n"));
-    const planted = await layerWriter.raw("import_chunks", { collection: "memory", file: { path: file }, model: "test/embed@r1" });
+    // Sent inline: the file is not in a folder its rights list.
+    const planted = await layerWriter.raw("import_chunks", { collection: "memory", file: inline(lines.map((l) => JSON.stringify(l)).join("\n")), model: "test/embed@r1" });
     expect(planted.error).toBe(true);
     expect(JSON.parse(planted.text).error.message).toMatch(/^line 2: notes:box-b\/planted\.md/u);
     expect(await store.document(SYSTEM_SCOPE, "memory", "notes:box-a/new.md")).toBeUndefined();
@@ -341,5 +349,154 @@ describe.skipIf(adminUrl === "")("each client's rights, against Postgres", () =>
     expect(found.results.map((r: { source: string }) => r.source).slice(0, 3)).toContain(big.a1);
     const admin = await as("admin");
     expect((await admin.call("similar", { collection: "big", source: big.a2, candidates: 3 })).results.map((r: { source: string }) => r.source)).not.toContain(big.a1);
+  });
+
+  /** One import_chunks line of a note, with a vector the collection takes. */
+  const noteLine = (layer: string, path: string, body: string): string => {
+    const vector = Buffer.alloc(DIMENSION * 4);
+    vector.writeFloatLE(1, 0);
+    return JSON.stringify({ ref: `notes:${layer}/${path}`, version: "1", meta: { layer, path, modified: "2026-01-01T00:00:00Z" }, chunks: [{ location: "", body, vector: vector.toString("base64") }] });
+  };
+
+  it("lets a writer make sure its collection exists, as a no-op, and keeps making and changing collections an administrator's", async () => {
+    const writer = await as("writer");
+    const ensured = await writer.raw("create_collection", { name: "files", source_kind: "file" });
+    expect(ensured.error, ensured.text).toBe(false);
+    // Exactly what an administrator is answered for the same existing collection.
+    const admin = await as("admin");
+    expect(JSON.parse(ensured.text)).toEqual(await admin.call("create_collection", { name: "files", source_kind: "file" }));
+    expect(JSON.parse(ensured.text)).toMatchObject({ created: false, embedding_model: "default", collection: { name: "files", source_kind: "file" } });
+    // Another definition, a new name, or a collection it does not write: an administrator's.
+    for (const args of [
+      { name: "files", source_kind: "file", embedding_provider: "cloudflare" },
+      { name: "brand-new", source_kind: "file" },
+    ]) {
+      const refused = await writer.raw("create_collection", args);
+      expect(refused.error, JSON.stringify(args)).toBe(true);
+      expect(JSON.parse(refused.text).error.kind).toBe("forbidden");
+    }
+    expect((await writer.raw("create_collection", { name: "files", source_kind: "notes" })).error).toBe(true);
+    expect((await admin.call("list_collections")).collections.map((c: { name: string }) => c.name)).not.toContain("brand-new");
+    await alike(writer, "create_collection", { name: "memory", source_kind: "notes" }, { name: "nosuch", source_kind: "notes" }, [["memory", "nosuch"]]);
+    // A box reads the notes collection and does not write it: still an administrator's.
+    const boxA = await as("box-a");
+    expect(JSON.parse((await boxA.raw("create_collection", { name: "memory", source_kind: "notes" })).text).error.kind).toBe("forbidden");
+  });
+
+  it("writes only the layers write_layers gives, of those the client sees", async () => {
+    const w = await as("box-a-writer");
+    const own = await w.call("import_chunks", { collection: "memory", file: inline(noteLine("box-a", "own.md", "Written by box-a's writer.")), model: "test/embed@r1" });
+    expect(own.imported).toBe(1);
+    expect((await store.document(SYSTEM_SCOPE, "memory", "notes:box-a/own.md"))?.source).toBe("notes:box-a/own.md");
+    // The fleet layer it reads, and may not write.
+    const fleet = await w.raw("import_chunks", { collection: "memory", file: inline([noteLine("box-a", "two.md", "Fine."), noteLine("fleet", "rule.md", "Not its to write.")].join("\n")), model: "test/embed@r1" });
+    expect(fleet.error).toBe(true);
+    expect(JSON.parse(fleet.text).error.message).toBe('line 2: notes:fleet/rule.md belongs to a layer that client "box-a-writer" may read but not write (write_layers)');
+    expect(await store.document(SYSTEM_SCOPE, "memory", "notes:box-a/two.md")).toBeUndefined();
+    // Nor removed: a document of a layer it may not write is not touched.
+    expect((await w.call("remove_source", { collection: "memory", path: "notes:fleet/greenhouse.md" })).documents_removed).toBe(0);
+    expect((await store.document(SYSTEM_SCOPE, "memory", "notes:fleet/greenhouse.md"))?.source).toBe("notes:fleet/greenhouse.md");
+    expect((await w.call("remove_source", { collection: "memory", path: "notes:box-a/own.md" })).documents_removed).toBe(1);
+  });
+
+  it("takes a file by path only inside the client's own folders: never another client's upload, never through .., a sibling folder or a link", async () => {
+    const mine = join(inbox, "uploads", "box-a");
+    const theirs = join(inbox, "uploads", "box-b");
+    const sibling = join(inbox, "uploads", "box-a-other");
+    for (const dir of [mine, theirs, sibling, join(mine, "docs")]) await mkdir(dir, { recursive: true });
+    await writeFile(join(theirs, "secret.jsonl"), noteLine("box-a", "stolen.md", "Box-b's upload, which box-a must not take."));
+    await writeFile(join(sibling, "near.jsonl"), noteLine("box-a", "near.md", "A sibling folder's upload."));
+    await writeFile(join(theirs, "secret.md"), "# Secret\n\nBox-b's file.");
+    await writeFile(join(mine, "docs", "mine.md"), "# Mine\n\nBox-a's own file.");
+    await symlink(theirs, join(mine, "through-link"));
+    const w = await as("box-a-writer");
+    const rule = 'client "box-a-writer" may name a file by its path only inside the folders its rights list (paths); send the file\'s bytes instead (content_base64 with sha256)';
+    const refusals = [
+      ["import_chunks", { collection: "memory", file: { path: join(theirs, "secret.jsonl") }, model: "test/embed@r1" }],
+      ["import_chunks", { collection: "memory", file: { path: `${mine}/../box-b/secret.jsonl` }, model: "test/embed@r1" }],
+      ["import_chunks", { collection: "memory", file: { path: join(sibling, "near.jsonl") }, model: "test/embed@r1" }],
+      ["import_chunks", { collection: "memory", file: { path: join(theirs, "does-not-exist.jsonl") }, model: "test/embed@r1" }],
+      ["import_collection", { collection: "memory", file: { path: join(theirs, "secret.jsonl") } }],
+      ["index_path", { collection: "files", path: theirs }],
+      ["index_path", { collection: "files", path: join(theirs, "secret.md") }],
+      ["index_path", { collection: "files", path: `${mine}/../box-b` }],
+      ["index_path", { collection: "files", path: join(mine, "through-link") }],
+      ["index_path", { collection: "files", path: join(mine, "through-link", "secret.md") }],
+      ["remove_source", { collection: "files", path: theirs }],
+    ] as const;
+    for (const [tool, args] of refusals) {
+      const refused = await w.raw(tool, args);
+      expect(refused.error, `${tool} ${JSON.stringify(args)}: ${refused.text}`).toBe(true);
+      // The rule, the same whether or not anything is there: no path, nothing of what is there.
+      expect(JSON.parse(refused.text).error, `${tool} ${JSON.stringify(args)}`).toMatchObject({ kind: "forbidden", message: rule });
+      expect(refused.text).not.toContain("box-b");
+    }
+    expect(await store.document(SYSTEM_SCOPE, "memory", "notes:box-a/stolen.md")).toBeUndefined();
+    expect(await store.document(SYSTEM_SCOPE, "files", `file:${join(theirs, "secret.md")}`)).toBeUndefined();
+    // The same bytes sent inline are taken: the rule is about naming files, not about what they hold.
+    expect((await w.call("import_chunks", { collection: "memory", file: inline(noteLine("box-a", "inline.md", "Sent inline.")), model: "test/embed@r1" })).imported).toBe(1);
+    // Its own folder is indexed, by an absolute path or one with .. that stays inside.
+    expect((await w.call("index_path", { collection: "files", path: join(mine, "docs") })).indexed).toBe(1);
+    expect((await w.call("index_path", { collection: "files", path: `${mine}/docs/../docs/mine.md`, force: true })).indexed).toBe(1);
+    expect((await w.call("remove_source", { collection: "files", path: join(mine, "docs") })).documents_removed).toBe(1);
+    // An administrator names any file in the server's folders, as before rights.
+    expect((await (await as("admin")).call("index_path", { collection: "files", path: join(theirs, "secret.md") })).indexed).toBe(1);
+  });
+
+  it("refuses a write before it takes a write slot: a refused caller never waits behind the writes in hand", async () => {
+    const writeSlots = makeWriteSlots(1);
+    let release: () => void = () => undefined;
+    const held = writeSlots(() => new Promise<void>((resolve) => (release = resolve)));
+    const soon = <T>(p: Promise<T>): Promise<T | "waiting"> => Promise.race([p, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 2000))]);
+    try {
+      const boxA = await as("box-a", { writeSlots });
+      const refused = await soon(boxA.raw("import_chunks", { collection: "memory", file: inline(noteLine("box-a", "x.md", "x")), model: "test/embed@r1" }));
+      expect(refused).not.toBe("waiting");
+      expect(JSON.parse((refused as { text: string }).text).error.kind).toBe("forbidden");
+      const outside = await soon((await as("box-a-writer", { writeSlots })).raw("index_path", { collection: "files", path: join(inbox, "docs") }));
+      expect(outside).not.toBe("waiting");
+      expect(JSON.parse((outside as { text: string }).text).error.kind).toBe("forbidden");
+      const missing = await soon(boxA.raw("remove_source", { collection: "vault", path: "file:/srv/vault/code.md" }));
+      expect(JSON.parse((missing as { text: string }).text).error.kind).toBe("not_found");
+      // A write the rights allow waits its turn.
+      const writer = await as("writer", { writeSlots });
+      const allowed = writer.raw("index_path", { collection: "files", path: join(inbox, "docs", "lease.md") });
+      expect(await soon(allowed)).toBe("waiting");
+      release();
+      expect((await allowed).error).toBe(false);
+    } finally {
+      release();
+      await held;
+    }
+  });
+
+  it("tells a client that is not an administrator whether health is good, never the server's configuration", async () => {
+    const follower = {
+      start: () => undefined,
+      stop: async () => undefined,
+      status: () => ({
+        url: "https://notes.example.org:8443/mcp",
+        reconcile_minutes: 30,
+        follows: [
+          { layer: "box-a", prefix: "", recursive: true, collection: "memory", connected: false, last_error: "fetch https://notes.example.org:8443/mcp failed: token-box-a refused" },
+          { layer: "box-b", prefix: "", recursive: true, collection: "memory", connected: true, last_indexed: { source: "notes:box-b/zanzibar.md", at: "2026-01-01T00:00:00Z", lag_ms: 5 } },
+        ],
+      }),
+    };
+    const broken = { ...store, status: async () => Promise.reject(new Error("connect ECONNREFUSED 192.0.2.7:5432 as rag_owner")) };
+    const over = { follower, store: broken };
+    const boxA = await (await as("box-a", over)).raw("health");
+    const health = JSON.parse(boxA.text);
+    clean(boxA.text);
+    for (const secret of [inbox, "notes.example.org", "192.0.2.7", "rag_owner", "token-box-a", "test/embed", "test/rerank", "RAG_", "pdftotext", "eng"]) expect(boxA.text, secret).not.toContain(secret);
+    for (const key of ["roots", "language", "embedding_models", "providers", "query_inference"]) expect(health, key).not.toHaveProperty(key);
+    expect(health).toMatchObject({ ok: false, rights: "on", database: { ok: false }, rerank: { ok: true } });
+    // The extractors this machine lacks, if any, are a problem of their own, in plain words too.
+    expect(health.problems.filter((p: string) => !p.startsWith("extractors:"))).toEqual(["database: not answering", "follow (box-a into memory): not connected to the notes server"]);
+    expect(health.follow).toEqual({ follows: [{ layer: "box-a", prefix: "", collection: "memory", connected: false }] });
+    // The administrator reads all of it.
+    const admin = await (await as("admin", over)).raw("health");
+    for (const detail of [inbox, "notes.example.org", "192.0.2.7", "test/embed"]) expect(admin.text, detail).toContain(detail);
+    expect(JSON.parse(admin.text).roots).toEqual([inbox]);
   });
 });

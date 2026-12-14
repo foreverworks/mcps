@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import { asAppError } from "../src/domain/errors.js";
 import { rightsReport, scopeFor, type Rights } from "../src/domain/rights.js";
-import { adminRefusal, canRead, canWrite, partitionPrefixes, partitionRefusal, seesDocument, seesLayer, writeRefusal } from "../src/domain/scope.js";
+import { adminRefusal, canRead, canWrite, pathGranted, partitionPrefixes, partitionRefusal, seesDocument, seesLayer, underPrefix, writeRefusal, writesLayer } from "../src/domain/scope.js";
 import { loadRights } from "../src/infra/rights.js";
 
 const RIGHTS: Rights = {
@@ -60,6 +60,17 @@ describe("the rights file", () => {
     expect(await refusal({ clients: { a: { layers: ["a/b"] } } })).toMatch(/layer name/u);
     expect(await refusal("{ not json")).toMatch(/not JSON/u);
     expect(await refusal({ clients: { a: { admin: "yes" } } })).toMatch(/admin/u);
+    expect(await refusal({ clients: { a: { write_layers: ["a/b"] } } })).toMatch(/layer name/u);
+    expect(await refusal({ clients: { a: { write_layers: ["*", "fleet"] } } })).toMatch(/stands alone/u);
+    expect(await refusal({ clients: { a: { paths: ["inbox/writer"] } } })).toMatch(/absolute folder/u);
+    expect(await refusal({ clients: { a: { paths: ["*"] } } })).toMatch(/absolute folder/u);
+    expect(await refusal({ clients: { a: { paths: "/srv/inbox" } } })).toMatch(/paths/u);
+  });
+
+  it("reads write_layers and paths when given, and leaves them out when not", async () => {
+    const rights = await loadRights({ RAG_RIGHTS_FILE: await written({ clients: { w: { write: ["notes"], layers: ["fleet", "box-a"], write_layers: ["box-a"], paths: ["/srv/inbox/w/"] }, r: { read: ["notes"] } } }) });
+    expect(rights?.clients["w"]).toEqual({ read: [], write: ["notes"], layers: ["fleet", "box-a"], write_layers: ["box-a"], paths: ["/srv/inbox/w/"], admin: false });
+    expect(rights?.clients["r"]).toEqual({ read: ["notes"], write: [], layers: [], admin: false });
   });
 
   it("tells health whether rights are on, and only an administrator the client names", () => {
@@ -93,6 +104,60 @@ describe("a client's scope", () => {
     expect(partitionRefusal(scopeFor(RIGHTS, "box-a"), "notes", "notes:box-b/x.md")?.kind).toBe("forbidden");
     expect(adminRefusal(scopeFor(RIGHTS, "box-a"), "drop_collection")?.kind).toBe("forbidden");
     expect(adminRefusal(scopeFor(RIGHTS, "admin"), "drop_collection")).toBeUndefined();
+  });
+});
+
+describe("write layers", () => {
+  const rights: Rights = {
+    clients: {
+      default: { read: [], write: ["memory"], layers: ["fleet", "box-a"], admin: false },
+      own: { read: [], write: ["memory"], layers: ["fleet", "box-a"], write_layers: ["box-a"], admin: false },
+      wider: { read: [], write: ["memory"], layers: ["box-a"], write_layers: ["*"], admin: false },
+    },
+  };
+
+  it("default to the layers a client sees, and never reach past them", () => {
+    const fallback = scopeFor(rights, "default");
+    expect([writesLayer(fallback, "fleet"), writesLayer(fallback, "box-a"), writesLayer(fallback, "box-b")]).toEqual([true, true, false]);
+    const own = scopeFor(rights, "own");
+    expect([writesLayer(own, "fleet"), writesLayer(own, "box-a"), seesLayer(own, "fleet")]).toEqual([false, true, true]);
+    expect(partitionPrefixes(own)).toEqual(["notes:box-a/", "notes:fleet/"]);
+    expect(partitionPrefixes(own, "write")).toEqual(["notes:box-a/"]);
+    // "*" in write_layers is still only what it sees.
+    const wider = scopeFor(rights, "wider");
+    expect([writesLayer(wider, "box-a"), writesLayer(wider, "box-b")]).toEqual([true, false]);
+    expect(partitionPrefixes(wider, "write")).toEqual(["notes:box-a/"]);
+  });
+
+  it("refuse a document of a layer it reads and may not write, naming the rule", () => {
+    const own = scopeFor(rights, "own");
+    expect(partitionRefusal(own, "notes", "notes:box-a/x.md")).toBeUndefined();
+    expect(partitionRefusal(own, "notes", "notes:fleet/x.md")).toEqual({ kind: "forbidden", message: 'notes:fleet/x.md belongs to a layer that client "own" may read but not write (write_layers)' });
+    expect(partitionRefusal(own, "notes", "notes:box-b/x.md")?.message).toMatch(/does not see/u);
+    expect(partitionRefusal(own, "file", "file:/srv/x.md")).toBeUndefined();
+  });
+});
+
+describe("paths", () => {
+  const rights: Rights = { clients: { feed: { read: [], write: ["issues"], layers: [], paths: ["/data/issues/"], admin: false }, none: { read: [], write: ["issues"], layers: [], admin: false }, admin: { read: [], write: [], layers: [], admin: true } } };
+
+  it("match whole path components only", () => {
+    expect(underPrefix("/data/issues", "/data/issues")).toBe(true);
+    expect(underPrefix("/data/issues", "/data/issues/a/b.md")).toBe(true);
+    expect(underPrefix("/data/issues", "/data/issues-other/b.md")).toBe(false);
+    expect(underPrefix("/data/issues", "/data")).toBe(false);
+    expect(underPrefix("/", "/anything")).toBe(true);
+  });
+
+  it("give a client only its own folders, normalised, an administrator everything, and a client without paths nothing", () => {
+    const feed = scopeFor(rights, "feed");
+    expect(feed.paths).toEqual(["/data/issues"]);
+    expect(pathGranted(feed, "/data/issues/2026/1.md")).toBe(true);
+    expect(pathGranted(feed, "/data/issues-other/1.md")).toBe(false);
+    expect(pathGranted(scopeFor(rights, "none"), "/data/issues/1.md")).toBe(false);
+    expect(pathGranted(scopeFor(rights, "admin"), "/etc/x")).toBe(true);
+    // Without a rights file every caller is an administrator: nothing changes.
+    expect(pathGranted(scopeFor(undefined, "anyone"), "/etc/x")).toBe(true);
   });
 });
 

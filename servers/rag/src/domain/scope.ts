@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 import { notFound, type AppError } from "./errors.js";
 import { SOURCE_KINDS, sourceKindNamed } from "./sources/index.js";
 import { parseRef, type SourceKind } from "./sources/kind.js";
@@ -19,6 +21,13 @@ export type Scope = {
   readonly write: Grant;
   /** The partitions it sees in a collection whose kind has them (domain/sources/kind.ts, `partition`). */
   readonly layers: Grant;
+  /** The partitions it may write documents of, in a collection it writes: never more than it sees. */
+  readonly writeLayers: Grant;
+  /**
+   * The folders (absolute, normalised, without a trailing slash) under which a client that is not an
+   * administrator may name a file by its path; anywhere else it sends the file's bytes.
+   */
+  readonly paths: readonly string[];
   /** Makes, copies and drops collections, and sees every client's name in health. */
   readonly admin: boolean;
 };
@@ -30,6 +39,9 @@ export const grantOf = (names: readonly string[]): Grant => (names.includes("*")
 
 export const grants = (grant: Grant, name: string): boolean => grant.all || grant.names.has(name);
 
+/** What both grants give. */
+export const intersect = (a: Grant, b: Grant): Grant => (a.all ? b : b.all ? a : { all: false, names: new Set([...a.names].filter((n) => b.names.has(n))) });
+
 /** Both grants together. */
 export const union = (a: Grant, b: Grant): Grant => (a.all || b.all ? ALL : { all: false, names: new Set([...a.names, ...b.names]) });
 
@@ -39,12 +51,14 @@ export const readable = (scope: Scope): Grant => union(scope.read, scope.write);
 export const canRead = (scope: Scope, collection: string): boolean => grants(readable(scope), collection);
 export const canWrite = (scope: Scope, collection: string): boolean => grants(scope.write, collection);
 export const seesLayer = (scope: Scope, layer: string): boolean => grants(scope.layers, layer);
+/** Whether the scope may write documents of this partition: it must see it, and its write layers name it. */
+export const writesLayer = (scope: Scope, layer: string): boolean => seesLayer(scope, layer) && grants(scope.writeLayers, layer);
 
 /** The scope of a server with no rights file: every caller may do everything, as before rights existed. */
-export const unrestricted = (client: string): Scope => ({ client, read: ALL, write: ALL, layers: ALL, admin: true });
+export const unrestricted = (client: string): Scope => ({ client, read: ALL, write: ALL, layers: ALL, writeLayers: ALL, paths: [], admin: true });
 
 /** The scope of a client a rights file does not name: nothing at all. */
-export const empty = (client: string): Scope => ({ client, read: NONE, write: NONE, layers: NONE, admin: false });
+export const empty = (client: string): Scope => ({ client, read: NONE, write: NONE, layers: NONE, writeLayers: NONE, paths: [], admin: false });
 
 /** The kinds whose documents are partitioned, so a reader of their collection sees only the partitions its scope does. */
 export const PARTITIONED_KINDS: readonly SourceKind[] = SOURCE_KINDS.filter((k) => k.partition !== undefined);
@@ -72,9 +86,10 @@ export const seesDocument = (scope: Scope, kindName: string | null | undefined, 
  * The key prefixes of the partitions a partial scope sees, for every partitioned kind: what a document's key must
  * start with for the scope to see it. Undefined when the scope sees every partition.
  */
-export const partitionPrefixes = (scope: Scope): readonly string[] | undefined => {
-  if (scope.layers.all) return undefined;
-  const layers = [...scope.layers.names].sort();
+export const partitionPrefixes = (scope: Scope, grant: "read" | "write" = "read"): readonly string[] | undefined => {
+  const seen = grant === "read" ? scope.layers : intersect(scope.layers, scope.writeLayers);
+  if (seen.all) return undefined;
+  const layers = [...seen.names].sort();
   return PARTITIONED_KINDS.flatMap((k) => layers.map((layer) => k.partition?.keyPrefix(layer) ?? ""));
 };
 
@@ -97,11 +112,41 @@ export const writeRefusal = (scope: Scope, collection: string): AppError | undef
   return undefined;
 };
 
-/** Why a document of a partition the scope does not see is refused from a write, or undefined when it sees it. */
-export const partitionRefusal = (scope: Scope, kindName: string | null | undefined, ref: string): AppError | undefined =>
-  seesDocument(scope, kindName, ref)
+/**
+ * Why a write of a document is refused for its partition, or undefined when the scope may write it: a partition
+ * it does not see, or one it sees and whose documents its write layers do not let it write.
+ */
+export const partitionRefusal = (scope: Scope, kindName: string | null | undefined, ref: string): AppError | undefined => {
+  const kind = sourceKindNamed(kindName);
+  const name = kind?.partition?.name ?? "partition";
+  if (!seesDocument(scope, kindName, ref)) return { kind: "forbidden", message: `${ref.slice(0, 200)} belongs to a ${name} that client "${scope.client}" does not see, so it cannot write it` };
+  if (scope.writeLayers.all || kind?.partition === undefined) return undefined;
+  const partition = partitionOf(kind, ref);
+  return partition !== undefined && writesLayer(scope, partition)
     ? undefined
-    : { kind: "forbidden", message: `${ref.slice(0, 200)} belongs to a ${sourceKindNamed(kindName)?.partition?.name ?? "partition"} that client "${scope.client}" does not see, so it cannot write it` };
+    : { kind: "forbidden", message: `${ref.slice(0, 200)} belongs to a ${name} that client "${scope.client}" may read but not write (write_layers)` };
+};
+
+/** A path made absolute from `base` when relative, normalised, without a trailing slash (except / itself). */
+export const normalisePath = (path: string, base = "/"): string => {
+  const absolute = posix.resolve(base, path);
+  return absolute.length > 1 && absolute.endsWith("/") ? absolute.slice(0, -1) : absolute;
+};
+
+/** Whether `path` is `prefix` or lies under it, whole path components only: /data/issues holds /data/issues/a, not /data/issues-other. */
+export const underPrefix = (prefix: string, path: string): boolean => {
+  const rel = posix.relative(prefix, path);
+  return rel === "" || (rel !== ".." && !rel.startsWith("../") && !posix.isAbsolute(rel));
+};
+
+/** Whether the scope may name this (absolute, normalised) path: an administrator anywhere, any other client under one of `prefixes` (its own paths by default). */
+export const pathGranted = (scope: Scope, path: string, prefixes: readonly string[] = scope.paths): boolean => scope.admin || prefixes.some((p) => underPrefix(p, path));
+
+/** What a client is told when it names a file by a path its rights do not give it: the rule, never what is there. */
+export const pathRefusal = (scope: Scope): AppError => ({
+  kind: "forbidden",
+  message: `client "${scope.client}" may name a file by its path only inside the folders its rights list (paths); send the file's bytes instead (content_base64 with sha256)`,
+});
 
 /** Why a call that only an administrator makes is refused, or undefined for one. */
 export const adminRefusal = (scope: Scope, tool: string): AppError | undefined =>
