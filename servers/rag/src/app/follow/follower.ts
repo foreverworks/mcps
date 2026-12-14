@@ -1,8 +1,8 @@
 import { describeFailure, fail, inputError } from "../../domain/errors.js";
-import { planBatch, planReconcile, type FeedEvent, type ListedNote, type Work } from "../../domain/follow.js";
+import { planBatch, planReconcile, type FeedEvent, type ListedNote, type StoredDocument, type Work } from "../../domain/follow.js";
 import type { Deps, Follower, FollowStatus } from "../ports.js";
 import { createCollection } from "../usecases/collections.js";
-import { indexDocument, targetFor, type Target } from "../usecases/indexing.js";
+import { documentExtraction, indexDocument, targetFor, type Target } from "../usecases/indexing.js";
 import type { FollowConfig, FollowSpec } from "./config.js";
 import type { NotesFeed } from "./feed.js";
 import { makeKeyedLock, makeWindow, mapLimit, REAL_TIMERS, type Timers, type Window } from "./keyed.js";
@@ -19,6 +19,8 @@ export type FollowerOptions = {
   /** The wait before a dropped connection is opened again, from the first to the longest. Default 1 s to 30 s. */
   readonly retryMinMs?: number;
   readonly retryMaxMs?: number;
+  /** How long a connection must last for the wait before the next one to start over. Default 60 s. */
+  readonly stableMs?: number;
   /** The wait before a full comparison repairs what a batch could not index, doubling to 10 minutes. Default 30 s. */
   readonly repairMs?: number;
   /** Notes handled at once. Default 4. */
@@ -34,14 +36,27 @@ const MAX_PAGES = 10_000;
 const STORED_PAGE = 1000;
 /** How long a stop waits for work in hand. */
 const STOP_WAIT_MS = 15_000;
+/** A comparison that meets this many failures in a row stops: an outage would otherwise be tried once for every note. */
+const STOP_AFTER_FAILURES = 5;
+/** Notes failing together or one after another, or any failing for this long, make health say indexing is failing. */
+const STUCK_AFTER_FAILURES = 3;
+const STUCK_AFTER_MS = 5 * 60_000;
 
 type Done = { readonly status: "indexed" | "unchanged" | "removed" | "absent" | "skipped" | "failed"; readonly source: string; readonly error?: string };
 
 type FollowState = {
   lastIndexed?: { source: string; at: string; lag_ms: number };
   lastReconcile?: NonNullable<FollowStatus["follows"][number]["last_reconcile"]>;
-  lastError?: string;
+  /** The notes whose last attempt failed, and why: a success for a note takes it out, and nothing else does. */
+  failed: Map<string, string>;
+  /** Why the last comparison could not finish, until one does. */
+  reconcileError?: string | undefined;
+  /** Failures since the last success, and since when something has been failing. */
+  failStreak: number;
+  failingSince?: number | undefined;
 };
+
+type Pass = "clean" | "failures" | "error";
 
 type LayerState = {
   readonly layer: string;
@@ -56,6 +71,8 @@ type LayerState = {
   armed: boolean;
   /** Where the feed stood when the connection without a cursor was made. */
   head: number | undefined;
+  /** Counts each time that position is learned: a comparison started before the latest one has a listing from before the gap. */
+  readyVersion: number;
   /** The newest change handled while not armed. */
   pending: number;
   repairs: number;
@@ -102,13 +119,14 @@ export const makeFollower = (options: FollowerOptions): Follower => {
   const windowMs = options.windowMs ?? 500;
   const retryMin = options.retryMinMs ?? 1000;
   const retryMax = options.retryMaxMs ?? 30_000;
+  const stableMs = options.stableMs ?? 60_000;
   const repairMs = options.repairMs ?? 30_000;
   const concurrency = options.concurrency ?? 4;
   const timers = options.timers ?? REAL_TIMERS;
   const follows = config.follows;
   const locks = makeKeyedLock();
   const stopping = new AbortController();
-  const states = follows.map((): FollowState => ({}));
+  const states = follows.map((): FollowState => ({ failed: new Map(), failStreak: 0 }));
   let periodic: unknown;
   let started = false;
 
@@ -126,6 +144,7 @@ export const makeFollower = (options: FollowerOptions): Follower => {
       lastError: undefined,
       armed: false,
       head: undefined,
+      readyVersion: 0,
       pending: 0,
       repairs: 0,
       repairTimer: undefined,
@@ -176,6 +195,24 @@ export const makeFollower = (options: FollowerOptions): Follower => {
       }
     });
 
+  /** What one note's outcome does to its follow's record of failures. */
+  const record = (st: FollowState, done: Done): void => {
+    if (done.status === "failed") {
+      if (st.failed.size === 0) st.failingSince = deps.now().getTime();
+      st.failed.set(done.source, done.error ?? "failed");
+      st.failStreak += 1;
+      return;
+    }
+    st.failed.delete(done.source);
+    st.failStreak = 0;
+    if (st.failed.size === 0) st.failingSince = undefined;
+  };
+  const errorOf = (st: FollowState): string | undefined => {
+    if (st.reconcileError !== undefined) return st.reconcileError;
+    const first = st.failed.entries().next();
+    return first.done === true ? undefined : `${first.value[0]}: ${first.value[1]}${st.failed.size > 1 ? ` (and ${st.failed.size - 1} more)` : ""}`;
+  };
+
   const saveCursor = async (state: LayerState, seq: number): Promise<void> => {
     try {
       await deps.store.saveFollowCursor(config.url, state.layer, seq);
@@ -222,13 +259,12 @@ export const makeFollower = (options: FollowerOptions): Follower => {
       planned.work.forEach((w, i) => {
         const d = done[i] as Done;
         const st = states[w.follow] as FollowState;
-        if (d.status === "failed") st.lastError = `${d.source}: ${d.error ?? "failed"}`;
+        record(st, d);
         if (d.status !== "indexed") return;
         const ms = Math.max(0, at.getTime() - Date.parse(w.at));
         st.lastIndexed = { source: d.source, at: at.toISOString(), lag_ms: ms };
         lags.push(ms);
       });
-      for (const i of state.follows) if (!planned.work.some((w, k) => w.follow === i && done[k]?.status === "failed")) delete (states[i] as FollowState).lastError;
       const counts = tally(done);
       log({
         event: "follow_batch",
@@ -266,37 +302,52 @@ export const makeFollower = (options: FollowerOptions): Follower => {
     }
   };
 
-  const storedUnder = async (follow: FollowSpec): Promise<readonly { source: string; sha256: string }[]> => {
+  const storedUnder = async (follow: FollowSpec): Promise<readonly StoredDocument[]> => {
     if (!(await deps.store.collectionInfos()).some((c) => c.name === follow.collection)) return [];
-    const out: { source: string; sha256: string }[] = [];
+    const out: StoredDocument[] = [];
     for (let offset = 0; ; offset += STORED_PAGE) {
       const page = await deps.store.documents(follow.collection, { prefix: `${follow.sourceRoot}/`, limit: STORED_PAGE, offset });
-      out.push(...page.rows.map((r) => ({ source: r.source, sha256: r.sha256 })));
+      out.push(...page.rows.map((r) => ({ source: r.source, sha256: r.sha256, extraction: r.extraction })));
       if (offset + page.rows.length >= page.total || page.rows.length === 0) return out;
     }
   };
 
-  /** One full comparison of a follow with the server. True when it ran to the end without a failure. */
-  const reconcileFollow = async (index: number, targets: (follow: FollowSpec) => Promise<Target>): Promise<boolean> => {
+  /** One full comparison of a follow with the server: clean, finished with notes it could not index, or not finished. */
+  const reconcileFollow = async (index: number, targets: (follow: FollowSpec) => Promise<Target>): Promise<Pass> => {
     const follow = follows[index] as FollowSpec;
     const st = states[index] as FollowState;
     const started = Date.now();
-    const finish = (result: NonNullable<FollowState["lastReconcile"]>): boolean => {
+    const finish = (result: NonNullable<FollowState["lastReconcile"]>, resolved: readonly Done[]): Pass => {
       st.lastReconcile = result;
-      if (result.error === undefined && result.failed === 0) delete st.lastError;
-      else st.lastError = result.error ?? `${result.failed} notes could not be indexed`;
+      if (result.error === undefined) {
+        // A comparison covers every note of the follow: what it did not fail on is resolved, and what it did is what is still wrong.
+        st.reconcileError = undefined;
+        st.failed = new Map();
+        st.failingSince = undefined;
+        for (const d of resolved) record(st, d);
+      } else st.reconcileError = result.error;
       log({ event: "follow_reconcile", layer: follow.layer, collection: follow.collection, ...result, ms: Date.now() - started });
-      return result.error === undefined && result.failed === 0;
+      return result.error !== undefined ? "error" : result.failed > 0 ? "failures" : "clean";
     };
     const at = deps.now().toISOString();
     try {
       const listing = await listAll(follow);
       await targets(follow);
-      const plan = planReconcile(follow, listing.notes, await storedUnder(follow), listing.complete);
-      const synced = await mapLimit(plan.index, concurrency, (item) => syncNote(follow, item.path, item.source, targets));
+      const plan = planReconcile(follow, listing.notes, await storedUnder(follow), listing.complete, (source) => documentExtraction(deps, source));
+      let consecutive = 0;
+      let stopped: string | undefined;
+      const attempt = async (item: { readonly path: string; readonly source: string }): Promise<Done> => {
+        if (stopped !== undefined) return { status: "failed", source: item.source, error: `not tried: ${stopped}` };
+        const done = await syncNote(follow, item.path, item.source, targets);
+        if (done.status !== "failed") consecutive = 0;
+        else if ((consecutive += 1) >= STOP_AFTER_FAILURES) stopped = `the comparison stopped after ${consecutive} failures in a row (the last: ${done.error ?? "failed"})`;
+        return done;
+      };
+      const synced = await mapLimit(plan.index, concurrency, attempt);
       // A note made after the listing was read is not an orphan: each candidate is asked after again, under its lock, before it goes.
+      // Nothing is removed from a comparison that gave up, as whatever was wrong may be wrong with the listing too.
       const pruned = await mapLimit(
-        plan.prune,
+        stopped === undefined ? plan.prune : [],
         concurrency,
         (item): Promise<Done> =>
           locks.run(`${follow.collection}\u0000${item.source}`, async (): Promise<Done> => {
@@ -310,37 +361,57 @@ export const makeFollower = (options: FollowerOptions): Follower => {
           }),
       );
       const counts = tally([...synced, ...pruned]);
-      return finish({
-        at,
-        notes: plan.index.length + plan.unchanged,
-        indexed: counts.indexed,
-        unchanged: plan.unchanged + counts.unchanged,
-        removed: counts.removed,
-        failed: counts.failed,
-        ...(plan.refused === undefined ? {} : { refused_removal: plan.refused }),
-      });
+      return finish(
+        {
+          at,
+          notes: plan.index.length + plan.unchanged,
+          indexed: counts.indexed,
+          unchanged: plan.unchanged + counts.unchanged,
+          removed: counts.removed,
+          failed: counts.failed,
+          ...(plan.refused === undefined ? {} : { refused_removal: plan.refused }),
+          ...(stopped === undefined ? {} : { stopped_early: stopped }),
+        },
+        [...synced, ...pruned],
+      );
     } catch (thrown) {
-      return finish({ at, notes: 0, indexed: 0, unchanged: 0, removed: 0, failed: 0, error: describeFailure(thrown) });
+      return finish({ at, notes: 0, indexed: 0, unchanged: 0, removed: 0, failed: 0, error: describeFailure(thrown) }, []);
     }
   };
 
+  /** The comparison is done: with no cursor kept so far, the feed's position becomes the cursor now. */
   const onReconciled = async (state: LayerState): Promise<void> => {
-    state.repairs = 0;
     if (state.armed || state.head === undefined) return;
     state.armed = true;
     await saveCursor(state, Math.max(state.head, state.pending));
   };
 
-  /** A full comparison of every follow of a layer; one at a time, and a call while one runs is answered by it. */
+  /**
+   * A full comparison of every follow of a layer; one at a time, and a call while one runs is answered by it.
+   * While there is no cursor, a comparison counts only if it began after the latest time the feed's position was
+   * learned: its listing is then of notes no older than that position, so a connection that dropped and came back
+   * during one gets another before the cursor is kept. A comparison that finished with notes it could not index
+   * still keeps the cursor, as the repair that follows is what indexes them.
+   */
   const reconcileLayer = (state: LayerState): Promise<boolean> => {
     state.running ??= (async () => {
       try {
-        const targets = targetsForRun();
-        let ok = true;
-        for (const index of state.follows) ok = (await reconcileFollow(index, targets)) && ok;
-        if (ok) await onReconciled(state);
+        let worst: Pass = "clean";
+        for (;;) {
+          const version = state.readyVersion;
+          const targets = targetsForRun();
+          worst = "clean";
+          for (const index of state.follows) {
+            const pass = await reconcileFollow(index, targets);
+            if (pass === "error" || (pass === "failures" && worst === "clean")) worst = pass;
+          }
+          if (worst !== "error" && !state.armed && version !== state.readyVersion && !stopping.signal.aborted) continue;
+          break;
+        }
+        if (worst !== "error") await onReconciled(state);
+        if (worst === "clean") state.repairs = 0;
         else scheduleRepair(state);
-        return ok;
+        return worst === "clean";
       } finally {
         state.running = undefined;
       }
@@ -381,13 +452,19 @@ export const makeFollower = (options: FollowerOptions): Follower => {
       if (opened.gone) {
         // What the server kept no longer reaches back to the cursor: start again from where it is now, after a comparison covers the gap.
         log({ event: "follow_cursor_gone", layer: state.layer, cursor: since });
-        await deps.store.clearFollowCursor(config.url, state.layer).catch(() => undefined);
+        try {
+          await deps.store.clearFollowCursor(config.url, state.layer);
+        } catch (thrown) {
+          // The cursor stays, and the server would refuse it again at once: wait, as for any other failure.
+          await failed("the cursor could not be cleared", thrown);
+          continue;
+        }
         state.cursor = undefined;
         continue;
       }
-      delay = retryMin;
       state.connected = true;
       state.lastError = undefined;
+      const openedAt = Date.now();
       try {
         for await (const message of opened.messages) {
           if (message.kind === "change") {
@@ -395,7 +472,10 @@ export const makeFollower = (options: FollowerOptions): Follower => {
             state.lastEventAt = message.event.at;
             state.window.add(message.event);
           } else {
-            if (!state.armed) state.head = message.cursor;
+            if (!state.armed) {
+              state.head = message.cursor;
+              state.readyVersion += 1;
+            }
             // Everything the stream did not carry is found by comparing: on every connection, after the feed's position is known.
             void reconcileLayer(state);
           }
@@ -407,7 +487,12 @@ export const makeFollower = (options: FollowerOptions): Follower => {
         }
       }
       state.connected = false;
-      await sleepFor(retryMin, signal);
+      // Each connection starts a full comparison, so a server that keeps ending them must not be reconnected to every second:
+      // the wait grows with each connection that did not last, and starts over after one that did.
+      const lasted = Date.now() - openedAt >= stableMs;
+      if (lasted) delay = retryMin;
+      await sleepFor(delay, signal);
+      if (!lasted) delay = Math.min(delay * 2, retryMax);
     }
     state.connected = false;
   };
@@ -447,7 +532,9 @@ export const makeFollower = (options: FollowerOptions): Follower => {
       follows: follows.map((f, i) => {
         const layer = layerOf(f.layer);
         const st = states[i] as FollowState;
-        const error = st.lastError ?? layer.lastError;
+        const error = errorOf(st) ?? layer.lastError;
+        const failingFor = st.failingSince === undefined ? 0 : deps.now().getTime() - st.failingSince;
+        const failing = st.failed.size > 0 && (st.failed.size >= STUCK_AFTER_FAILURES || st.failStreak >= STUCK_AFTER_FAILURES || failingFor >= STUCK_AFTER_MS);
         return {
           layer: f.layer,
           prefix: f.prefix,
@@ -459,6 +546,7 @@ export const makeFollower = (options: FollowerOptions): Follower => {
           ...(layer.lastEventAt === undefined ? {} : { last_event_at: layer.lastEventAt }),
           ...(st.lastIndexed === undefined ? {} : { last_indexed: st.lastIndexed }),
           ...(st.lastReconcile === undefined ? {} : { last_reconcile: st.lastReconcile }),
+          ...(failing ? { indexing_failing: true as const } : {}),
           ...(error === undefined ? {} : { last_error: error }),
         };
       }),

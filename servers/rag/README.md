@@ -470,7 +470,7 @@ file like this one:
 | `layer`, `prefix` | Which notes: those in this layer whose path starts with `prefix`, which is empty for the whole layer or a folder that ends in `/`. |
 | `recursive` | Whether notes in folders below the prefix count. Default true, as for `index_path`. With false, `memory/a.md` is followed and `memory/old/b.md` is not. |
 | `collection` | Where they go. It is created when it is missing. |
-| `source_root` | An absolute folder name. A note is stored under `source_root`, then `/`, then its path below the prefix: `memory/a.md` is `/data/notes/memory/a.md`. |
+| `source_root` | An absolute folder name, one this follow owns. A note is stored under `source_root`, then `/`, then its path below the prefix: `memory/a.md` is `/data/notes/memory/a.md`. Every document in the collection under it that no note covers is removed, files that are not notes included, so give a folder nothing else writes to. |
 | `description`, `embedding_provider` | What a collection that is missing is made with, as `create_collection` takes them. Optional. |
 
 The source is the string `index_path` gives for the same file, so a folder that
@@ -486,7 +486,7 @@ host this server reaches; with it unset the host is not checked. A host that is
 missing from the list stops the server at start, with a message naming it.
 
 **What it does.** One connection to the notes server's feed is kept for each
-layer, and it is opened again, waiting from 1 to 30 seconds, when it drops. The
+layer, and it is opened again, waiting from 1 to 30 seconds, when it drops. A server that ends the stream cleanly again and again is waited for the same way, so a flapping one costs a full comparison every 30 seconds at most; the wait starts over only after a connection that lasted a minute. The feed is asked for the follower's own changes too (`include_self=1`). The
 changes that arrive within half a second are gathered, each note is counted
 once, and the server then reads the note as it is now and indexes it. A note
 that is archived or gone has its document removed. A note whose stored sha256
@@ -507,16 +507,30 @@ and carries on from where the feed is.
 **The full comparison.** On every connection, and every `reconcile_minutes`, each
 follow lists the notes it covers (without their text) and compares each note's
 sha256 with the document stored for its source. A note that is missing or
-differs is read and indexed. A stored document under `source_root` that no
-note covers is removed. Removing is the one step that loses anything, so it is
+differs is read and indexed, and so is a note whose stored document was read
+another way than this server would read it now (another language or extraction
+version), though its text is the same. A stored document under `source_root`
+that no note covers is removed. Removing is the one step that loses anything, so it is
 refused, and says why, when:
 
 - the listing failed or did not reach its end;
 - the listing is empty while the collection holds documents under
   `source_root` (a layer the token cannot read, a wrong prefix);
+- the documents to remove are more than half of those stored under
+  `source_root` and more than 10 (a `source_root` that is not the folder the
+  follow owns, a wrong prefix); `last_reconcile.refused_removal` says so;
 
 and each document is asked about again just before it is removed, so a note
 written after the listing was read is never removed as an orphan.
+
+The cursor is kept once the first comparison has finished, even when some notes
+failed: the next comparison, scheduled again after 30 seconds and then
+after longer waits up to 10 minutes, tries those again. A comparison that meets
+5 failures in a row (an embedding service that is down) stops, with
+`last_reconcile.stopped_early` saying why, instead of trying every note, and
+does not remove anything. A connection that comes back while the first
+comparison is still running starts one more, since its listing may predate the
+gap.
 
 **What `health` shows.** With a follower configured, `health` has a `follow`
 entry with one element for each follow:
@@ -544,8 +558,9 @@ entry with one element for each follow:
 time on the notes server's clock when it was changed, so it is only as good as
 the two clocks agree. `last_reconcile` adds `refused_removal` when a removal was
 refused and `error` when the comparison could not finish; `last_error` says what
-went wrong last. A follow that is not connected and has an error makes `health`
-not ok. Each batch and each comparison also writes one JSON line to standard
+went wrong last, and a clean batch clears only the notes it indexed. A follow
+that is not connected, or is `indexing_failing` (3 notes failing together or one
+after another, or any failing for 5 minutes), makes `health` not ok. Each batch and each comparison also writes one JSON line to standard
 error (`follow_batch`, `follow_reconcile`) with the counts and the lag.
 
 ### Query inference at Workers AI

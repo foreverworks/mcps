@@ -45,6 +45,8 @@ const answerOf = (tool: string, result: { readonly content?: unknown; readonly i
 export const eventsUrl = (base: string, layer: string): URL => {
   const url = new URL(`${base.replace(/\/+$/u, "")}/events`);
   url.searchParams.set("topic", layer);
+  // The server leaves out the caller's own changes unless asked: a token that also writes notes still needs to hear them.
+  url.searchParams.set("include_self", "1");
   return url;
 };
 

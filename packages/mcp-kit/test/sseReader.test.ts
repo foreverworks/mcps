@@ -17,5 +17,15 @@ describe("the stream reader", () => {
     }
     expect(makeSseReader().push("data: a\r\ndata: b\r\n\r\n")).toEqual([{ id: undefined, event: "message", data: "a\nb" }]);
   });
-});
 
+  it("takes a CR at the end of one chunk and an LF at the start of the next as the one line break they are", () => {
+    // Read as two breaks, the second would be a blank line that ends the frame before its data and loses the id.
+    const reader = makeSseReader();
+    expect(reader.push("id: 1\r")).toEqual([]);
+    expect(reader.push("\ndata: x\r")).toEqual([]);
+    expect(reader.push("\n\r")).toEqual([{ id: "1", event: "message", data: "x" }]);
+    expect(reader.push("\nid: 2\ndata: y\n\n")).toEqual([{ id: "2", event: "message", data: "y" }]);
+    // A lone CR stays a line break, and an LF that does not follow one is its own.
+    expect(makeSseReader().push("data: a\r\rdata: b\n\n")).toEqual([{ id: undefined, event: "message", data: "a" }, { id: undefined, event: "message", data: "b" }]);
+  });
+});

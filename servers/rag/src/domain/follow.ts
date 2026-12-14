@@ -113,11 +113,11 @@ export const planBatch = (follows: readonly Follow[], events: readonly FeedEvent
 /** A note as the server lists it. */
 export type ListedNote = { readonly path: string; readonly sha256: string };
 
-/** A document as the collection stores it. */
-export type StoredDocument = { readonly source: string; readonly sha256: string };
+/** A document as the collection stores it, with how its text was read. */
+export type StoredDocument = { readonly source: string; readonly sha256: string; readonly extraction: string };
 
 export type ReconcilePlan = {
-  /** Notes to read and index: not stored, or stored with another sha256. */
+  /** Notes to read and index: not stored, stored with another sha256, or stored read another way than indexing would read them now. */
   readonly index: readonly { readonly path: string; readonly source: string }[];
   readonly unchanged: number;
   /** Stored documents under the follow that no listed note covers. Empty whenever `refused` is set. */
@@ -126,19 +126,36 @@ export type ReconcilePlan = {
   readonly refused?: string;
 };
 
+/** Removing more than this share of what is stored under a root, and more than `MASS_REMOVAL_FLOOR` documents, is refused. */
+export const MASS_REMOVAL_SHARE = 0.5;
+export const MASS_REMOVAL_FLOOR = 10;
+
 /**
  * What one full comparison does for one follow. Pruning is the only step that loses anything, so it needs a
- * listing that is whole, and one that is not empty while the collection holds documents under the root: a
- * server that answers with nothing (a layer it cannot show, a wrong prefix) must not empty the collection.
+ * listing that is whole, one that is not empty while the collection holds documents under the root (a server
+ * that answers with nothing, a layer it cannot show or a wrong prefix must not empty the collection), and a
+ * share of removals that is not most of what is stored. `wantedExtraction` says how indexing would read a
+ * source now, so a document read another way (an older pipeline) is indexed again though its text is the same.
  */
-export const planReconcile = (follow: Follow, notes: readonly ListedNote[], stored: readonly StoredDocument[], listingComplete: boolean): ReconcilePlan => {
-  const have = new Map(stored.map((d) => [d.source, d.sha256]));
+export const planReconcile = (
+  follow: Follow,
+  notes: readonly ListedNote[],
+  stored: readonly StoredDocument[],
+  listingComplete: boolean,
+  wantedExtraction: (source: string) => string,
+): ReconcilePlan => {
+  const have = new Map(stored.map((d) => [d.source, d]));
   const covered = new Map<string, string>();
   for (const note of notes) {
     const source = sourceFor(follow, follow.layer, note.path);
     if (source !== undefined) covered.set(source, note.sha256);
   }
-  const index = [...covered].filter(([source, sha]) => have.get(source) !== sha).map(([source]) => ({ path: pathOfSource(follow, source) ?? "", source }));
+  const index = [...covered]
+    .filter(([source, sha]) => {
+      const doc = have.get(source);
+      return doc === undefined || doc.sha256 !== sha || doc.extraction !== wantedExtraction(source);
+    })
+    .map(([source]) => ({ path: pathOfSource(follow, source) ?? "", source }));
   const candidates = stored.flatMap((d) => {
     const path = pathOfSource(follow, d.source);
     return path === undefined || covered.has(d.source) ? [] : [{ path, source: d.source }];
@@ -149,5 +166,7 @@ export const planReconcile = (follow: Follow, notes: readonly ListedNote[], stor
   if (!listingComplete) return { ...base, prune: [], refused: `the listing did not complete, so none of the ${candidates.length} documents that no note covers were removed` };
   if (covered.size === 0)
     return { ...base, prune: [], refused: `the server lists no note for this follow while the collection holds ${owned} documents under ${follow.sourceRoot}, so none were removed` };
+  if (candidates.length > MASS_REMOVAL_FLOOR && candidates.length > owned * MASS_REMOVAL_SHARE)
+    return { ...base, prune: [], refused: `${candidates.length} of the ${owned} documents under ${follow.sourceRoot} are covered by no note, which is more than half: none were removed (is source_root a folder this follow owns?)` };
   return { ...base, prune: candidates };
 };

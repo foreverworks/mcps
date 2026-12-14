@@ -26,13 +26,15 @@ afterEach(async () => {
   await Promise.all(running.splice(0).map((f) => f.stop()));
 });
 
-const setup = (options: { failEmbed?: () => boolean; config?: ReturnType<typeof config> } = {}) => {
+const setup = (options: { failEmbed?: (texts: readonly string[]) => boolean; config?: ReturnType<typeof config>; repairMs?: number; wrapStore?: (store: Deps["store"]) => Deps["store"]; stableMs?: number; retryMinMs?: number; retryMaxMs?: number } = {}) => {
   const { server, feed } = fakeNotesServer();
-  const { deps, store } = followDeps(options.failEmbed === undefined ? {} : { failEmbed: options.failEmbed });
+  const made = followDeps(options.failEmbed === undefined ? {} : { failEmbed: options.failEmbed });
+  const { store } = made;
+  const deps: Deps = options.wrapStore === undefined ? made.deps : { ...made.deps, store: options.wrapStore(made.deps.store) };
   const logs: Record<string, unknown>[] = [];
   const cfg = options.config ?? config();
   const make = (): Follower => {
-    const follower = makeFollower({ deps, config: cfg, feed, log: (line) => logs.push(line), windowMs: 15, retryMinMs: 5, retryMaxMs: 20, repairMs: 40, concurrency: 3 });
+    const follower = makeFollower({ deps, config: cfg, feed, log: (line) => logs.push(line), windowMs: 15, retryMinMs: options.retryMinMs ?? 5, retryMaxMs: options.retryMaxMs ?? 20, repairMs: options.repairMs ?? 40, concurrency: 3, ...(options.stableMs === undefined ? {} : { stableMs: options.stableMs }) });
     running.push(follower);
     return follower;
   };
@@ -386,6 +388,166 @@ describe("when indexing fails", () => {
     expect(t.status(f).last_error).toMatch(/503/u);
     t.server.control.failGet = false;
     await until(async () => (await t.sources()).length === 1, 6000);
+  });
+});
+
+describe("the first comparison", () => {
+  it("is run again when the feed's position is learned again during it, and the cursor waits for that one", async () => {
+    const t = setup();
+    t.server.putQuietly("shared", "memory/old.md", "# Old\n\nwritten before the first start");
+    let release: () => void = () => undefined;
+    t.server.control.listGate = new Promise<void>((resolve) => (release = resolve));
+    const f = t.make();
+    f.start();
+    await until(() => t.server.control.lists === 1);
+    // The connection drops and comes back with no cursor while the listing is out; a note is written in the gap, and no event is replayed for it.
+    t.server.putQuietly("shared", "memory/gap.md", "# Gap\n\nwritten while the connection was down");
+    t.server.drop();
+    await until(() => t.server.control.opened.length === 2 && t.status(f).connected);
+    expect(await t.store.followCursor(URL_OF_FEED, "shared")).toBeUndefined();
+    release();
+    // The first listing was read before the gap; the cursor is kept only after one read after it.
+    await until(async () => (await t.store.followCursor(URL_OF_FEED, "shared")) === t.server.head());
+    expect(await t.sources()).toEqual([`${ROOT}/gap.md`, `${ROOT}/old.md`]);
+    expect(t.server.control.lists).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps the cursor though some notes could not be indexed, and gives up after a run of failures instead of trying every note", async () => {
+    let calls = 0;
+    let down = false;
+    const t = setup({ failEmbed: () => down && (calls += 1) > 0, repairMs: 60_000 });
+    for (let i = 0; i < 30; i += 1) t.server.putQuietly("shared", `memory/n${i}.md`, `# Note ${i}\n\nfact number ${i}`);
+    const f = t.make();
+    // The collection is made while the provider answers; then it goes down for the notes.
+    await t.deps.store.ensureSchema(64);
+    down = true;
+    f.start();
+    await t.reconciled(f);
+    const reconcile = t.status(f).last_reconcile;
+    expect(reconcile?.stopped_early).toMatch(/stopped after \d+ failures in a row/u);
+    expect(reconcile?.failed).toBeGreaterThanOrEqual(30);
+    // Five in a row, and at most as many more as were in flight.
+    expect(calls).toBeLessThanOrEqual(5 + 4);
+    expect(await t.sources()).toEqual([]);
+    await until(async () => (await t.store.followCursor(URL_OF_FEED, "shared")) === t.server.head());
+    // Once the provider is back, the repair is what indexes them.
+    down = false;
+    t.server.control.listGate = undefined;
+  });
+});
+
+describe("what health says of failing notes", () => {
+  const two = () =>
+    parseFollowConfig(
+      JSON.stringify({
+        url: URL_OF_FEED,
+        token_file: "/run/secrets/notes-token",
+        follows: [
+          { layer: "shared", prefix: "memory/", recursive: false, collection: "memory", source_root: ROOT },
+          { layer: "shared", prefix: "other/", recursive: false, collection: "other", source_root: "/data/notes/other" },
+        ],
+      }),
+    );
+
+  it("keeps one follow's failures when another's batch is clean, and says indexing is failing after several in a row", async () => {
+    const t = setup({ config: two(), failEmbed: (texts) => texts.some((x) => x.includes("poison")), repairMs: 60_000 });
+    const f = t.make();
+    f.start();
+    await until(() => f.status().follows.every((s) => s.last_reconcile !== undefined));
+    const first = () => f.status().follows[0];
+    const second = () => f.status().follows[1];
+    t.server.put("shared", "memory/p1.md", "# One\n\npoison");
+    await until(() => first()?.last_error !== undefined);
+    expect(first()?.last_error).toMatch(/p1\.md.*embedding service is down/u);
+    expect(first()?.indexing_failing).toBeUndefined();
+
+    // A clean batch for the other follow does not clear it, nor does a clean one for this follow's other note.
+    t.server.put("shared", "other/fine.md", "# Fine\n\nall well");
+    await until(() => second()?.last_indexed !== undefined);
+    expect(second()?.last_error).toBeUndefined();
+    expect(first()?.last_error).toMatch(/p1\.md/u);
+    t.server.put("shared", "memory/good.md", "# Good\n\nall well");
+    await until(() => first()?.last_indexed !== undefined);
+    expect(first()?.last_error).toMatch(/p1\.md/u);
+
+    // Several notes failing one after another is more than a blip.
+    t.server.put("shared", "memory/p2.md", "# Two\n\npoison");
+    await until(() => (first()?.last_error ?? "").includes("and 1 more"));
+    t.server.put("shared", "memory/p3.md", "# Three\n\npoison");
+    await until(() => first()?.indexing_failing === true);
+    const health = (await checkHealth({ ...t.deps, follower: f })) as { ok: boolean; problems?: string[] };
+    expect(health.ok).toBe(false);
+    expect(health.problems).toContainEqual(expect.stringMatching(/follow \(shared:memory\/ into memory\): indexing is failing: .*poison|follow .*indexing is failing/u));
+    expect(second()?.indexing_failing).toBeUndefined();
+
+    // Fixing the notes resolves them one by one, and health is ok again.
+    for (const p of ["p1", "p2", "p3"]) t.server.put("shared", `memory/${p}.md`, `# ${p}\n\nfixed`);
+    await until(() => first()?.last_error === undefined && first()?.indexing_failing === undefined);
+    expect(((await checkHealth({ ...t.deps, follower: f })) as { problems?: string[] }).problems ?? []).not.toContainEqual(expect.stringMatching(/follow/u));
+  });
+});
+
+describe("the feed refusing a cursor", () => {
+  it("waits, and does not hammer the server, when the cursor cannot be cleared", async () => {
+    let refusals = 3;
+    const t = setup({ wrapStore: (store) => ({ ...store, clearFollowCursor: async (feed, layer) => (refusals-- > 0 ? Promise.reject(new Error("the database is busy")) : store.clearFollowCursor(feed, layer)) }), retryMinMs: 20, retryMaxMs: 80 });
+    const first = t.make();
+    first.start();
+    await t.reconciled(first);
+    t.server.put("shared", "memory/a.md", "# A\n\nfirst");
+    await until(async () => (await t.sources()).length === 1);
+    await until(() => t.status(first).cursor === t.server.head());
+    await first.stop();
+    t.server.putQuietly("shared", "memory/b.md", "# B\n\nmade while stopped");
+    t.server.control.floor = t.server.head() + 1;
+    t.server.control.opened.length = 0;
+    t.server.control.openedAt.length = 0;
+    const second = t.make();
+    second.start();
+    await until(async () => (await t.sources()).length === 2, 6000);
+    const gaps = t.server.control.openedAt.slice(1).map((at, i) => at - (t.server.control.openedAt[i] ?? 0));
+    // Three refusals: 20 + 40 + 80 ms of waiting at least, so no more than a handful of requests in that time.
+    expect(t.server.control.openedAt.length).toBeLessThanOrEqual(8);
+    expect(gaps.slice(0, 3).every((gap) => gap >= 15)).toBe(true);
+  });
+});
+
+describe("a server that keeps ending its streams", () => {
+  it("is reconnected to after longer and longer waits, as each connection starts a full comparison", async () => {
+    const t = setup({ retryMinMs: 25, retryMaxMs: 400, stableMs: 60_000 });
+    const f = t.make();
+    f.start();
+    await t.reconciled(f);
+    const at = (): number[] => t.server.control.openedAt;
+    for (let n = 1; n <= 5; n += 1) {
+      await until(() => at().length === n && t.status(f).connected);
+      t.server.drop();
+    }
+    await until(() => at().length === 6);
+    const gaps = at().slice(1).map((time, i) => time - (at()[i] ?? 0));
+    // 25, 50, 100, 200, 400 ms of waiting: each wait longer than the one before it, up to the ceiling.
+    expect(gaps[0]).toBeGreaterThanOrEqual(20);
+    expect(gaps[3]).toBeGreaterThanOrEqual(190);
+    expect(gaps[4]).toBeGreaterThanOrEqual(390);
+  });
+});
+
+describe("how a document was read", () => {
+  it("indexes a note again when the document was stored read another way, though its text is the same", async () => {
+    const t = setup();
+    const f = t.make();
+    f.start();
+    await t.reconciled(f);
+    t.server.put("shared", "memory/a.md", "# A\n\nthe text does not change");
+    await until(async () => (await t.sources()).length === 1);
+    const stored = await t.store.document("memory", `${ROOT}/a.md`);
+    expect(stored?.extraction).toBe("v2 eng");
+    // As a document written by an older pipeline would be: the same bytes, another key.
+    await t.store.saveDocument("memory", { source: `${ROOT}/a.md`, sha256: stored?.sha256 ?? "", size: stored?.size ?? 0, kind: "markdown", pages: undefined, extraction: "v1 eng" }, []);
+    expect((await t.store.document("memory", `${ROOT}/a.md`))?.extraction).toBe("v1 eng");
+    t.server.drop();
+    await until(async () => (await t.store.document("memory", `${ROOT}/a.md`))?.extraction === "v2 eng");
+    expect(((await t.store.document("memory", `${ROOT}/a.md`))?.chunks ?? 0)).toBeGreaterThan(0);
   });
 });
 

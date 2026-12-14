@@ -40,6 +40,7 @@ export const fakeNotesServer = () => {
     listGate: undefined as Promise<void> | undefined,
     /** The cursors streams were opened with, and the notes read and listed. */
     opened: [] as (number | undefined)[],
+    openedAt: [] as number[],
     gets: [] as string[],
     lists: 0,
   };
@@ -92,6 +93,7 @@ export const fakeNotesServer = () => {
   const feed: { -readonly [K in keyof NotesFeed]: NotesFeed[K] } = {
     open: async (layer, since, signal) => {
       control.opened.push(since);
+      control.openedAt.push(Date.now());
       if (control.failOpen) throw new Error("connection refused");
       if (since !== undefined && since < control.floor) return { gone: true };
       const queue: FeedMessage[] = [];
@@ -135,11 +137,12 @@ export const fakeNotesServer = () => {
     },
     list: async (layer, { prefix, since }): Promise<NotePage> => {
       control.lists += 1;
-      await control.listGate;
       if (control.failList) throw new Error("the notes server answered 503");
       const live = [...notes].filter(([k, n]) => k.startsWith(`${layer}\u0000${prefix}`) && !n.archived && n.seq > since).sort((a, b) => a[1].seq - b[1].seq);
       const page = live.slice(0, control.pageSize);
       const items = await Promise.all(page.map(async ([k, n]) => ({ path: k.slice(layer.length + 1), sha256: await sha256(n.content) })));
+      // The answer is read before the wait, as a slow server's would be: what it says is what the notes were when it was asked.
+      await control.listGate;
       return { items, nextCursor: page.at(-1)?.[1].seq ?? since, hasMore: live.length > page.length };
     },
   };
@@ -147,14 +150,14 @@ export const fakeNotesServer = () => {
 };
 
 /** Deps for indexing notes into an in-memory store, with a word-bag embedder that can be made to fail. */
-export const followDeps = (over: { readonly failEmbed?: () => boolean } = {}) => {
+export const followDeps = (over: { readonly failEmbed?: (texts: readonly string[]) => boolean } = {}) => {
   const store = memoryStore();
   const model: EmbeddingModel = {
     name: "default",
     embedder: {
       info: async () => ({ model: "test/embed", revision: "r1" }),
       embed: async (texts) => {
-        if (!(texts.length === 1 && texts[0] === "dimension") && over.failEmbed?.() === true) throw new Error("the embedding service is down");
+        if (!(texts.length === 1 && texts[0] === "dimension") && over.failEmbed?.(texts) === true) throw new Error("the embedding service is down");
         return texts.map((t) => fakeEmbed(t));
       },
     },

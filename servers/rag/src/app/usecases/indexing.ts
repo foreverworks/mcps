@@ -152,6 +152,12 @@ const indexOne = async (deps: Deps, target: Target, source: string, args: IndexA
   return indexBytes(deps, target, source, kind, file, args, language);
 };
 
+/** How indexing reads a source now, which a stored document must have been read as to be left alone. */
+export const documentExtraction = (deps: Deps, source: string): string => {
+  const kind = kindOf(source);
+  return kind === undefined ? "" : extractionKey(kind, { language: deps.settings.language, ocr: true });
+};
+
 /**
  * Indexes bytes under a source name, as index_path would index a file of that name holding them: the same
  * sha256, the same way of reading, so a document written here and one written by a file pass are one

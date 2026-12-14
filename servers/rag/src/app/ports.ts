@@ -321,8 +321,12 @@ export type FollowStatus = {
       readonly removed: number;
       readonly failed: number;
       readonly refused_removal?: string;
+      /** Set when the comparison gave up after a run of failures, with what it did not try. */
+      readonly stopped_early?: string;
       readonly error?: string;
     };
+    /** Set when notes keep failing to index: several in a row, or one for minutes. */
+    readonly indexing_failing?: true;
     readonly last_error?: string;
   }[];
 };

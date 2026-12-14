@@ -11,6 +11,7 @@ import { asAppError } from "../src/domain/errors.js";
 import { pathOfSource, planBatch, planReconcile, sourceFor, type FeedEvent, type Follow } from "../src/domain/follow.js";
 import { kindOf } from "../src/domain/kinds.js";
 import { followConfigFrom } from "../src/composition.js";
+import { eventsUrl } from "../src/infra/notesFeed.js";
 import { makeSources } from "../src/infra/sources.js";
 import { sleep } from "./followHarness.js";
 
@@ -132,7 +133,9 @@ describe("what a burst of changes asks for", () => {
 
 describe("what a full comparison does", () => {
   const f = follow({ recursive: true });
-  const doc = (path: string, sha256: string) => ({ source: sourceFor(f, "shared", path) as string, sha256 });
+  const WANTED = "v2 eng";
+  const wanted = () => WANTED;
+  const doc = (path: string, sha256: string, extraction = WANTED) => ({ source: sourceFor(f, "shared", path) as string, sha256, extraction });
 
   it("indexes what is missing or differs, passes over what is the same, and removes what no note covers", () => {
     const plan = planReconcile(
@@ -145,6 +148,7 @@ describe("what a full comparison does", () => {
       ],
       [doc("memory/same.md", "a"), doc("memory/changed.md", "b1"), doc("memory/gone.md", "d")],
       true,
+      wanted,
     );
     expect(plan.index.map((i) => i.path).sort()).toEqual(["memory/changed.md", "memory/new.md"]);
     expect(plan.unchanged).toBe(1);
@@ -153,29 +157,46 @@ describe("what a full comparison does", () => {
   });
 
   it("never removes when the listing did not complete", () => {
-    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a" }], [doc("memory/a.md", "a"), doc("memory/gone.md", "d")], false);
+    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a" }], [doc("memory/a.md", "a"), doc("memory/gone.md", "d")], false, wanted);
     expect(plan.prune).toEqual([]);
     expect(plan.refused).toMatch(/did not complete/u);
   });
 
   it("refuses to remove everything when the listing is empty and the collection holds documents", () => {
-    const plan = planReconcile(f, [], [doc("memory/a.md", "a"), doc("memory/b.md", "b")], true);
+    const plan = planReconcile(f, [], [doc("memory/a.md", "a"), doc("memory/b.md", "b")], true, wanted);
     expect(plan.prune).toEqual([]);
     expect(plan.refused).toMatch(/lists no note.*2 documents/u);
   });
 
   it("is quiet for an empty listing and an empty collection", () => {
-    expect(planReconcile(f, [], [], true)).toEqual({ index: [], unchanged: 0, prune: [] });
+    expect(planReconcile(f, [], [], true, wanted)).toEqual({ index: [], unchanged: 0, prune: [] });
   });
 
   it("leaves alone documents under the root that the follow would never write", () => {
     const flat = follow({ recursive: false });
-    const plan = planReconcile(flat, [{ path: "memory/a.md", sha256: "a" }], [{ source: "/data/notes/memory/a.md", sha256: "a" }, { source: "/data/notes/memory/sub/deep.md", sha256: "z" }, { source: "/data/notes/memory/.x.md", sha256: "z" }], true);
+    const plan = planReconcile(flat, [{ path: "memory/a.md", sha256: "a" }], [{ source: "/data/notes/memory/a.md", sha256: "a", extraction: WANTED }, { source: "/data/notes/memory/sub/deep.md", sha256: "z", extraction: WANTED }, { source: "/data/notes/memory/.x.md", sha256: "z", extraction: WANTED }], true, wanted);
     expect(plan.prune).toEqual([]);
   });
 
+  it("indexes a note again when it was read another way than indexing reads it now, though its text is the same", () => {
+    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a" }, { path: "memory/b.md", sha256: "b" }], [doc("memory/a.md", "a", "v1 eng"), doc("memory/b.md", "b")], true, wanted);
+    expect(plan.index.map((i) => i.path)).toEqual(["memory/a.md"]);
+    expect(plan.unchanged).toBe(1);
+  });
+
+  it("refuses to remove most of what is stored, when there are more than a handful", () => {
+    const stored = Array.from({ length: 20 }, (_, i) => doc(`memory/n${i}.md`, "x"));
+    const keep = stored.slice(0, 9).map((_, i) => ({ path: `memory/n${i}.md`, sha256: "x" }));
+    const plan = planReconcile(f, keep, stored, true, wanted);
+    expect(plan.prune).toEqual([]);
+    expect(plan.refused).toMatch(/11 of the 20 documents.*more than half.*owns/u);
+    // Half or fewer goes, and so does any number up to a handful.
+    expect(planReconcile(f, stored.slice(0, 10).map((_, i) => ({ path: `memory/n${i}.md`, sha256: "x" })), stored, true, wanted).prune).toHaveLength(10);
+    expect(planReconcile(f, [{ path: "memory/n0.md", sha256: "x" }], stored.slice(0, 8), true, wanted).prune).toHaveLength(7);
+  });
+
   it("indexes a note once however often the listing repeats it", () => {
-    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a" }, { path: "memory/a.md", sha256: "a" }], [], true);
+    const plan = planReconcile(f, [{ path: "memory/a.md", sha256: "a" }, { path: "memory/a.md", sha256: "a" }], [], true, wanted);
     expect(plan.index).toHaveLength(1);
   });
 });
@@ -258,6 +279,14 @@ describe("the configuration file", () => {
     expect(followConfigFrom({ RAG_FOLLOW_FILE: file, MCP_EGRESS_ALLOW: "api.example.com,notes.example.com" })).toBeDefined();
     await writeFile(file, "{}");
     expect(failure(() => followConfigFrom({ RAG_FOLLOW_FILE: file }))?.kind).toBe("config");
+  });
+});
+
+describe("the feed's address", () => {
+  it("asks for the layer's changes, the token's own included, as the server leaves those out otherwise", () => {
+    const url = eventsUrl("http://notes.example.com:8525/mcp/", "shared");
+    expect(url.origin + url.pathname).toBe("http://notes.example.com:8525/mcp/events");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ topic: "shared", include_self: "1" });
   });
 });
 
