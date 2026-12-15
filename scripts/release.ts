@@ -112,7 +112,7 @@ const npmIsAtLeast = (wanted: readonly number[]): boolean => {
  * itself, since npm 12's `npm view _npmUser` prints only "name <email>".
  */
 const publishedByTrustedPublisher = async (w: Workspace): Promise<boolean> => {
-  const answer = await fetch(`https://registry.npmjs.org/${w.name.replace("/", "%2f")}/${encodeURIComponent(w.version)}`);
+  const answer = await fetch(`https://registry.npmjs.org/${w.name.replaceAll("/", "%2f")}/${encodeURIComponent(w.version)}`);
   if (!answer.ok) return false;
   const version = (await answer.json()) as { readonly _npmUser?: { readonly trustedPublisher?: unknown } };
   return version._npmUser?.trustedPublisher !== undefined;
@@ -125,7 +125,7 @@ const publishedByTrustedPublisher = async (w: Workspace): Promise<boolean> => {
  * new; any other answer stops the release, since doubt must not send half of it.
  */
 const neverOnNpm = async (w: Workspace): Promise<boolean> => {
-  const answer = await fetch(`https://registry.npmjs.org/${w.name.replace("/", "%2f")}`, { method: "HEAD" });
+  const answer = await fetch(`https://registry.npmjs.org/${w.name.replaceAll("/", "%2f")}`, { method: "HEAD" });
   if (answer.status === 404) return true;
   if (answer.ok) return false;
   throw new Error(`npm answered ${answer.status} for ${w.name}: cannot tell whether it was ever published`);

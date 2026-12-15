@@ -3,6 +3,7 @@ import { liveFetch, makeHttp, type HttpFailure, type HttpOptions, type HttpReque
 import type { LivePort, LiveSnapshot, LiveTrain } from "../app/ports.js";
 import { drift, fail } from "../domain/errors.js";
 import { USER_AGENT } from "./userAgent.js";
+import { decode } from "./xml.js";
 
 /**
  * The live map on Infofer's timetable site, the one source of live train data
@@ -36,15 +37,6 @@ const FRESH_MS = 60_000;
 
 const failureFor = (failure: HttpFailure): never =>
   fail({ kind: "api", status: failure.kind === "transport" ? 0 : failure.status, message: `Infofer's live map: ${failure.message}` });
-
-const decode = (s: string): string =>
-  s
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"');
 
 const text = (html: string): string => decode(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 

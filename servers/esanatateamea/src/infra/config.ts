@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { envPath, readSecret, stateDirOf, type UpstreamEndpoint } from "@foreverworks/mcp-kit";
+import { envPath, readSecret, stateDirOf, type UpstreamEndpoint, withoutTrailingSlashes } from "@foreverworks/mcp-kit";
 
 import { configError, fail } from "../domain/errors.js";
 
@@ -34,8 +34,6 @@ const trimmed = (value: string | undefined): string | undefined => {
   const v = value?.trim();
   return v ? v : undefined;
 };
-
-const noSlash = (url: string): string => url.replace(/\/+$/, "");
 
 /** A JSON value from a variable: absent, parsed, or the reason it is not JSON. The reason never repeats the value, which can hold a secret. */
 export type Parsed = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly message: string };
@@ -132,7 +130,7 @@ const secretReader = (env: NodeJS.ProcessEnv, file: string, value: string, what:
 
 export const configFrom = (env: NodeJS.ProcessEnv): AppConfig => {
   const stateDir = stateDirOf(env, "esanatateamea", "ESANATATEAMEA_STATE_DIR");
-  const portal = noSlash(trimmed(env["ESANATATEAMEA_PORTAL"]) ?? "https://portal.esanatateamea.ro");
+  const portal = withoutTrailingSlashes(trimmed(env["ESANATATEAMEA_PORTAL"]) ?? "https://portal.esanatateamea.ro");
   const vaultArgs = trimmed(env["ESANATATEAMEA_VAULT_ARGS"]);
   const codeTool = trimmed(env["ESANATATEAMEA_VAULT_CODE_TOOL"]) ?? "totp";
   const keepalive = Number(trimmed(env["ESANATATEAMEA_KEEPALIVE_MIN"]) ?? "0");
@@ -141,7 +139,7 @@ export const configFrom = (env: NodeJS.ProcessEnv): AppConfig => {
   return {
     stateDir,
     outboxDir: envPath(env, "ESANATATEAMEA_OUTBOX_DIR") ?? join(stateDir, "outbox"),
-    issuer: noSlash(trimmed(env["ESANATATEAMEA_ISSUER"]) ?? "https://sso.esanatateamea.ro/realms/eSM"),
+    issuer: withoutTrailingSlashes(trimmed(env["ESANATATEAMEA_ISSUER"]) ?? "https://sso.esanatateamea.ro/realms/eSM"),
     clientId: trimmed(env["ESANATATEAMEA_CLIENT_ID"]) ?? "eSm",
     portal,
     redirectUri: trimmed(env["ESANATATEAMEA_REDIRECT_URI"]) ?? `${portal}/env.js`,

@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { buildDeps } from "../src/composition.js";
 import { normalised } from "../src/domain/text.js";
 import { delayOf } from "../src/infra/liveMap.js";
+import { decode } from "../src/infra/xml.js";
 import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
 
@@ -181,6 +182,10 @@ describe("live_trains", () => {
     await s.call("live_trains", { min_delay_minutes: 5 });
     expect(s.asked.filter((p) => p === "/ro-RO/Trains/LoadMapPartial")).toHaveLength(1);
     expect(s.asked.some((p) => p.includes("TrainsResult") || p.includes("StationsResult"))).toBe(false);
+  });
+
+  it("reads an entity once", () => {
+    expect(decode("Cluj &amp; Turda &amp;lt;x&amp;gt; &#537;i &#x219;i")).toBe("Cluj & Turda &lt;x&gt; și și");
   });
 
   it("reads the map's words for early, on time and late", () => {

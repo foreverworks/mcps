@@ -208,6 +208,8 @@ describe("pages that are not pages", () => {
 
   it("turns description HTML into text", () => {
     expect(plainText("One<br /><br /><b>The space</b><br />Two &amp; three")).toBe("One\n\nThe space\nTwo & three");
+    // An entity is read once, and one that names no character stays.
+    expect(plainText("write &amp;lt;b&amp;gt; &lt;3 &#39;a&#x27; caf&#233;&nbsp;bar &#9999999; &bogus;")).toBe("write &lt;b&gt; <3 'a' café bar &#9999999; &bogus;");
   });
 });
 

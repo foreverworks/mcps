@@ -44,9 +44,9 @@ const upstreamFrom = (raw: string | undefined, allowPlain: boolean): { readonly 
   try {
     url = new URL(value);
   } catch {
-    throw new Error(`MCP_RELAY_UPSTREAM "${value}" is not a URL: write it in full, for example https://mcp.example.com`);
+    throw new Error("MCP_RELAY_UPSTREAM is not a URL: write it in full, for example https://mcp.example.com");
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`MCP_RELAY_UPSTREAM "${value}" is not an http or https URL`);
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("MCP_RELAY_UPSTREAM is not an http or https URL");
   if (url.username !== "" || url.password !== "") throw new Error("MCP_RELAY_UPSTREAM carries a user name or password: the token goes in a file named by MCP_RELAY_UPSTREAM_TOKEN_FILE, or in a folder named by MCP_RELAY_UPSTREAM_TOKENS_DIR");
   if (url.search !== "" || url.hash !== "") throw new Error("MCP_RELAY_UPSTREAM has a query or a fragment: write the base URL alone");
   const path = url.pathname.replace(/\/+$/, "");

@@ -69,6 +69,7 @@ export { writeFileAtomic, writeFileAtomicWithStats } from "./files.js";
 export { run, type RunOptions, type RunResult } from "./run.js";
 export { csvOf } from "./csv.js";
 export { envPath, stateDirOf, timeZoneOf, unsetPath } from "./env.js";
+export { withoutTrailingSlashes } from "./trailingSlashes.js";
 export { readConfigFile } from "./configFile.js";
 export { readSecret, type SecretSource } from "./secret.js";
 export { issuesText, type Issues } from "./issues.js";

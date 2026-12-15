@@ -1,4 +1,4 @@
-import { stateDirOf } from "@foreverworks/mcp-kit";
+import { stateDirOf, withoutTrailingSlashes } from "@foreverworks/mcp-kit";
 
 /**
  * Settings, from the environment only.
@@ -47,8 +47,6 @@ const trimmed = (env: NodeJS.ProcessEnv, name: string): string | undefined => {
   return value ? value : undefined;
 };
 
-const noSlash = (url: string): string => url.replace(/\/+$/, "");
-
 /**
  * What names the portal and its Keycloak, the part of the settings that is
  * not about where a deployment keeps state. Both the server (from the
@@ -58,9 +56,9 @@ const noSlash = (url: string): string => url.replace(/\/+$/, "");
 export type PortalSettings = Pick<AppConfig, "issuer" | "clientId" | "portal" | "redirectUri" | "scopes">;
 
 export const portalSettings = (given: Partial<{ [K in keyof PortalSettings]: PortalSettings[K] | undefined }> = {}): PortalSettings => {
-  const portal = noSlash(given.portal ?? "https://myportal.onrc.ro");
+  const portal = withoutTrailingSlashes(given.portal ?? "https://myportal.onrc.ro");
   return {
-    issuer: noSlash(given.issuer ?? "https://sso.onrc.ro/realms/onrc"),
+    issuer: withoutTrailingSlashes(given.issuer ?? "https://sso.onrc.ro/realms/onrc"),
     clientId: given.clientId ?? "frontoffice-app",
     portal,
     redirectUri: given.redirectUri ?? `${portal}/static-pages/silent-check-sso.html`,
@@ -74,7 +72,7 @@ const DATASET_NAME = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/;
 const datasetFrom = (env: NodeJS.ProcessEnv): Pick<AppConfig, "dataset" | "datasetHub"> => {
   const dataset = trimmed(env, "ONRC_DATASET") ?? "foreverworks/surse-oficiale-ro";
   if (!DATASET_NAME.test(dataset)) throw new Error(`ONRC_DATASET "${dataset}" is not a dataset name: write it as owner/name`);
-  const hub = noSlash(trimmed(env, "ONRC_DATASET_HUB") ?? "https://huggingface.co");
+  const hub = withoutTrailingSlashes(trimmed(env, "ONRC_DATASET_HUB") ?? "https://huggingface.co");
   if (!/^https?:\/\/[^\s/]+$/.test(hub)) throw new Error(`ONRC_DATASET_HUB "${hub}" is not an origin: write it as https://host`);
   return { dataset, datasetHub: hub };
 };

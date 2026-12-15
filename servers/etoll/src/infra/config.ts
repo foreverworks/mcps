@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { envPath, readSecret, stateDirOf, type UpstreamEndpoint } from "@foreverworks/mcp-kit";
+import { envPath, readSecret, stateDirOf, type UpstreamEndpoint, withoutTrailingSlashes } from "@foreverworks/mcp-kit";
 
 import { configError, fail } from "../domain/errors.js";
 
@@ -32,8 +32,6 @@ const trimmed = (value: string | undefined): string | undefined => {
   const v = value?.trim();
   return v ? v : undefined;
 };
-
-const noSlash = (url: string): string => url.replace(/\/+$/, "");
 
 /** A JSON value from a variable: absent, parsed, or the reason it is not JSON. The reason never repeats the value, which can hold a secret. */
 export type Parsed = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly message: string };
@@ -118,12 +116,12 @@ export type AppConfig = {
 export const configFrom = (env: NodeJS.ProcessEnv): AppConfig => {
   const stateDir = stateDirOf(env, "etoll", "ETOLL_STATE_DIR");
   const vaultArgs = trimmed(env["ETOLL_VAULT_ARGS"]);
-  const api = noSlash(trimmed(env["ETOLL_API"]) ?? "https://portal.etoll.ro");
+  const api = withoutTrailingSlashes(trimmed(env["ETOLL_API"]) ?? "https://portal.etoll.ro");
   const passwordFrom = trimmed(env["ETOLL_PASSWORD_FILE"]) !== undefined ? "file" : trimmed(env["ETOLL_PASSWORD"]) !== undefined ? "variable" : undefined;
   return {
     stateDir,
     outboxDir: envPath(env, "ETOLL_OUTBOX_DIR") ?? join(stateDir, "outbox"),
-    issuer: noSlash(trimmed(env["ETOLL_ISSUER"]) ?? "https://sso.etoll.ro/auth/realms/external"),
+    issuer: withoutTrailingSlashes(trimmed(env["ETOLL_ISSUER"]) ?? "https://sso.etoll.ro/auth/realms/external"),
     clientId: trimmed(env["ETOLL_CLIENT_ID"]) ?? "ddcm-authz-client",
     api,
     redirectUri: trimmed(env["ETOLL_REDIRECT_URI"]) ?? `${api}/portal-extern/apm-env.js`,

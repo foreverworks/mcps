@@ -51,7 +51,7 @@ export type OAuthResource = {
 };
 
 /** Every variable this mode reads, for the checks that refuse a mix with another mode. */
-export const OAUTH_VARIABLES = [
+const RESOURCE_SERVER_VARIABLES = [
   "MCP_HTTP_OAUTH_ISSUER",
   "MCP_HTTP_OAUTH_RESOURCE",
   "MCP_HTTP_OAUTH_AUDIENCE",
@@ -79,16 +79,17 @@ const TIMEOUT_MS = 10_000;
 /** A failed discovery is tried again on the next request, but not more often than this. */
 const DISCOVERY_RETRY_MS = 30_000;
 
+/** The errors name the variable and never quote it: they end in the log, and an address can carry a password. */
 const plainUrl = (name: string, raw: string): URL => {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    throw new Error(`${name} "${raw}" is not a URL`);
+    throw new Error(`${name} is not a URL: write it in full, with its https://`);
   }
-  if (!isSecureUrl(url.href)) throw new Error(`${name} "${raw}" is not an https address (plain http only on a loopback host, for a test)`);
+  if (!isSecureUrl(url.href)) throw new Error(`${name} is not an https address (plain http only on a loopback host, for a test)`);
   if (url.search !== "" || url.hash !== "" || url.username !== "" || url.password !== "") {
-    throw new Error(`${name} "${raw}" carries a query, a fragment or credentials: write the plain address`);
+    throw new Error(`${name} carries a query, a fragment or credentials: write the plain address`);
   }
   return url;
 };
@@ -101,7 +102,7 @@ const plainUrl = (name: string, raw: string): URL => {
 export const oauthResourceFrom = (env: NodeJS.ProcessEnv): OAuthResource | undefined => {
   const issuerRaw = env["MCP_HTTP_OAUTH_ISSUER"]?.trim();
   if (!issuerRaw) {
-    const stray = OAUTH_VARIABLES.filter((name) => env[name]?.trim());
+    const stray = RESOURCE_SERVER_VARIABLES.filter((name) => env[name]?.trim());
     if (stray.length > 0) throw new Error(`${stray.join(" and ")} set without MCP_HTTP_OAUTH_ISSUER: name the authorization server that signs people in`);
     return undefined;
   }
@@ -111,7 +112,7 @@ export const oauthResourceFrom = (env: NodeJS.ProcessEnv): OAuthResource | undef
   }
   plainUrl("MCP_HTTP_OAUTH_ISSUER", issuerRaw);
   const resourceUrl = plainUrl("MCP_HTTP_OAUTH_RESOURCE", resourceRaw);
-  if (resourceUrl.pathname === "/") throw new Error(`MCP_HTTP_OAUTH_RESOURCE "${resourceRaw}" has no path: write the URL of the MCP route itself (https://mcp.example.com/mcp)`);
+  if (resourceUrl.pathname === "/") throw new Error("MCP_HTTP_OAUTH_RESOURCE has no path: write the URL of the MCP route itself (https://mcp.example.com/mcp)");
   const resource = resourceRaw.replace(/\/$/, "");
   const audience = env["MCP_HTTP_OAUTH_AUDIENCE"]?.trim() || resource;
   const scopes = (env["MCP_HTTP_OAUTH_SCOPES"] ?? "").split(/[\s,]+/).filter((s) => s !== "");

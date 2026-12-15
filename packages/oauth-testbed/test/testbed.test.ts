@@ -178,7 +178,7 @@ describe("a sign-in with the MCP SDK's OAuth client", () => {
     const result = await client.callTool({ name: "whoami", arguments: {} });
     expect(result.structuredContent).toMatchObject({ identity: { subject: "tester", issuer: issuer.url, clientId: info?.client_id } });
     await client.close();
-    expect(log.some((line) => line.startsWith("tester signed in"))).toBe(true);
+    expect(log.some((line) => line.startsWith("the test user signed in"))).toBe(true);
   });
 
   const register = async (redirect: string): Promise<string> => {
@@ -199,5 +199,14 @@ describe("a sign-in with the MCP SDK's OAuth client", () => {
     const response = await authorize(await register(elsewhere), elsewhere, RESOURCE);
     expect(response.status).toBe(400);
     expect(response.headers.get("location")).toBeNull();
+  });
+});
+
+describe("the issuer's settings", () => {
+  it("refuses an address with a password in it, and does not repeat it: the error goes to the log", () => {
+    for (const address of ["https://admin:hunter2@auth.example.com", "http://admin:hunter2@auth.example.com", "admin:hunter2@auth example"]) {
+      const read = () => issuerSettingsFrom({ OAUTH_TESTBED_ISSUER: address, OAUTH_TESTBED_RESOURCES: RESOURCE, OAUTH_TESTBED_PASSWORD_SCRYPT: "unread" });
+      expect(read).toThrow(/^(?!.*hunter2)/);
+    }
   });
 });

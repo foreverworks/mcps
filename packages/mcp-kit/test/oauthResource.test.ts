@@ -41,6 +41,21 @@ describe("oauthResourceFrom", () => {
     expect(() => oauthResourceFrom({ ...base, MCP_HTTP_OAUTH_ISSUER: "http://auth.example.com" })).toThrow(/not an https address/);
     expect(() => oauthResourceFrom({ ...base, MCP_HTTP_OAUTH_RESOURCE: "https://mcp.example.com/" })).toThrow(/has no path/);
     expect(() => oauthResourceFrom({ ...base, MCP_HTTP_OAUTH_RESOURCE: `${RESOURCE}?x=1` })).toThrow(/query/);
+    // The error ends in the log, so it names the variable and never repeats an address that may hold a password.
+    for (const address of ["https://admin:hunter2@auth.example.com", "http://admin:hunter2@auth.example.com", "admin:hunter2@auth example"]) {
+      for (const variable of ["MCP_HTTP_OAUTH_ISSUER", "MCP_HTTP_OAUTH_RESOURCE"]) {
+        const said = (() => {
+          try {
+            oauthResourceFrom({ ...base, [variable]: address });
+            return "";
+          } catch (error: unknown) {
+            return String(error);
+          }
+        })();
+        expect(said).toContain(variable);
+        expect(said).not.toContain("hunter2");
+      }
+    }
     expect(() => oauthResourceFrom({ ...base, MCP_HTTP_OAUTH_INTROSPECTION_SECRET: "s" })).toThrow(/without MCP_HTTP_OAUTH_INTROSPECTION_CLIENT_ID/);
   });
 

@@ -29,8 +29,11 @@ const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", 
 export const escapeHtml = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 
+/** Escaped text read back, in one pass: `&amp;lt;` is the text `&lt;`, not `<`. */
+export const unescapeHtml = (html: string): string => html.replace(/&(amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e] ?? e);
+
 /** Rendered inline HTML as the text a reader sees: tags dropped, entities read. */
-export const textOf = (html: string): string => html.replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e] ?? e).trim();
+export const textOf = (html: string): string => unescapeHtml(html.replace(/<[^>]*>/g, "")).trim();
 
 /**
  * The id GitHub gives a heading: its text in lower case, without punctuation

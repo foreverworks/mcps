@@ -115,7 +115,7 @@ export const clientIpHeaderFrom = (raw: string): string => {
 const bare = (text: string): string => {
   const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(text);
   const v4WithPort = /^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/.exec(text);
-  return (bracketed?.[1] ?? v4WithPort?.[1] ?? text).replace(/%.*$/, "");
+  return (bracketed?.[1] ?? v4WithPort?.[1] ?? text).split("%", 1)[0] ?? "";
 };
 
 /** A dotted IPv4 address as the two 16-bit groups it fills at the end of an IPv6 one. */

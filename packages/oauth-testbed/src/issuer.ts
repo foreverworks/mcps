@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import { withoutTrailingSlashes } from "@foreverworks/mcp-kit";
 import { exportJWK, generateKeyPair } from "jose";
 import Provider, { errors, type Configuration, type KoaContextWithOIDC } from "oidc-provider";
 
@@ -54,7 +55,7 @@ const configuration = (settings: IssuerSettings, jwks: Record<string, unknown>[]
       defaultResource: () => settings.resources[0]!,
       useGrantedResource: () => true,
       getResourceServerInfo: (_ctx, resourceIndicator) => {
-        if (!settings.resources.includes(resourceIndicator.replace(/\/+$/, ""))) throw new errors.InvalidTarget(`this server issues tokens only for ${settings.resources.join(", ")}`);
+        if (!settings.resources.includes(withoutTrailingSlashes(resourceIndicator))) throw new errors.InvalidTarget(`this server issues tokens only for ${settings.resources.join(", ")}`);
         return { scope: RESOURCE_SCOPE, audience: resourceIndicator, accessTokenTTL: settings.accessTokenTtl, accessTokenFormat: "jwt", jwt: { sign: { alg: "ES256" } } };
       },
     },
@@ -166,7 +167,7 @@ export const startIssuer = async (settings: IssuerSettings, log: (line: string) 
       sendHtml(res, 401, page("That user name and password do not match."));
       return;
     }
-    log(`${settings.user} signed in for client ${String(details.params.client_id)}`);
+    log(`the test user signed in for client ${String(details.params.client_id)}`);
     await provider.interactionFinished(req, res, { login: { accountId: settings.user } }, { mergeWithLastSubmission: false });
   };
 

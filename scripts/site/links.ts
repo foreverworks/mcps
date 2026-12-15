@@ -8,6 +8,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 
+import { unescapeHtml } from "./markdown.js";
+
 /** What the resolver needs to know about the repository and the site built from it. */
 export type Layout = {
   /** The repository on GitHub, `https://github.com/<owner>/<repo>`. */
@@ -85,8 +87,6 @@ const referencesOf = (text: string): readonly string[] => [
   ...[...text.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map((m) => m[1] as string),
 ];
 
-const unescape = (url: string): string => url.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-
 /**
  * Every problem with the built site's own links: a link to a file that is
  * not there, to a fragment its page does not have, or out of the site; and
@@ -109,7 +109,7 @@ export const checkSite = (root: string, base: string): readonly string[] => {
       if (duplicate !== undefined) problems.push(`${file}: the id "${duplicate}" is given twice`);
     }
     for (const raw of referencesOf(text)) {
-      const reference = unescape(raw);
+      const reference = unescapeHtml(raw);
       if (SCHEME.test(reference) || reference.startsWith("//")) continue;
       if (reference.startsWith("/") && !reference.startsWith(base)) {
         problems.push(`${file}: ${reference} is outside the site's path ${base}`);

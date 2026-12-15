@@ -133,7 +133,8 @@ const isBlank = (row: readonly GridCell[]): boolean => row.every((cell) => cell.
 /** True for one text written across the whole width of the table: a caption or the title of a group of rows. */
 const isBanner = (row: readonly GridCell[]): boolean => row.length > 1 && row.every((cell) => cell.text !== "" && cell.text === row[0]?.text && cell.colSpan === row.length);
 
-const markdownRow = (cells: readonly string[]): string => `| ${cells.map((cell) => cell.replace(/\|/g, "\\|")).join(" | ")} |`;
+/** A cell's backslashes are escaped with its pipes: `\\` before a pipe would otherwise undo the pipe's own escape and split the cell. */
+const markdownRow = (cells: readonly string[]): string => `| ${cells.map((cell) => cell.replace(/[\\|]/g, "\\$&")).join(" | ")} |`;
 
 /**
  * One table as a Markdown table, one line per row. The portal marks no header (no <th>): the header is the rows

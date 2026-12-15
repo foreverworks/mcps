@@ -9,7 +9,7 @@
  * account), so two clients never share a token or a request budget. Nothing
  * here is reached by the MCP server; the server's tools keep their own wiring.
  */
-import { memoryTokenStore } from "@foreverworks/mcp-kit";
+import { memoryTokenStore, withoutTrailingSlashes } from "@foreverworks/mcp-kit";
 
 import type { OblioPort } from "./app/ports.js";
 import { fail, inputError } from "./domain/errors.js";
@@ -84,7 +84,7 @@ const nonEmpty = (what: string, value: string): string => {
 export const makeOblio = (credentials: OblioCredentials, options: OblioOptions = {}): OblioPort => {
   const clientId = nonEmpty("clientId", credentials.clientId);
   const clientSecret = nonEmpty("clientSecret", credentials.clientSecret);
-  const apiBase = (options.apiBase ?? API_BASE).replace(/\/+$/, "");
+  const apiBase = withoutTrailingSlashes(options.apiBase ?? API_BASE);
   const tokenUrl = options.tokenUrl ?? `${apiBase}/authorize/token`;
   const { fetch: transport, nowEpoch, sleep, clock } = options;
 

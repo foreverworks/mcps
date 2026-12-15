@@ -9,7 +9,7 @@
  */
 import { HOSTED_ORIGIN, PRIVACY_PATH, SUPPORT_PATH, TERMS_PATH, type Manifest } from "../packaging.js";
 import { relativeUrl } from "./links.js";
-import { escapeHtml as esc } from "./markdown.js";
+import { escapeHtml as esc, textOf } from "./markdown.js";
 import { frame, type Page, type Repository } from "./pages.js";
 
 /** A paragraph, or a list of short items. Already HTML: what it quotes from outside is escaped where it is written. */
@@ -46,7 +46,7 @@ const textPage = (path: string, title: string, lede: string, sections: readonly 
 ${sections.map(([heading, blocks]) => `<h2>${heading}</h2>\n${blocks.map(blockHtml).join("\n")}`).join("\n")}
 </article>
 </div>`;
-  return { path, html: frame({ path, title: `${title} · ${repository.name}`, description: lede.replace(/<[^>]+>/g, ""), body, repository, site, here: path }) };
+  return { path, html: frame({ path, title: `${title} · ${repository.name}`, description: textOf(lede), body, repository, site, here: path }) };
 };
 
 const issues = (repository: Repository): string => `<a href="${esc(`${repository.url}/issues`)}">an issue on GitHub</a>`;

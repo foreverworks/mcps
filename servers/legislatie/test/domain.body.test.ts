@@ -94,6 +94,8 @@ describe("tables as Markdown", () => {
     const text = textOfBody(table(cell("Formula") + cell("Sens"), cell("a | b") + cell("sau")));
     expect(text).toBe("| Formula | Sens |\n| --- | --- |\n| a \\| b | sau |");
     expect(cellsOf(text.split("\n")[2] ?? "")).toEqual(["a \\| b", "sau"]);
+    // A backslash before the pipe is escaped too, or it would undo the pipe's escape.
+    expect(textOfBody(table(cell("Formula"), cell("a\\| b")))).toContain("| a\\\\\\| b |");
   });
 
   it("repeats a cell that spans columns in each, and carries one that spans rows down", () => {

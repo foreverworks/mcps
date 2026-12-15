@@ -29,7 +29,8 @@ const ATTR = /([A-Za-z_][\w.-]*)="([^"]*)"/g;
 const TAG = /<(\/?)(Mt|Tren|Trasa|ElementTrasa|CalendarTren)\b([^>]*)>/g;
 
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-const decode = (s: string): string =>
+/** XML's and HTML's entities, read in one pass: `&amp;lt;` is the text `&lt;`, not `<`. */
+export const decode = (s: string): string =>
   s.includes("&")
     ? s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, e: string) =>
         e.startsWith("#x") || e.startsWith("#X") ? String.fromCodePoint(parseInt(e.slice(2), 16)) : e.startsWith("#") ? String.fromCodePoint(Number(e.slice(1))) : (ENTITIES[e] ?? whole),

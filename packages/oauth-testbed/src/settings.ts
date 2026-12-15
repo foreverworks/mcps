@@ -1,4 +1,4 @@
-import { isLoopbackAddress } from "@foreverworks/mcp-kit";
+import { isLoopbackAddress, withoutTrailingSlashes } from "@foreverworks/mcp-kit";
 
 import { parsePasswordHash, type PasswordHash } from "./password.js";
 
@@ -19,24 +19,26 @@ export type IssuerSettings = {
 
 const list = (text: string | undefined): string[] => (text ?? "").split(/[\s,]+/).filter((item) => item.length > 0);
 
+/** The errors name the variable and never quote it: they end in the log, and an address can carry a password. */
 const httpsOrLoopback = (name: string, text: string): string => {
   let url: URL;
   try {
     url = new URL(text);
   } catch {
-    throw new Error(`${name} is not an address: ${text}`);
+    throw new Error(`${name} is not an address`);
   }
   if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackAddress(url.hostname.replace(/^\[|\]$/g, "")))) {
-    throw new Error(`${name} must be an https address (plain http only on this machine): ${text}`);
+    throw new Error(`${name} must be an https address (plain http only on this machine)`);
   }
-  if (url.search !== "" || url.hash !== "") throw new Error(`${name} must have no query or fragment: ${text}`);
-  return text.replace(/\/+$/, "");
+  if (url.search !== "" || url.hash !== "") throw new Error(`${name} must have no query or fragment`);
+  if (url.username !== "" || url.password !== "") throw new Error(`${name} must carry no user name or password`);
+  return withoutTrailingSlashes(text);
 };
 
 const port = (name: string, text: string | undefined, fallback: number): number => {
   if (text === undefined || text === "") return fallback;
   const value = Number(text);
-  if (!Number.isInteger(value) || value < 0 || value > 65535) throw new Error(`${name} is not a port: ${text}`);
+  if (!Number.isInteger(value) || value < 0 || value > 65535) throw new Error(`${name} is not a port`);
   return value;
 };
 
@@ -50,7 +52,7 @@ export const issuerSettingsFrom = (env: NodeJS.ProcessEnv): IssuerSettings => {
   const redirectUris = list(env.OAUTH_TESTBED_REDIRECT_URIS);
   const ttl = env.OAUTH_TESTBED_ACCESS_TOKEN_TTL;
   const accessTokenTtl = ttl === undefined || ttl === "" ? 600 : Number(ttl);
-  if (!Number.isInteger(accessTokenTtl) || accessTokenTtl < 30 || accessTokenTtl > 86400) throw new Error(`OAUTH_TESTBED_ACCESS_TOKEN_TTL is not 30 to 86400 seconds: ${ttl}`);
+  if (!Number.isInteger(accessTokenTtl) || accessTokenTtl < 30 || accessTokenTtl > 86400) throw new Error("OAUTH_TESTBED_ACCESS_TOKEN_TTL is not 30 to 86400 seconds");
   return {
     issuer: httpsOrLoopback("OAUTH_TESTBED_ISSUER", issuerText),
     host: env.OAUTH_TESTBED_HOST === undefined || env.OAUTH_TESTBED_HOST === "" ? "127.0.0.1" : env.OAUTH_TESTBED_HOST,

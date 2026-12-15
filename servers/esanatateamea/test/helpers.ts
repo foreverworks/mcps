@@ -129,7 +129,7 @@ export const keycloakHtml = (pageId: string, loginAction: string, message?: { re
     "<!DOCTYPE html><html><head><title>eSănătateaMea</title><script>",
     "const kcContext = {",
     `  "pageId": "${pageId}",`,
-    `  "loginAction": "${loginAction.replace(/\//g, "\\/")}",`,
+    `  "loginAction": ${JSON.stringify(loginAction).replace(/\//g, "\\/")},`,
     message === undefined ? "" : `  "message": { "type": "${message.type}", "summary": "${message.summary}" },`,
     '  "realm": { "name": "eSM" }',
     "};",

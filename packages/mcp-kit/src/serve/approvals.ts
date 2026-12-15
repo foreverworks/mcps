@@ -107,10 +107,10 @@ export const approvalsSettingsFrom = (env: NodeJS.ProcessEnv): ApprovalsSettings
     try {
       return new URL(raw);
     } catch {
-      throw new Error(`MCP_APPROVALS_URL "${raw}" is not a URL`);
+      throw new Error("MCP_APPROVALS_URL is not a URL");
     }
   })();
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error(`MCP_APPROVALS_URL "${raw}" is not an http or https URL`);
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("MCP_APPROVALS_URL is not an http or https URL");
   if (url.username !== "" || url.password !== "") throw new Error("MCP_APPROVALS_URL carries a user or password; put the token in MCP_APPROVALS_TOKEN_FILE");
   const tokenFile = env["MCP_APPROVALS_TOKEN_FILE"]?.trim();
   if (!tokenFile) throw new Error("MCP_CONFIRM=approvals needs MCP_APPROVALS_TOKEN_FILE, the file holding the service's bearer token");

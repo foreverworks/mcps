@@ -59,7 +59,7 @@ describe("what the relay passes on, it passes on as it was written", () => {
   });
 
   it("an answer with nothing to fetch, byte for byte", async () => {
-    const text = answerText("/nowhere", []).replace('"name":"ok"}', '"name":"ok"}');
+    const text = answerText("/nowhere", []);
     const run = await withAnswer(() => text);
     try {
       expect(await (await post(run.relay.url, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')).text()).toBe(text);

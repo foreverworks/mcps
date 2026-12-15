@@ -69,6 +69,7 @@ describe("settingsFrom", () => {
     ["no upstream", { MCP_RELAY_UPSTREAM: "" }, /MCP_RELAY_UPSTREAM is not set/],
     ["an upstream that is not a URL", { MCP_RELAY_UPSTREAM: "mcp.example.com" }, /is not a URL/],
     ["an upstream that is not http", { MCP_RELAY_UPSTREAM: "ftp://mcp.example.com" }, /not an http or https URL/],
+    ["an upstream with a password and the wrong scheme, without repeating it", { MCP_RELAY_UPSTREAM: "ftp://user:secret@mcp.example.com" }, /^(?!.*secret)/],
     ["an upstream with a password", { MCP_RELAY_UPSTREAM: "https://user:secret@mcp.example.com" }, /user name or password/],
     ["an upstream with a query", { MCP_RELAY_UPSTREAM: "https://mcp.example.com?x=1" }, /query or a fragment/],
     ["an upstream that is the route", { MCP_RELAY_UPSTREAM: "https://mcp.example.com/mcp" }, /ends in \/mcp/],
