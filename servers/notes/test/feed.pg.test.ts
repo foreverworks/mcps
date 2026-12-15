@@ -568,13 +568,21 @@ describe.skipIf(adminUrl === "")("the change feed on Postgres", () => {
     const until = async (check: () => boolean) => {
       for (let i = 0; i < 200 && !check(); i += 1) await sleep(10);
     };
+    /** The feed starts with the first subscription: a change written before it listens is told to nobody. */
+    const feedListening = async () => {
+      // Its connection is open a moment before it listens, and the cursor is read right after, on the pool.
+      const ready = async () =>
+        (await sql("SELECT 1 FROM pg_stat_activity WHERE application_name = 'mcp-notes-feed' AND datname = current_database() AND state = 'idle' AND query LIKE 'LISTEN%'")).length;
+      for (let i = 0; i < 100 && (await ready()) === 0; i += 1) await sleep(20);
+      expect(await ready()).toBe(1);
+      await sleep(100);
+    };
 
     it("tells a subscriber of a note, a folder and a layer when something under it changes, and only of what it asked", async () => {
       const bob = await connect("bob");
       expect(bob.mcp.getServerCapabilities()?.resources?.subscribe).toBe(true);
       const sub = await bob.mcp.listen({ resourceSubscriptions: ["notes://shared/sub/a.md", "notes://shared/sub/", "notes://shared/other/"] });
-      for (let i = 0; i < 100 && (await feedConnections()) === 0; i += 1) await sleep(20);
-      expect(await feedConnections()).toBe(1);
+      await feedListening();
       await put("alice", "sub/a.md");
       await put("alice", "sub/deep/b.md");
       await until(() => bob.heard.length >= 3);
@@ -591,6 +599,7 @@ describe.skipIf(adminUrl === "")("the change feed on Postgres", () => {
       const dave = await connect("dave");
       const cs = await carol.mcp.listen({ resourceSubscriptions: ["notes://secret/", "notes://shared/"] });
       const ds = await dave.mcp.listen({ resourceSubscriptions: ["notes://secret/", "notes://shared/"] });
+      await feedListening();
       await put("alice", "sub2/s.md", "x", 0, "secret");
       await until(() => dave.heard.length > 0);
       await put("alice", "sub2/t.md", "x", 0, "shared");
