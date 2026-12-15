@@ -9,7 +9,9 @@ import type { ToolPolicy } from "@foreverworks/mcp-kit";
  * asking. A person's own passwords belong in a vault this account cannot
  * reach; what a person lends goes into a shared collection on purpose.
  * `create_note` is a plain write, not idempotent: a second call makes a second
- * note. `move_item` sets an item's collection, so it is idempotent: a second
+ * note. `replace_note_field` is one too: repeating it is harmless, but after a
+ * call that failed without a clear answer the note is read first, not the call
+ * repeated. `move_item` sets an item's collection, so it is idempotent: a second
  * call finds the item there and sends nothing.
  *
  * Passkeys follow the same line. `assert_passkey` is `read`: it hands out a
@@ -34,6 +36,7 @@ export const POLICY: ToolPolicy = {
   create_login: { access: "write" },
   update_login: { access: "write" },
   create_note: { access: "write" },
+  replace_note_field: { access: "write" },
   move_item: { access: "write", idempotent: true },
   list_passkeys: { access: "read" },
   assert_passkey: { access: "read" },

@@ -22,6 +22,13 @@ export type VaultPort = {
   /** Rename a secure note or replace its notes, everything else as stored (its fields included), read back as the vault holds it. A login is refused. */
   readonly editNote: (id: string, change: NoteChange) => Promise<Login>;
   /**
+   * Replace the value of a secure note's one field of exactly this name,
+   * everything else as stored. A login is refused. A failure once the edit was
+   * sent is `outcome_unknown`. Read the note back after a forced sync to see
+   * what the server holds.
+   */
+  readonly replaceNoteField: (id: string, field: string, value: string) => Promise<void>;
+  /**
    * Replace an organization item's collections with these, all of its own
    * organization. Bitwarden refuses an item outside any organization. Read the
    * item back after a forced sync to see what the server holds.
@@ -61,6 +68,8 @@ export type Deps = {
   readonly readInput: InputFiles;
   /** A text's SHA-1, as hex. */
   readonly sha1: (text: string) => string;
+  /** A text's SHA-256 (of its UTF-8 bytes, so a file's when the text is the file's), as hex. */
+  readonly sha256: (text: string) => string;
   /** One range of Have I Been Pwned's Pwned Passwords, by its five-character prefix, as the API answers it. */
   readonly pwnedRange: (prefix: string) => Promise<string>;
   readonly passkeyCrypto: PasskeyCrypto;

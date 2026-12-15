@@ -5,13 +5,14 @@ import type { Deps } from "../app/ports.js";
 import { checkHealth } from "../app/usecases/health.js";
 import { checkExposed, createLogin, currentTotp, findLogins, getField, getLogin, getPassword, syncVault, updateLogin } from "../app/usecases/logins.js";
 import { moveItem } from "../app/usecases/move.js";
-import { createNote } from "../app/usecases/notes.js";
+import { createNote, replaceNoteField } from "../app/usecases/notes.js";
 import { MAX_FIELD_BYTES, MAX_NOTES_BYTES } from "../domain/note.js";
 import { MAX_GIVEN_LENGTH, MAX_LENGTH, MIN_LENGTH } from "../domain/password.js";
 import { handled } from "./envelope.js";
 import { registerPasskeys } from "./passkeys.js";
 
 const id = z.string().trim().describe("The item id, from find_logins.");
+const fieldName = z.string().trim().min(1).max(200).describe("The field's name as get_login lists it (case does not matter).");
 const url = z.string().trim().min(1).max(2000).describe("The site's URL, e.g. https://github.com/login; its host is what find_logins' url matches.");
 const username = z.string().max(500).describe("The login name or email the site knows the account by.");
 const password = z
@@ -63,6 +64,23 @@ const MOVE_OUTPUT = z.strictObject({
   moved: z.boolean().describe("false when the item was already in exactly that collection, and nothing was sent"),
 });
 
+/** replace_note_field's answer: the note, and what its field holds now, without the value. */
+const FIELD_OUTPUT = z.strictObject({
+  id: z.string(),
+  name: z.string().describe("The note's name, as it was"),
+  collections: z.array(z.string()),
+  field: z.string(),
+  hidden: z.boolean(),
+  length: z.number().int().min(0).describe("The stored value's length in characters"),
+  sha256: z.string().describe("Hex SHA-256 of the value as Bitwarden holds it after a sync; a file's own when the value came from one"),
+  valueChanged: z.boolean().describe("false when the field already held this value"),
+  previousKept: z
+    .boolean()
+    .optional()
+    .describe("Whether the replaced value is in the item's history, where get_field with previous: true reads it. Absent when there was nothing to keep"),
+  revisionDate: z.string(),
+});
+
 /** The whole tool surface. Every result leaves the secrets out except get_password's, get_field's and totp's code. */
 export const registerAll = (server: McpServer, deps: Deps): void => {
   const fileInput = () =>
@@ -75,20 +93,19 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
     "A password the account already has, from a file holding just it (one line; a final line ending is dropped): a downloaded key " +
       `or a generated credential, which is safer read than retyped. Delete the file once the login is saved. ${deps.readInput.help}`,
   );
+  const fieldValue = z
+    .string()
+    .min(1)
+    .max(MAX_FIELD_BYTES)
+    .describe("The value, typed exactly as you were given it. A secret that is already in a file goes as file instead, so it is never retyped.");
+  const fieldFile = fileInput().describe(
+    "The value from a file, taken whole and exactly: every line, a final line ending included (a JSON key file, a PEM key, a token). " +
+      `UTF-8 text up to ${MAX_FIELD_BYTES} bytes. Delete the file once the note is saved. ${deps.readInput.help}`,
+  );
   const noteField = z.object({
     name: z.string().trim().min(1).max(200).describe("The field's name, which get_field asks for, e.g. 'service account key (JSON)'. Names in one note must differ."),
-    value: z
-      .string()
-      .min(1)
-      .max(MAX_FIELD_BYTES)
-      .optional()
-      .describe("The value, typed exactly as you were given it. A secret that is already in a file goes as file instead, so it is never retyped."),
-    file: fileInput()
-      .optional()
-      .describe(
-        "The value from a file, taken whole and exactly: every line, a final line ending included (a JSON key file, a PEM key, a token). " +
-          `UTF-8 text up to ${MAX_FIELD_BYTES} bytes. Delete the file once the note is saved. ${deps.readInput.help}`,
-      ),
+    value: fieldValue.optional(),
+    file: fieldFile.optional(),
     hidden: z.boolean().default(true).describe("A hidden field is a secret: get_login names it without its value. Default true; false for a plain detail such as a project id."),
   });
   const defaultPlace =
@@ -159,13 +176,16 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       description:
         "One custom field's value, hidden ones included, from a login or a secure note: a secret that is not a password, such " +
         "as a licence key or an API token, kept where a person put it. get_login names an item's fields. Use it only to type " +
-        "or pipe the value where it goes: never write it into a file, a commit, a message, a log or a reply.",
+        "or pipe the value where it goes: never write it into a file, a commit, a message, a log or a reply. With `previous`, " +
+        "the value a hidden field held before the current one, from the item's history (its last five replaced values): for when " +
+        "a rotated secret is refused where it is used.",
       inputSchema: {
         id,
-        field: z.string().trim().min(1).max(200).describe("The field's name as get_login lists it (case does not matter)."),
+        field: fieldName,
+        previous: z.boolean().default(false).describe("Return the hidden field's value before the current one instead."),
       },
     },
-    handled((a) => getField(deps, a.id, a.field)),
+    handled((a) => getField(deps, a.id, a.field, a.previous)),
   );
 
   server.registerTool(
@@ -247,7 +267,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         "`notes` replaces them. Set `totp_secret` when you turn on 2FA at a site, before confirming it there: the result carries " +
         "the current code from the stored key. A different key already on the login is replaced only with `replace_totp`, and " +
         "kept in a hidden field. A secure note takes `name`, `notes` and `append_notes` (to rename one, or mark it for clean-up) " +
-        "and keeps its custom fields exactly as they are; a login-only argument on a note is refused, naming it.",
+        "and keeps its custom fields exactly as they are (replace_note_field changes one); a login-only argument on a note is refused, naming it.",
       inputSchema: {
         id,
         name: z.string().trim().min(1).max(200).optional().describe("A new name, for a login or a secure note."),
@@ -288,6 +308,7 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       title: "Create secure note",
       description:
         "Save a secret that is not a login as a new secure note: a service account's key file, an API token, a licence key. " +
+        "When a secret already in a note was rotated, replace_note_field puts the new one there instead of leaving two notes. " +
         "Each secret goes in a field of its own, hidden by default, typed (value) or read from a file (file), with no password " +
         "length limit: up to what Bitwarden stores in a field. Nothing returns the secret: the result names each field with its " +
         "length, and a file's SHA-256 and size (compare them with the source's). get_field hands a value out; get_login names " +
@@ -316,6 +337,33 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
         ...(a.notes === undefined ? {} : { notes: a.notes }),
         ...(a.collection === undefined ? {} : { collection: a.collection }),
       }),
+    ),
+  );
+
+  server.registerTool(
+    "replace_note_field",
+    {
+      title: "Replace a secret in a secure note",
+      description:
+        "Put a new value in one field of a secure note that already exists: for a secret that was rotated (a new API token, a new " +
+        "key file), so the note people know keeps holding the one that works. The note's id, name, collection, notes and other " +
+        "fields stay as they are, and a hidden field stays hidden. The value is typed (value) or read from a file (file), by " +
+        "create_note's rules. Nothing returns it: after the edit the vault is synced and the note read back, and the answer " +
+        "gives the field's length and SHA-256 as Bitwarden holds them (compare the SHA-256 with the source's). The value it " +
+        "replaced in a hidden field stays in the item's history, where get_field with previous: true reads it; a plain text " +
+        "field's old value is not kept. For secure notes only: a login's password and 2FA key change with update_login. If a call fails with " +
+        "outcome_unknown, or without an answer, read the note (sync, then get_field) before trying again.",
+      inputSchema: { id, field: fieldName, value: fieldValue.optional(), file: fieldFile.optional() },
+      outputSchema: FIELD_OUTPUT,
+    },
+    handled(
+      (a): Promise<OutputOf<typeof FIELD_OUTPUT>> =>
+        replaceNoteField(deps, {
+          id: a.id,
+          field: a.field,
+          ...(a.value === undefined ? {} : { value: a.value }),
+          ...(a.file === undefined ? {} : { file: fileSource(a.file) }),
+        }),
     ),
   );
 

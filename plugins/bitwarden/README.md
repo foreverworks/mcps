@@ -15,6 +15,8 @@ Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/)
 - "Is the password of any of our Example Cloud logins in a known breach?"
 - "Store the key in example-key.json as a secure note called 'Example Cloud
   deploy key'."
+- "The Example Cloud deploy key was rotated: put the one in new-key.json in
+  its note, in place of the old one."
 - "Move the Example Shop login into the Shared collection."
 - "Put 'TO DELETE: ' in front of the name of the 'Example Cloud deploy key'
   note, and add a line saying why."
@@ -23,7 +25,7 @@ Free and open source, from [Forever Works](https://foreverworks.github.io/mcps/)
 
 ## What it can change
 
-It has 17 tools. Some of them write, and its documentation says what each one changes; none moves money.
+It has 18 tools. Some of them write, and its documentation says what each one changes; none moves money.
 
 ## Install
 

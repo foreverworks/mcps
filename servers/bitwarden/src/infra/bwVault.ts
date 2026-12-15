@@ -2,7 +2,7 @@ import { memoize } from "@foreverworks/mcp-kit";
 import type { z } from "zod";
 
 import type { VaultPort } from "../app/ports.js";
-import { authError, cliError, fail, inputError, notFound } from "../domain/errors.js";
+import { authError, cliError, fail, inputError, notFound, outcomeUnknown } from "../domain/errors.js";
 import type { LoginDraft, NoteDraft } from "../domain/schema.js";
 import type { Credentials } from "./credentials.js";
 import { bwMessage, failed, type BwResult, type RunBw } from "./bw/run.js";
@@ -11,6 +11,7 @@ import {
   collectionWire,
   itemPayload,
   itemWire,
+  fieldEditPayload,
   LOGIN_TYPE,
   SECURE_NOTE_TYPE,
   loginOf,
@@ -133,6 +134,17 @@ export const makeBwVault = ({ run, credentials, serverUrl, now }: BwVaultOptions
   /** The base64 JSON `bw create` and `bw edit` read; it goes in on stdin, like every payload here. */
   const encoded = (payload: unknown): string => Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
 
+  /**
+   * A note's edits, one at a time: each sends the whole item back, so one that read the note before another's
+   * write landed would put the old value back over the new.
+   */
+  let lastEdit: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(edit: () => Promise<T>): Promise<T> => {
+    const next = lastEdit.then(edit);
+    lastEdit = next.catch(() => undefined);
+    return next;
+  };
+
   const collections = memoize(LISTS_TTL_MS, async (_all: "all") =>
     parsed(await withSession(["list", "collections"]), collectionWire.array()).map(collectionOf),
   );
@@ -166,10 +178,19 @@ export const makeBwVault = ({ run, credentials, serverUrl, now }: BwVaultOptions
       return loginOf(parsed(await withSession(["edit", "item", id], encoded(itemPayload(draft, base))), itemWire));
     },
     createNote: async (draft: NoteDraft) => loginOf(parsed(await withSession(["create", "item"], encoded(notePayload(draft))), itemWire)),
-    editNote: async (id, change) => {
-      const base = await getItem(id, "note");
-      return loginOf(parsed(await withSession(["edit", "item", id], encoded(noteEditPayload(base, change))), itemWire));
-    },
+    editNote: (id, change) =>
+      inTurn(async () => {
+        const base = await getItem(id, "note");
+        return loginOf(parsed(await withSession(["edit", "item", id], encoded(noteEditPayload(base, change))), itemWire));
+      }),
+    // Once `bw edit` has run, a failure (a timeout, a lost connection) does not say whether Bitwarden took the edit.
+    replaceNoteField: (id, field, value) =>
+      inTurn(async () => {
+        const edit = fieldEditPayload(await getItem(id, "note"), field, value);
+        if ("refused" in edit) return fail(inputError(edit.refused));
+        const result = await withSession(["edit", "item", id], encoded(edit.payload));
+        if (result.code !== 0) fail(outcomeUnknown(`the edit of field ${field} on note ${id} failed, and Bitwarden may or may not have stored the new value: ${bwMessage(result)}`));
+      }),
     // `bw edit item-collections <id>` takes a JSON array of collection ids and no --organizationid (CLI 2026.10.0
     // reads that option for org-collection only). It prints the item, but goes through the SDK and clears the CLI's
     // cache on the way, so the use case reads the item back after a forced sync rather than trusting that answer.

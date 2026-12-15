@@ -1,9 +1,10 @@
 import type { FileSource } from "@foreverworks/mcp-kit";
 
 import { fail, inputError, unavailable } from "../../domain/errors.js";
+import { previousValue } from "../../domain/note.js";
 import { DEFAULT_RULES, generatePassword, passwordFromFile, type PasswordRules } from "../../domain/password.js";
 import { countIn, rangeOf } from "../../domain/pwned.js";
-import type { Collection, Login, LoginDraft } from "../../domain/schema.js";
+import type { Collection, Field, Login, LoginDraft } from "../../domain/schema.js";
 import { newKeyProblem, parseTotp, sameKey, totpAt } from "../../domain/totp.js";
 import { detailOf, hostOf, summaryOf } from "../../domain/views.js";
 import type { Deps } from "../ports.js";
@@ -59,18 +60,30 @@ const loginOnly = (item: Login, what: string): Login =>
  * A custom field's value, hidden ones included, from a login or a secure note:
  * a secret that is not a password (a licence key, an API token) where a person
  * put it. Handed out on the same terms as get_password: to type or pipe, never
- * to write down. Matched by name, ignoring case and surrounding spaces.
+ * to write down. With `previous`, the value the current one replaced, which
+ * Bitwarden keeps for a hidden field in the item's history.
  */
-export const getField = async (deps: Deps, id: string, field: string) => {
+export const getField = async (deps: Deps, id: string, field: string, previous = false) => {
   await deps.vault.sync();
   const item = await deps.vault.getLogin(id);
+  const found = fieldNamed(item, field);
+  const head = { id: item.id, kind: item.kind, name: item.name, field: found.name, hidden: found.hidden };
+  if (!previous) return { ...head, value: found.value };
+  const before = previousValue(item, found.name);
+  if (before === undefined) {
+    return fail(inputError(`${item.name} has no previous value of field ${found.name} recorded (Bitwarden keeps a hidden field's only, the item's last five)`));
+  }
+  return { ...head, value: before.value, previous: true, replacedAt: before.until };
+};
+
+/** The item's one field of that name, ignoring case and surrounding spaces; none, or several, is refused with what there is. */
+export const fieldNamed = (item: Login, field: string): Field => {
   const wanted = field.trim().toLowerCase();
   const matches = item.fields.filter((f) => f.name.trim().toLowerCase() === wanted);
   const names = item.fields.map((f) => f.name).join(", ") || "none";
   if (matches.length === 0) return fail(inputError(`${item.name} has no field named ${field}; its fields: ${names}`));
   if (matches.length > 1) return fail(inputError(`${item.name} has ${matches.length} fields named ${field}; rename one in the web vault`));
-  const found = matches[0]!;
-  return { id: item.id, kind: item.kind, name: item.name, field: found.name, hidden: found.hidden, value: found.value };
+  return matches[0]!;
 };
 
 export const findLogins = async (deps: Deps, args: { readonly search?: string; readonly url?: string; readonly limit: number }) => {

@@ -123,6 +123,18 @@ export const fakeVault = () => {
       items.set(id, edited);
       return edited;
     },
+    // As the CLI does: the one value changes, and a hidden field's old one goes to the front of the item's history.
+    replaceNoteField: async (id, field, value) => {
+      const before = items.get(id) ?? fail(notFound(`no item ${id}`));
+      const old = before.fields.find((f) => f.name === field)!;
+      const kept = old.hidden && old.value && old.value !== value ? [{ password: `${field}: ${old.value}`, until: "2026-10-07T00:00:00.000Z" }] : [];
+      items.set(id, {
+        ...before,
+        fields: before.fields.map((f) => (f === old ? { ...f, value } : f)),
+        previousPasswords: [...kept, ...before.previousPasswords].slice(0, 5),
+        revisionDate: "replaced",
+      });
+    },
     setPasskeys: async (id, passkeys) => {
       const before = items.get(id) ?? fail(notFound(`no item ${id}`));
       const edited = { ...before, passkeys: [...passkeys], revisionDate: "passkeys" };
@@ -166,6 +178,7 @@ export const connected = async (inbox = INBOX, change: (vault: VaultPort) => Vau
     defaultCollection: "Agents",
     readInput: inputFilesWith([inbox]),
     sha1: (text) => createHash("sha1").update(text, "utf8").digest("hex"),
+    sha256: (text) => createHash("sha256").update(text, "utf8").digest("hex"),
     pwnedRange: async (prefix) => {
       ranges.push(prefix);
       return range(prefix);

@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { encryptedLength, fieldFromFile, MAX_FIELD_BYTES, MAX_NOTES_BYTES, repeatedNames } from "../src/domain/note.js";
+import { encryptedLength, fieldFromFile, MAX_FIELD_BYTES, MAX_NOTES_BYTES, previousValue, repeatedNames } from "../src/domain/note.js";
 import { generatePassword, passwordFromFile } from "../src/domain/password.js";
 import { countIn, rangeOf } from "../src/domain/pwned.js";
 import { base32Decode, type Hmac, newKeyProblem, parseTotp, sameKey, totpAt } from "../src/domain/totp.js";
@@ -139,6 +139,23 @@ describe("loginOf", () => {
       { password: "older", until: "2026-09-01T00:00:00.000Z" },
     ]);
     expect(loginOf({ ...item, passwordHistory: null }).previousPasswords).toEqual([]);
+  });
+});
+
+describe("a field's previous value", () => {
+  const field = (name: string) => ({ name, value: "now", hidden: true });
+  const history = (...entries: string[]) => entries.map((password) => ({ password, until: null }));
+
+  it("is the newest history entry that carries the field's name, whole", () => {
+    const item = { fields: [field("key"), field("pin")], previousPasswords: history("pin: 1234", "key: a: b\nc", "key: older", "an old password") };
+    expect(previousValue(item, "key")).toEqual({ value: "a: b\nc", until: null });
+    expect(previousValue(item, "token")).toBeUndefined();
+  });
+
+  it("is not another field's whose name starts the same way", () => {
+    const item = { fields: [field("key"), field("key: old")], previousPasswords: history("key: old: theirs", "key: ours") };
+    expect(previousValue(item, "key")?.value).toBe("ours");
+    expect(previousValue(item, "key: old")?.value).toBe("theirs");
   });
 });
 

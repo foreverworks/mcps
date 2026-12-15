@@ -47,6 +47,7 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env): Deps => ({
   defaultCollection: env["BITWARDEN_DEFAULT_COLLECTION"]?.trim() || undefined,
   readInput: inputFilesFrom(env, { maxBytes: MAX_INPUT_FILE_BYTES }),
   sha1: (text) => createHash("sha1").update(text, "utf8").digest("hex"),
+  sha256: (text) => createHash("sha256").update(text, "utf8").digest("hex"),
   pwnedRange: makePwnedRange(),
   passkeyCrypto: makePasskeyCrypto(),
   newCredentialId: () => randomUUID(),

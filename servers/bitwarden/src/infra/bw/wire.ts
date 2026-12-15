@@ -50,15 +50,16 @@ export const collectionWire = z.looseObject({ id: z.string(), name: z.string(), 
 export const organizationWire = z.looseObject({ id: z.string(), name: z.string() });
 
 /** Bitwarden's field types: 0 text, 1 hidden, 2 boolean, 3 linked. */
+const TEXT = 0;
 const HIDDEN = 1;
-/** Bitwarden's item types: a login, and a secure note (created and read here; an edit changes its name and notes only). */
+/** Bitwarden's item types: a login, and a secure note (created and read here; an edit changes its name, its notes or one field's value). */
 export const LOGIN_TYPE = 1;
 export const SECURE_NOTE_TYPE = 2;
 
 /** The one kind of secure note Bitwarden has ("generic"). */
 const GENERIC_NOTE = 0;
 
-const fieldPayload = (f: Field) => ({ name: f.name, value: f.value, type: f.hidden ? HIDDEN : 0 });
+const fieldPayload = (f: Field) => ({ name: f.name, value: f.value, type: f.hidden ? HIDDEN : TEXT });
 
 const fieldOf = (f: z.infer<typeof field>): Field => ({ name: f.name ?? "", value: f.value ?? null, hidden: f.type === HIDDEN });
 
@@ -175,6 +176,18 @@ export const noteEditPayload = (base: Record<string, unknown>, change: NoteChang
   name: change.name,
   notes: change.notes,
 });
+
+/**
+ * The item JSON `bw edit item` takes to replace one field's value: the item as
+ * read with only that value changed, the field's own type kept. Or why not.
+ */
+export const fieldEditPayload = (base: ItemWire, name: string, value: string): { readonly payload: Record<string, unknown> } | { readonly refused: string } => {
+  const fields = base.fields ?? [];
+  const named = fields.filter((f) => (f.name ?? "") === name);
+  if (named.length !== 1) return { refused: `${base.name} has ${named.length} fields named ${name}` };
+  if (named[0]!.type !== TEXT && named[0]!.type !== HIDDEN) return { refused: `field ${name} of ${base.name} is a checkbox or a linked field, which holds no text: change it in the web vault` };
+  return { payload: { ...base, fields: fields.map((f) => (f === named[0] ? { ...f, value } : f)) } };
+};
 
 /** The item JSON `bw create item` takes for a secure note. */
 export const notePayload = (draft: NoteDraft): Record<string, unknown> => ({

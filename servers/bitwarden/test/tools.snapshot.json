@@ -224,7 +224,7 @@
   {
     "name": "create_note",
     "title": "Create secure note",
-    "description": "Save a secret that is not a login as a new secure note: a service account's key file, an API token, a licence key. Each secret goes in a field of its own, hidden by default, typed (value) or read from a file (file), with no password length limit: up to what Bitwarden stores in a field. Nothing returns the secret: the result names each field with its length, and a file's SHA-256 and size (compare them with the source's). get_field hands a value out; get_login names the fields. Filed into the collection Agents unless `collection` names another. If a call fails without saying whether the note was saved, find_logins by its name before trying again.",
+    "description": "Save a secret that is not a login as a new secure note: a service account's key file, an API token, a licence key. When a secret already in a note was rotated, replace_note_field puts the new one there instead of leaving two notes. Each secret goes in a field of its own, hidden by default, typed (value) or read from a file (file), with no password length limit: up to what Bitwarden stores in a field. Nothing returns the secret: the result names each field with its length, and a file's SHA-256 and size (compare them with the source's). get_field hands a value out; get_login names the fields. Filed into the collection Agents unless `collection` names another. If a call fails without saying whether the note was saved, find_logins by its name before trying again.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -248,13 +248,12 @@
                 "description": "The field's name, which get_field asks for, e.g. 'service account key (JSON)'. Names in one note must differ."
               },
               "value": {
-                "description": "The value, typed exactly as you were given it. A secret that is already in a file goes as file instead, so it is never retyped.",
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 3695
+                "maxLength": 3695,
+                "description": "The value, typed exactly as you were given it. A secret that is already in a file goes as file instead, so it is never retyped."
               },
               "file": {
-                "description": "The value from a file, taken whole and exactly: every line, a final line ending included (a JSON key file, a PEM key, a token). UTF-8 text up to 3695 bytes. Delete the file once the note is saved. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/bitwarden-inbox and give its path, or have a script that read the file send content_base64 with its sha256.",
                 "type": "object",
                 "properties": {
                   "path": {
@@ -269,7 +268,8 @@
                     "description": "Hex SHA-256 of the source file, as sha256sum prints it. Required with content_base64, checked with path.",
                     "type": "string"
                   }
-                }
+                },
+                "description": "The value from a file, taken whole and exactly: every line, a final line ending included (a JSON key file, a PEM key, a token). UTF-8 text up to 3695 bytes. Delete the file once the note is saved. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/bitwarden-inbox and give its path, or have a script that read the file send content_base64 with its sha256."
               },
               "hidden": {
                 "default": true,
@@ -500,7 +500,7 @@
   {
     "name": "get_field",
     "title": "Get field",
-    "description": "One custom field's value, hidden ones included, from a login or a secure note: a secret that is not a password, such as a licence key or an API token, kept where a person put it. get_login names an item's fields. Use it only to type or pipe the value where it goes: never write it into a file, a commit, a message, a log or a reply.",
+    "description": "One custom field's value, hidden ones included, from a login or a secure note: a secret that is not a password, such as a licence key or an API token, kept where a person put it. get_login names an item's fields. Use it only to type or pipe the value where it goes: never write it into a file, a commit, a message, a log or a reply. With `previous`, the value a hidden field held before the current one, from the item's history (its last five replaced values): for when a rotated secret is refused where it is used.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -513,6 +513,11 @@
           "minLength": 1,
           "maxLength": 200,
           "description": "The field's name as get_login lists it (case does not matter)."
+        },
+        "previous": {
+          "default": false,
+          "description": "Return the hidden field's value before the current one instead.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -793,6 +798,124 @@
     }
   },
   {
+    "name": "replace_note_field",
+    "title": "Replace a secret in a secure note",
+    "description": "Put a new value in one field of a secure note that already exists: for a secret that was rotated (a new API token, a new key file), so the note people know keeps holding the one that works. The note's id, name, collection, notes and other fields stay as they are, and a hidden field stays hidden. The value is typed (value) or read from a file (file), by create_note's rules. Nothing returns it: after the edit the vault is synced and the note read back, and the answer gives the field's length and SHA-256 as Bitwarden holds them (compare the SHA-256 with the source's). The value it replaced in a hidden field stays in the item's history, where get_field with previous: true reads it; a plain text field's old value is not kept. For secure notes only: a login's password and 2FA key change with update_login. If a call fails with outcome_unknown, or without an answer, read the note (sync, then get_field) before trying again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The item id, from find_logins."
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The field's name as get_login lists it (case does not matter)."
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3695,
+          "description": "The value, typed exactly as you were given it. A secret that is already in a file goes as file instead, so it is never retyped."
+        },
+        "file": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "description": "A path: a file in /srv/bitwarden-inbox (copy it there with cp; a bare name is taken from /srv/bitwarden-inbox). Links are refused.",
+              "type": "string"
+            },
+            "content_base64": {
+              "description": "The bytes as standard base64, only as a script that read the file wrote them, never typed. Needs sha256.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "Hex SHA-256 of the source file, as sha256sum prints it. Required with content_base64, checked with path.",
+              "type": "string"
+            }
+          },
+          "description": "The value from a file, taken whole and exactly: every line, a final line ending included (a JSON key file, a PEM key, a token). UTF-8 text up to 3695 bytes. Delete the file once the note is saved. Never type or paste a file's base64 yourself: a retyped file can arrive changed. Copy the file into /srv/bitwarden-inbox and give its path, or have a script that read the file send content_base64 with its sha256."
+        }
+      },
+      "required": [
+        "id",
+        "field"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "The note's name, as it was"
+        },
+        "collections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "field": {
+          "type": "string"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The stored value's length in characters"
+        },
+        "sha256": {
+          "type": "string",
+          "description": "Hex SHA-256 of the value as Bitwarden holds it after a sync; a file's own when the value came from one"
+        },
+        "valueChanged": {
+          "type": "boolean",
+          "description": "false when the field already held this value"
+        },
+        "previousKept": {
+          "description": "Whether the replaced value is in the item's history, where get_field with previous: true reads it. Absent when there was nothing to keep",
+          "type": "boolean"
+        },
+        "revisionDate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "collections",
+        "field",
+        "hidden",
+        "length",
+        "sha256",
+        "valueChanged",
+        "revisionDate"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Replace a secret in a secure note",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
     "name": "sync",
     "title": "Sync",
     "description": "Pull the vault from Bitwarden now. Reads already sync every 30 seconds; this is for right after someone changed something in the web vault.",
@@ -845,7 +968,7 @@
   {
     "name": "update_login",
     "title": "Update login or secure note",
-    "description": "Change a login: only what is named changes. `rotate_password` generates a new password and stores it at once; change it on the site right after, with get_password, and if the site refuses, get_password with previous: true still has the old one. `url` becomes the first URL and the others stay. `append_notes` adds to the notes (recovery codes, answers) where `notes` replaces them. Set `totp_secret` when you turn on 2FA at a site, before confirming it there: the result carries the current code from the stored key. A different key already on the login is replaced only with `replace_totp`, and kept in a hidden field. A secure note takes `name`, `notes` and `append_notes` (to rename one, or mark it for clean-up) and keeps its custom fields exactly as they are; a login-only argument on a note is refused, naming it.",
+    "description": "Change a login: only what is named changes. `rotate_password` generates a new password and stores it at once; change it on the site right after, with get_password, and if the site refuses, get_password with previous: true still has the old one. `url` becomes the first URL and the others stay. `append_notes` adds to the notes (recovery codes, answers) where `notes` replaces them. Set `totp_secret` when you turn on 2FA at a site, before confirming it there: the result carries the current code from the stored key. A different key already on the login is replaced only with `replace_totp`, and kept in a hidden field. A secure note takes `name`, `notes` and `append_notes` (to rename one, or mark it for clean-up) and keeps its custom fields exactly as they are (replace_note_field changes one); a login-only argument on a note is refused, naming it.",
     "inputSchema": {
       "type": "object",
       "properties": {

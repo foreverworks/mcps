@@ -8,8 +8,8 @@ import { registerAll } from "./mcp/register.js";
 const INSTRUCTIONS =
   "A Bitwarden vault where an agent keeps its own logins, 2FA keys, secrets and passkeys. Before signing up anywhere, create_login " +
   "generates and stores the password, and get_password hands it out to type. A site's 2FA key goes in with update_login and its " +
-  "codes come out with totp; a secret that is not a login goes in with create_note, from its file, and out with get_field. Never " +
-  "copy a password or 2FA key into files, commits, messages or replies.";
+  "codes come out with totp; a secret that is not a login goes in with create_note, from its file, and out with get_field, and " +
+  "when it is rotated replace_note_field puts the new one in the same note. Never copy a password or 2FA key into files, commits, messages or replies.";
 
 /**
  * MCP server for a Bitwarden account an agent keeps its own logins in,

@@ -13,6 +13,7 @@
  * refused before anything is sent, with the reason, instead of failing in the
  * CLI after the caller has waited for it.
  */
+import type { Field, PreviousPassword } from "./schema.js";
 
 /** Bitwarden's limits on encrypted text, in characters (its API's request models). */
 export const FIELD_VALUE_LIMIT = 5000;
@@ -67,6 +68,40 @@ export const fieldTooLong = (name: string, text: string): string | undefined => 
   return bytes <= MAX_FIELD_BYTES
     ? undefined
     : `field ${name} is ${bytes} bytes; Bitwarden keeps at most ${MAX_FIELD_BYTES} in a custom field (${FIELD_VALUE_LIMIT} characters once encrypted)`;
+};
+
+/**
+ * How Bitwarden's clients keep a hidden field's value once another replaces
+ * it: an entry of the item's password history, "<field>: <value>", the last
+ * five replaced values of the whole item (cipher.service.ts,
+ * updateModelfromExistingCipher, read in the pinned CLI). A plain text field's
+ * old value is not kept.
+ */
+const historyEntry = (name: string, value: string): string => `${name}: ${value}`;
+
+/**
+ * Why the value a hidden field holds could not go into the history when it is
+ * replaced, or `undefined` when it can. Bitwarden's server holds an entry to
+ * the same limit as a field, and the entry is longer by the field's name.
+ */
+export const historyTooLong = (name: string, replaced: string): string | undefined => {
+  const bytes = utf8Length(historyEntry(name, replaced));
+  return bytes <= MAX_FIELD_BYTES
+    ? undefined
+    : `the value field ${name} holds now is too long for Bitwarden to keep in the item's history once replaced (${bytes} bytes with the field's name, at most ${MAX_FIELD_BYTES}), ` +
+        "and Bitwarden refuses such an edit: save the new value as a new note with create_note";
+};
+
+/** The value `field` held before its current one, newest first in `history`, or `undefined` when none is recorded. */
+export const previousValue = (
+  item: { readonly fields: readonly Field[]; readonly previousPasswords: readonly PreviousPassword[] },
+  field: string,
+): { readonly value: string; readonly until: string | null } | undefined => {
+  const prefix = historyEntry(field, "");
+  // A field named "key: old" has entries that start with "key: " too; they are that field's.
+  const longer = item.fields.map((f) => historyEntry(f.name, "")).filter((p) => p.length > prefix.length && p.startsWith(prefix));
+  const entry = item.previousPasswords.find((h) => h.password.startsWith(prefix) && !longer.some((p) => h.password.startsWith(p)));
+  return entry === undefined ? undefined : { value: entry.password.slice(prefix.length), until: entry.until };
 };
 
 /** Why `text` will not fit in a note's text, or `undefined` when it does. */

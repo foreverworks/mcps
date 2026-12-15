@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { VaultPort } from "../src/app/ports.js";
 import { buildDeps } from "../src/composition.js";
-import { asAppError, fail, unavailable } from "../src/domain/errors.js";
+import { asAppError, fail, outcomeUnknown, unavailable } from "../src/domain/errors.js";
 import { makePwnedRange } from "../src/infra/pwned.js";
 import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
@@ -217,13 +217,13 @@ const SERVICE_ACCOUNT_KEY = `${JSON.stringify(
   2,
 )}\n`;
 
-describe("create_note", () => {
-  const inboxWith = async (files: Record<string, string | Uint8Array>) => {
-    const dir = await mkdtemp(join(tmpdir(), "bitwarden-inbox-"));
-    for (const [name, content] of Object.entries(files)) await writeFile(join(dir, name), content);
-    return dir;
-  };
+const inboxWith = async (files: Record<string, string | Uint8Array>) => {
+  const dir = await mkdtemp(join(tmpdir(), "bitwarden-inbox-"));
+  for (const [name, content] of Object.entries(files)) await writeFile(join(dir, name), content);
+  return dir;
+};
 
+describe("create_note", () => {
   it("stores a key file whole in a hidden field, past the password limit, and returns its checksum, never its text", async () => {
     expect(SERVICE_ACCOUNT_KEY.length).toBeGreaterThan(2000);
     const dir = await inboxWith({ "sa.json": SERVICE_ACCOUNT_KEY });
@@ -300,6 +300,104 @@ describe("create_note", () => {
     const { call } = await connected(INBOX, truncating);
     const result = await call("create_note", { name: "x", fields: [{ name: "token", value: "0123456789abcdef" }] });
     expect(result.error).toMatchObject({ kind: "cli", message: expect.stringMatching(/note 0000.* was created, but .*field token/) });
+  });
+});
+
+describe("replace_note_field", () => {
+  const OLD = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE";
+  /** The note with a second, plain field and a history of its own, so what must stay is there to be lost. */
+  const rich = () => ({ ...note(), fields: [...note().fields, { name: "plan", value: "team", hidden: false }], previousPasswords: [{ password: "License: older", until: "2026-01-01T00:00:00.000Z" }] });
+
+  it("puts a typed value in the field named, in any case, and changes nothing else; the old value stays readable", async () => {
+    const { call, items, syncs } = await connected();
+    items.set(NOTE, rich());
+    const replaced = await call("replace_note_field", { id: NOTE, field: "license", value: "new-värde" });
+    expect(replaced).toEqual({
+      id: NOTE, name: "Editor licence", collections: ["Agents"], field: "License", hidden: true,
+      length: 9, sha256: sha256Of(Buffer.from("new-värde")), valueChanged: true, previousKept: true, revisionDate: "replaced",
+    });
+    expect(syncs).toEqual([true, true]);
+    const { fields, previousPasswords, revisionDate, ...rest } = items.get(NOTE)!;
+    expect(fields).toEqual([{ name: "License", value: "new-värde", hidden: true }, { name: "plan", value: "team", hidden: false }]);
+    expect(previousPasswords).toHaveLength(2);
+    expect(revisionDate).toBe("replaced");
+    expect(rich()).toMatchObject(rest);
+
+    expect(await call("get_field", { id: NOTE, field: "license" })).toMatchObject({ value: "new-värde" });
+    expect(await call("get_field", { id: NOTE, field: "license", previous: true })).toMatchObject({ field: "License", value: OLD, previous: true, replacedAt: "2026-10-07T00:00:00.000Z" });
+  });
+
+  it("takes a file whole, by path or as base64 with its checksum, and answers the file's own SHA-256", async () => {
+    const bytes = Buffer.from(SERVICE_ACCOUNT_KEY);
+    const { call, items } = await connected(await inboxWith({ "new.json": bytes }));
+    const byPath = await call("replace_note_field", { id: NOTE, field: "License", file: { path: "new.json" } });
+    expect(byPath).toMatchObject({ length: SERVICE_ACCOUNT_KEY.length, sha256: sha256Of(bytes), valueChanged: true });
+    expect(JSON.stringify(byPath)).not.toContain("PRIVATE KEY");
+    expect(items.get(NOTE)?.fields[0]?.value).toBe(SERVICE_ACCOUNT_KEY);
+    const token = Buffer.from("token\n");
+    expect(await call("replace_note_field", { id: NOTE, field: "License", file: { content_base64: token.toString("base64"), sha256: sha256Of(token) } })).toMatchObject({ length: 6, sha256: sha256Of(token) });
+    expect((await call("replace_note_field", { id: NOTE, field: "License", file: { content_base64: token.toString("base64"), sha256: sha256Of(bytes) } })).error.kind).toBe("checksum_mismatch");
+    expect(items.get(NOTE)?.fields[0]?.value).toBe("token\n");
+  });
+
+  it("stores the value the field already holds again, says so, and takes no place in the history", async () => {
+    const { call, items } = await connected();
+    const same = await call("replace_note_field", { id: NOTE, field: "License", value: OLD });
+    expect(same).toMatchObject({ sha256: sha256Of(Buffer.from(OLD)), valueChanged: false, revisionDate: "replaced" });
+    expect(same).not.toHaveProperty("previousKept");
+    expect(items.get(NOTE)?.previousPasswords).toEqual([]);
+  });
+
+  it("says that a plain text field's old value is not kept", async () => {
+    const { call, items } = await connected();
+    items.set(NOTE, rich());
+    expect(await call("replace_note_field", { id: NOTE, field: "plan", value: "solo" })).toMatchObject({ hidden: false, valueChanged: true, previousKept: false });
+    expect((await call("get_field", { id: NOTE, field: "plan", previous: true })).error).toMatchObject({ kind: "input", message: expect.stringContaining("no previous value") });
+  });
+
+  it("refuses a login, a wrong id, a field that is not there and a value it cannot take, and changes nothing", async () => {
+    const { call, items } = await connected(await inboxWith({ "big.txt": "x".repeat(3696) }));
+    const refused = async (args: Record<string, unknown>) => (await call("replace_note_field", { id: NOTE, field: "License", ...args })).error;
+    expect(await refused({ id: ID, field: "pin", value: "1" })).toMatchObject({ kind: "input", message: expect.stringContaining("update_login") });
+    expect(await refused({ id: "33333333-3333-4333-8333-333333333333", value: "1" })).toMatchObject({ kind: "not_found", remedy: expect.stringContaining("find_logins") });
+    expect(await refused({ field: "key", value: "1" })).toMatchObject({ kind: "input", message: expect.stringContaining("its fields: License") });
+    expect(await refused({})).toMatchObject({ kind: "input", message: expect.stringContaining("exactly one") });
+    expect(await refused({ value: "1", file: { path: "big.txt" } })).toMatchObject({ kind: "input", message: expect.stringContaining("exactly one") });
+    expect(await refused({ file: { path: "big.txt" } })).toMatchObject({ kind: "input", message: expect.stringContaining("at most 3695") });
+    expect(items.get(NOTE)).toEqual(note());
+    // The history keeps "License: <old>", which must fit as well, or Bitwarden refuses the edit.
+    const long = { ...note(), fields: [{ name: "License", value: "x".repeat(3690), hidden: true }] };
+    items.set(NOTE, long);
+    expect(await refused({ value: "1" })).toMatchObject({ kind: "input", message: expect.stringContaining("create_note") });
+    expect(items.get(NOTE)).toEqual(long);
+  });
+
+  it("says to read the note before trying again when the edit's outcome is not known", async () => {
+    const failing = (change: Partial<VaultPort>) => connected(INBOX, (v) => ({ ...v, ...change }));
+    const unknown = { kind: "outcome_unknown", remedy: expect.stringContaining("read the note before trying again") };
+    const timedOut = await failing({ replaceNoteField: async () => fail(outcomeUnknown("timed out after 90s")) });
+    expect((await timedOut.call("replace_note_field", { id: NOTE, field: "License", value: "secret-new" })).error).toMatchObject(unknown);
+
+    // The edit went out and the sync after it failed.
+    let synced = 0;
+    const offline = await failing({ sync: async () => (++synced > 1 ? fail(unavailable("no network")) : undefined) });
+    const unread = (await offline.call("replace_note_field", { id: NOTE, field: "License", value: "secret-new" })).error;
+    expect(unread).toMatchObject({ ...unknown, message: expect.stringContaining("reading the note back failed: no network") });
+
+    // Bitwarden answered yes and holds something else.
+    const ignored = await failing({ replaceNoteField: async () => undefined });
+    const differs = (await ignored.call("replace_note_field", { id: NOTE, field: "License", value: "secret-new" })).error;
+    expect(differs).toMatchObject({ ...unknown, message: expect.stringContaining("field License") });
+    // It stored the value and lost the rest of the note's text.
+    const lossy = await connected(INBOX, (v) => ({
+      ...v,
+      replaceNoteField: async (id, field, value) => {
+        await v.replaceNoteField(id, field, value);
+        await v.editNote(id, { name: "Editor licence", notes: null });
+      },
+    }));
+    expect((await lossy.call("replace_note_field", { id: NOTE, field: "License", value: "secret-new" })).error).toMatchObject({ ...unknown, message: expect.stringMatching(/in its notes$/) });
+    expect(JSON.stringify([unread, differs])).not.toMatch(/secret-new|AAAAA/);
   });
 });
 

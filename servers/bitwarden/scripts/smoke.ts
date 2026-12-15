@@ -10,8 +10,8 @@
  * reaches Bitwarden. `--write` also creates a login named "mcp smoke test",
  * rotates its password, checks the CLI kept the old one in the item's history
  * (get_password previous), appends to its notes and reads its TOTP code, then
- * creates a secure note "mcp smoke test note" with a typed hidden field and
- * reads it back with get_field; nothing here deletes, so remove both in the web
+ * creates a secure note "mcp smoke test note" with a typed hidden field, reads
+ * it back with get_field, replaces it and reads both values; nothing here deletes, so remove both in the web
  * vault afterwards. No secret is printed: only lengths and comparisons.
  */
 import { Client, StdioClientTransport } from "@foreverworks/mcp-kit";
@@ -65,6 +65,11 @@ const main = async (): Promise<void> => {
     show("\ncreate_note", { id: note.id, fields: note.fields, error: note.error });
     const field = await call("get_field", { id: note.id, field: "token" });
     console.log("get_field: the value stored is the one sent", field.value === secret, field.error ? JSON.stringify(field.error) : "");
+    const replaced = await call("replace_note_field", { id: note.id, field: "token", value: "smoke-second" });
+    show("replace_note_field", replaced);
+    const now = await call("get_field", { id: note.id, field: "token" });
+    const old = await call("get_field", { id: note.id, field: "token", previous: true });
+    console.log("get_field: holds the new value", now.value === "smoke-second", "and previous the old one", old.value === secret);
   }
   await client.close();
 };

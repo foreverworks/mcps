@@ -4,12 +4,12 @@ Give your AI assistant a [Bitwarden](https://bitwarden.com) account of its own
 to sign up and sign in with. It finds, creates and updates logins, generates
 passwords and hands one out only to type it, computes 2FA codes, keeps other
 secrets (an API token, a key file) in secure notes, moves items between an
-organization's collections, renames items (secure notes too), and checks passwords against Have I Been Pwned. It
+organization's collections, renames items (secure notes too), puts a rotated secret in the note that held the old one, and checks passwords against Have I Been Pwned. It
 is also a passkey authenticator: it registers passkeys and signs WebAuthn
 sign-ins with them, stored the way Bitwarden's own apps store passkeys, so
 either can use the other's. `create_login`, `update_login`, `create_note`,
-`move_item`, `create_passkey` and `import_passkeys` write; `delete_passkey`
-removes one passkey from its login, and nothing else deletes. Nothing exports
+`replace_note_field`, `move_item`, `create_passkey` and `import_passkeys` write; `delete_passkey`
+removes one passkey from its login, and no other tool deletes. Nothing exports
 or changes settings, and no tool is `money`.
 
 **You need** a Bitwarden account set aside for the agent, not your personal
@@ -29,6 +29,8 @@ your own passkeys belong on your own devices.
 - "Is the password of any of our Example Cloud logins in a known breach?"
 - "Store the key in example-key.json as a secure note called 'Example Cloud
   deploy key'."
+- "The Example Cloud deploy key was rotated: put the one in new-key.json in
+  its note, in place of the old one."
 - "Move the Example Shop login into the Shared collection."
 - "Put 'TO DELETE: ' in front of the name of the 'Example Cloud deploy key'
   note, and add a line saying why."
@@ -146,13 +148,14 @@ Only `delete_passkey` removes anything: one passkey, from a login that stays.
 | `find_logins` | read | Search logins and secure notes by words, or logins by site URL; ids and usernames, never secrets. |
 | `get_login` | read | One login or secure note without its password or authenticator key: notes included, hidden custom fields by name only. |
 | `get_password` | read | The password, for typing into the site; with `previous`, the one it replaced. |
-| `get_field` | read | One custom field's value, hidden ones included, from a login or a secure note: a licence key or a token, for typing or piping. |
+| `get_field` | read | One custom field's value, hidden ones included, from a login or a secure note: a licence key or a token, for typing or piping; with `previous`, the value a hidden field held before. |
 | `totp` | read | The current 2FA code and how many seconds it stays valid, computed here. |
 | `check_exposed` | read | Whether a login's password is in Have I Been Pwned's breach list, and how often; only five characters of its SHA-1 leave the server. |
 | `sync` | read | Pull the vault now. Every read already syncs first when the last sync is older than 30 seconds. |
 | `create_login` | write | A new login; the password is generated here (24 characters with symbols, by default) unless given, typed or from a file. |
-| `update_login` | write | Change what is named: `rotate_password` generates a new password, `append_notes` adds to the notes, `replace_totp` allows replacing a different key. A secure note takes a new `name`, `notes` or `append_notes` (its custom fields stay as they are) and refuses the login-only arguments. |
+| `update_login` | write | Change what is named: `rotate_password` generates a new password, `append_notes` adds to the notes, `replace_totp` allows replacing a different key. A secure note takes a new `name`, `notes` or `append_notes` (its custom fields stay as they are: `replace_note_field` changes one) and refuses the login-only arguments. |
 | `create_note` | write | A new secure note for secrets that are not a login, each in a hidden field, typed or read whole from a file; the result gives lengths and a file's SHA-256, never a value. |
+| `replace_note_field` | write | A new value for one field of an existing secure note, typed or from a file, the rest of the note as it was; the result gives the stored value's length and SHA-256, never the value. The value a hidden field held before stays readable (`get_field` with `previous`). |
 | `move_item` | write | Put a login or secure note in exactly one collection of its own organization, by name or id; the result gives its collections before and after. |
 
 ### Passkeys
@@ -199,6 +202,11 @@ account's own vault (the message says what to do instead).
 call past 90 seconds. Retry once; if it persists, run `health` and read the
 server's log. If `create_note` failed without saying whether the note was
 saved, look for it with `find_logins` before trying again.
+
+**`outcome_unknown`.** `replace_note_field` sent its edit, and what Bitwarden
+holds now is not certain: the CLI failed midway, or the note could not be read
+back as expected. Read the note before trying again: `sync`, then
+`get_field` says which value it holds, and with `previous: true` the one before.
 
 **`unavailable`.** Have I Been Pwned could not be read, and the vault was not
 changed. Retry in a minute; a deployment that limits its hosts must allow
@@ -265,6 +273,19 @@ over 10,000 once encrypted, which is 3,695 and 7,439 bytes of plain UTF-8
 fits; a longer value or a binary file is refused before anything is sent
 (encode it first, `base64 -w0`). The note's plain `notes` say what the secret
 is and where it is used, since `get_login` shows them to anyone.
+
+**Replacing a secret in a note.** `replace_note_field` syncs, changes one
+field's value in the note as Bitwarden holds it, syncs again and reads the note
+back, so the length and SHA-256 it answers are of the stored value, and a
+change anywhere else on the note is an error. Bitwarden's clients keep a hidden
+field's replaced value in the item's history, as they do a login's password
+(the last five of the item); the answer's `previousKept` says it is there, and
+`get_field` with `previous: true` reads it, should the new secret be refused
+where it is used. Two values are gone for good: the one a plain text field
+held, and the oldest of the history once a sixth is replaced. An entry holds
+the field's name and value together under the same 5,000 characters, so a field
+whose present value leaves no room for its name is not replaced: that is
+refused before anything is sent.
 
 **Nothing is lost by an edit.** A rotated password is stored at once, so it
 survives a session that ends before the site is updated, and the one it
@@ -351,8 +372,9 @@ so remove them in the web vault afterwards.
   no move from one organization to another. `move_item` refuses both and says
   what to do in the web vault instead.
 - **Logins and secure notes only**; cards and identities are not read. A
-  secure note can be renamed and its notes replaced or added to, but its
-  custom fields are never edited: a changed secret is a new note.
+  secure note can be renamed, its notes replaced or added to and the value of
+  one of its fields replaced; adding, renaming or removing a field, and a
+  login's custom fields, are for the web vault.
 - **Steam's authenticator codes** are not standard TOTP and are refused.
 - **Seconds, not milliseconds.** Every call waits for the CLI: the first after
   a start logs in, unlocks and syncs, and a tool that runs it several times

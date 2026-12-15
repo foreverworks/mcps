@@ -167,6 +167,34 @@ describe("editing an item", () => {
     expect(edited).toMatchObject({ kind: "note", name: "TO DELETE: Editor licence", notes: "cancelled", fields: [{ name: "License", hidden: true }, { name: "same" }, { name: "paid" }] });
   });
 
+  it("replaces one field's value, sending back the item as read with only that changed, and no checkbox or linked field", async () => {
+    const cli = fakeCli({ loggedIn: true, items: { [NOTE_ID]: stored.note, [LOGIN_ID]: stored.login } });
+    const vault = vaultOn(cli);
+    await vault.replaceNoteField(NOTE_ID, "License", "ZZZZZ");
+    const [license, ...others] = stored.note.fields;
+    const after = { ...stored.note, fields: [{ ...license, value: "ZZZZZ" }, ...others] };
+    expect(cli.edits).toEqual([after]);
+    for (const [id, field, says] of [[NOTE_ID, "paid", "checkbox"], [NOTE_ID, "same", "linked"], [NOTE_ID, "nope", "0 fields"], [LOGIN_ID, "License", "is a login"]] as const) {
+      expect(await outcome(vault.replaceNoteField(id, field, "x"))).toMatchObject({ error: { kind: "input", message: expect.stringContaining(says) } });
+    }
+    expect(cli.edits).toHaveLength(1);
+  });
+
+  it("keeps both changes when a rename and a replacement of one note arrive together", async () => {
+    const cli = fakeCli({ loggedIn: true, items: { [NOTE_ID]: stored.note } });
+    const vault = vaultOn(cli);
+    await Promise.all([vault.replaceNoteField(NOTE_ID, "License", "ZZZZZ"), vault.editNote(NOTE_ID, { name: "Renamed", notes: null })]);
+    expect(await vault.getLogin(NOTE_ID)).toMatchObject({ name: "Renamed", fields: [{ name: "License", value: "ZZZZZ" }, {}, {}] });
+  });
+
+  it("answers outcome_unknown when the CLI fails on the edit itself, without the value", async () => {
+    const cli = fakeCli({ loggedIn: true, items: { [NOTE_ID]: stored.note } });
+    const run: RunBw = async (args, options) => (args[0] === "edit" ? { code: -1, stdout: "", stderr: "timed out after 90s" } : cli.run(args, options));
+    const result = await outcome(vaultOn({ ...cli, run }).replaceNoteField(NOTE_ID, "License", "ZZZZZ"));
+    expect(result).toMatchObject({ error: { kind: "outcome_unknown", message: expect.stringContaining("timed out after 90s") } });
+    expect(JSON.stringify(result)).not.toContain("ZZZZZ");
+  });
+
   it("keeps a login's edit for logins and a note's for notes", async () => {
     const cli = fakeCli({ loggedIn: true, items: { [NOTE_ID]: stored.note, [LOGIN_ID]: stored.login } });
     const vault = vaultOn(cli);

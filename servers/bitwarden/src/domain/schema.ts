@@ -13,7 +13,7 @@ export type Field = { readonly name: string; readonly value: string | null; read
  * A login, or a secure note: a note is read the way a login is (its notes and
  * custom fields, where a person may keep a licence key or a token), but it has
  * no password, authenticator key or URLs. This server creates notes, and
- * changes a note's name and notes (never its fields).
+ * changes a note's name, its notes and the value of one of its fields.
  */
 export type ItemKind = "login" | "note";
 
@@ -32,7 +32,10 @@ export type Login = {
   readonly fields: readonly Field[];
   readonly revisionDate: string;
   readonly passwordRevisionDate: string | null;
-  /** The passwords this login had before, newest first, as Bitwarden keeps them (its last five). */
+  /**
+   * The passwords this login had before, newest first, as Bitwarden keeps them (its last five). A hidden
+   * field's replaced value is in the same list, as "<field>: <value>" (domain/note.ts, previousValue).
+   */
   readonly previousPasswords: readonly PreviousPassword[];
   /** The login's passkeys (Bitwarden's apps keep one per login). */
   readonly passkeys: readonly Passkey[];

@@ -16,6 +16,8 @@ export type AppError =
   /** The CLI ran and said no: a network failure, a refused edit, a timeout. */
   | { readonly kind: "cli"; readonly message: string }
   | { readonly kind: "not_found"; readonly message: string }
+  /** An edit was sent and what became of it is not certain: the item may hold the old value or the new one. */
+  | { readonly kind: "outcome_unknown"; readonly message: string }
   /** The caller's arguments cannot become a request. Nothing was sent. */
   | { readonly kind: "input"; readonly message: string }
   /** Have I Been Pwned's range API could not be read; the vault was not changed. */
@@ -33,6 +35,7 @@ export const configError = (message: string): AppError => ({ kind: "config", mes
 export const authError = (message: string): AppError => ({ kind: "auth", message });
 export const cliError = (message: string): AppError => ({ kind: "cli", message });
 export const notFound = (message: string): AppError => ({ kind: "not_found", message });
+export const outcomeUnknown = (message: string): AppError => ({ kind: "outcome_unknown", message });
 export const inputError = (message: string): AppError => ({ kind: "input", message });
 export const unavailable = (message: string): AppError => ({ kind: "unavailable", message });
 export const noCredential = (message: string): AppError => ({ kind: "no_credential", message });
@@ -53,6 +56,8 @@ export const remedyFor = (error: AppError): string => {
       return "retry once; if it persists, run the health tool and read the server's log";
     case "not_found":
       return "find_logins lists what exists; ids come from there";
+    case "outcome_unknown":
+      return "read the note before trying again: sync, then get_field says which value it holds now (with previous: true, the one before), and only a note that still holds the old one needs the call again";
     case "input":
       return "fix the arguments and call again";
     case "unavailable":

@@ -183,6 +183,26 @@ const main = async (): Promise<void> => {
   assert.ok((await verifyGet(forumSigned, forumGet, (await verifyCreate(forumMade, forumReg, false)).registrationInfo!.credential, false)).verified);
   ok("update_login (`bw edit item`) kept the passkey, and it still signs");
 
+  // A rotated secret in a note that exists, read back by the other client as Bitwarden's apps would.
+  const firstKey = `first-${"f".repeat(40)}`;
+  const key = await call("create_note", { name: "Deploy key", notes: "for example-app", fields: [{ name: "key", value: firstKey }, { name: "project", value: "example", hidden: false }] });
+  const noteBefore = await reader.item(key.id);
+  const newKey = Buffer.from(`second-${"k".repeat(2000)}\n`);
+  const replaced = await call("replace_note_field", { id: key.id, field: "key", file: { content_base64: newKey.toString("base64"), sha256: sha256Of(newKey) } });
+  assert.equal(replaced.error, undefined, JSON.stringify(replaced.error));
+  assert.deepEqual([replaced.sha256, replaced.valueChanged, replaced.previousKept], [sha256Of(newKey), true, true]);
+  const noteAfter = await reader.item(key.id);
+  const steady = (item: Record<string, unknown>) => ({ ...item, fields: (item["fields"] as unknown[]).slice(1), passwordHistory: null, revisionDate: null });
+  assert.deepEqual(steady(noteAfter), steady(noteBefore));
+  assert.equal((noteAfter["fields"] as { value: string }[])[0]!.value, newKey.toString());
+  ok("replace_note_field: the new value in the same note, everything else as it was, as another client reads it");
+  assert.equal((await call("get_field", { id: key.id, field: "key", previous: true })).value, firstKey);
+  const same = await call("replace_note_field", { id: key.id, field: "key", value: newKey.toString() });
+  assert.deepEqual([same.sha256, same.valueChanged], [sha256Of(newKey), false]);
+  assert.notEqual(same.revisionDate, replaced.revisionDate);
+  assert.equal((await call("get_field", { id: key.id, field: "key", previous: true })).value, firstKey);
+  ok("the pinned CLI keeps the replaced value in the item's history (get_field previous), and storing the same value again leaves it there");
+
   // Two passkeys for one site: a discoverable sign-in asks which.
   const second = await call("create_passkey", { rp_id: RP, user: user("other@example.com"), client_data_hash: clientData("webauthn.create", ORIGIN).hash });
   const several = await call("assert_passkey", { rp_id: RP, client_data_hash: clientData("webauthn.get", ORIGIN).hash });
