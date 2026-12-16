@@ -1,0 +1,39 @@
+{
+  "name": "foreverworks-atlassian",
+  "version": "0.1.0",
+  "description": "Read Jira and Confluence from clients that cannot sign in to Atlassian; writing is opt in.",
+  "author": {
+    "name": "Forever Works"
+  },
+  "homepage": "https://foreverworks.github.io/mcps/servers/atlassian/",
+  "repository": "https://github.com/foreverworks/mcps",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "atlassian",
+    "jira",
+    "confluence",
+    "rovo",
+    "oauth"
+  ],
+  "logo": "assets/icon.png",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "ATLASSIAN_ACCESS": {
+        "type": "string",
+        "title": "Access",
+        "description": "read (the default) only reads Jira and Confluence; write also creates and changes issues, pages and comments.",
+        "default": ""
+      },
+      "ATLASSIAN_REDIRECT_URI": {
+        "type": "string",
+        "title": "Redirect address",
+        "description": "Where the browser lands after you sign in to Atlassian; it need not be reachable. Defaults to a loopback address.",
+        "default": ""
+      }
+    }
+  }
+}

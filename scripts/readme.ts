@@ -13,7 +13,7 @@ export const toolRows = (readme: string): readonly Row[] =>
     if (!line.startsWith("|")) return [];
     const cells = line.split("|").slice(1, -1).map((c) => c.trim());
     const access = cells.map((c) => c.replace(/\*/g, "").trim()).find((c) => ACCESS.has(c));
-    const tools = [...(cells[0] ?? "").matchAll(/`([a-z][a-z0-9_]*)`/g)].map((m) => m[1] as string);
+    const tools = [...(cells[0] ?? "").matchAll(/`([a-zA-Z][a-zA-Z0-9_]*)`/g)].map((m) => m[1] as string);
     return access !== undefined && tools.length > 0 ? [{ tools, access, line: i + 1 }] : [];
   });
 

@@ -43,6 +43,7 @@ Servers for services people use anywhere. We built each one because the servers 
 | Server | What it does |
 |---|---|
 | [<img src="servers/app-stores/icons/icon.svg" width="20" height="20" alt=""> App Store and Google Play](servers/app-stores)<br><sub>Beta<br>7 tools, read and write</sub> | Read and answer App Store and Google Play reviews, and see TestFlight feedback and crash logs. |
+| [<img src="servers/atlassian/icons/icon.svg" width="20" height="20" alt=""> Atlassian (Jira and Confluence)](servers/atlassian)<br><sub>Beta<br>14 tools, read and write</sub> | Read Jira and Confluence from clients that cannot sign in to Atlassian; writing is opt in. |
 | [<img src="servers/bitwarden/icons/icon.svg" width="20" height="20" alt=""> Bitwarden](servers/bitwarden)<br><sub>Stable<br>18 tools, read and write</sub> | Give your assistant its own Bitwarden vault for logins, passwords, 2FA codes and passkeys. |
 | [<img src="servers/eas/icons/icon.svg" width="20" height="20" alt=""> Expo Application Services](servers/eas)<br><sub>Beta<br>23 tools, including **money**</sub> | Find out why an Expo build, workflow run or store submission failed, and roll out updates. |
 | [<img src="servers/ecb/icons/icon.svg" width="20" height="20" alt=""> ECB exchange rates](servers/ecb)<br><sub>Beta<br>4 tools, read-only</sub> | Look up the European Central Bank's euro rate for any day, and convert between any two currencies. |

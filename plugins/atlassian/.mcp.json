@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "atlassian": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@foreverworks/mcp-atlassian@0.1.0"
+      ],
+      "env": {
+        "ATLASSIAN_ACCESS": "${user_config.atlassian_access}",
+        "ATLASSIAN_REDIRECT_URI": "${user_config.atlassian_redirect_uri}"
+      }
+    }
+  }
+}

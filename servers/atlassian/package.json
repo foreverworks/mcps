@@ -1,0 +1,72 @@
+{
+  "name": "@foreverworks/mcp-atlassian",
+  "version": "0.1.0",
+  "description": "MCP server that bridges Atlassian's own hosted MCP server: one OAuth grant held on the server, your Jira and Confluence served to clients that cannot sign in to Atlassian themselves, read-only by default",
+  "mcpName": "com.foreverworks/atlassian",
+  "mcp": {
+    "title": "Atlassian (Jira and Confluence)",
+    "audience": "general",
+    "maturity": "beta",
+    "tagline": "Read Jira and Confluence from clients that cannot sign in to Atlassian; writing is opt in.",
+    "inputs": {
+      "ATLASSIAN_ACCESS": {
+        "title": "Access",
+        "type": "text",
+        "required": false,
+        "description": "read (the default) only reads Jira and Confluence; write also creates and changes issues, pages and comments."
+      },
+      "ATLASSIAN_REDIRECT_URI": {
+        "title": "Redirect address",
+        "type": "text",
+        "required": false,
+        "description": "Where the browser lands after you sign in to Atlassian; it need not be reachable. Defaults to a loopback address."
+      }
+    }
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "atlassian",
+    "jira",
+    "confluence",
+    "rovo",
+    "oauth"
+  ],
+  "license": "MIT",
+  "author": "Forever Works",
+  "homepage": "https://foreverworks.github.io/mcps/servers/atlassian/",
+  "bugs": "https://github.com/foreverworks/mcps/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foreverworks/mcps.git",
+    "directory": "servers/atlassian"
+  },
+  "type": "module",
+  "bin": {
+    "mcp-atlassian": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "icons",
+    "!dist/**/*.map",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "prebuild": "node ../../scripts/clean-dist.mjs",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "dependencies": {
+    "@foreverworks/mcp-kit": "^0.4.0",
+    "zod": "^4.6.7"
+  }
+}

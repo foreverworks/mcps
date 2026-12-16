@@ -21,6 +21,10 @@
       "source": "app-stores"
     },
     {
+      "name": "foreverworks-atlassian",
+      "source": "atlassian"
+    },
+    {
       "name": "foreverworks-bitwarden",
       "source": "bitwarden"
     },

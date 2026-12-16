@@ -28,6 +28,13 @@
       "version": "0.2.0"
     },
     {
+      "name": "foreverworks-atlassian",
+      "displayName": "Atlassian (Jira and Confluence)",
+      "source": "./plugins/atlassian",
+      "description": "Read Jira and Confluence from clients that cannot sign in to Atlassian; writing is opt in.",
+      "version": "0.1.0"
+    },
+    {
       "name": "foreverworks-bitwarden",
       "displayName": "Bitwarden",
       "source": "./plugins/bitwarden",
