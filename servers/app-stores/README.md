@@ -7,7 +7,8 @@ crashes with their logs. It works through
 [Google Play Developer API](https://developers.google.com/android-publisher).
 Two tools write: `reply_app_store_review` and `reply_play_review` publish a
 reply in the developer's name, visible to everyone, so send only text you have
-approved. Nothing here moves money.
+approved; where the deployment sets `MCP_CONFIRM`, a person also confirms each
+reply. Nothing here moves money.
 
 **You need** credentials for each store you use, and one store is enough: for
 the App Store, an App Store Connect API key (its `.p8` file, key id and issuer
@@ -143,7 +144,7 @@ server's outbox); **write** publishes a reply under a review.
 | `list_play_reviews` | read | A package's Play reviews from the last 7 days (Google's limit) with your reply, optionally translated. |
 | `list_testflight_feedback` | read | Screenshot and crash feedback testers sent from TestFlight, with the device, OS and build. |
 | `get_testflight_crash_log` | read | One crash feedback's log, saved whole to the outbox, with why the app died: the exception, the crashed thread's frames and the Last Exception Backtrace. `from` and `count` page through the rest. |
-| `reply_app_store_review` / `reply_play_review` | write | Publish your reply under a review. Refuses to replace an existing reply unless asked; the same text twice is sent once. |
+| `reply_app_store_review` / `reply_play_review` | write | Publish your reply under a review. Refuses to replace an existing reply unless asked; the same text twice is sent once. Confirmed by a person where `MCP_CONFIRM` asks. |
 
 ## Troubleshooting
 

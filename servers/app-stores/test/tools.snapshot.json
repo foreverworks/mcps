@@ -229,7 +229,7 @@
   {
     "name": "reply_app_store_review",
     "title": "Reply to an App Store review",
-    "description": "Publish a reply under an App Store review, in the developer's name and visible to everyone once Apple publishes it: send only text the user approved for this review. A review that already has a different reply is refused unless replace is true; the same text again sends nothing.",
+    "description": "Publish a reply under an App Store review, in the developer's name and visible to everyone once Apple publishes it: send only text the user approved for this review. A review that already has a different reply is refused unless replace is true; the same text again sends nothing. Acts outside the computer: the client asks the user to approve each call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -266,13 +266,14 @@
       "openWorldHint": true
     },
     "_meta": {
-      "foreverworks.com/access": "write"
+      "foreverworks.com/access": "write",
+      "anthropic/requiresUserInteraction": true
     }
   },
   {
     "name": "reply_play_review",
     "title": "Reply to a Google Play review",
-    "description": "Publish a reply under a Google Play review, in the developer's name and visible to everyone: send only text the user approved for this review. A review that already has a different reply is refused unless replace is true; the same text again sends nothing.",
+    "description": "Publish a reply under a Google Play review, in the developer's name and visible to everyone: send only text the user approved for this review. A review that already has a different reply is refused unless replace is true; the same text again sends nothing. Acts outside the computer: the client asks the user to approve each call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -315,7 +316,8 @@
       "openWorldHint": true
     },
     "_meta": {
-      "foreverworks.com/access": "write"
+      "foreverworks.com/access": "write",
+      "anthropic/requiresUserInteraction": true
     }
   }
 ]

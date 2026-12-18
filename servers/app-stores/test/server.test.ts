@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { checkPolicy, idempotentWrites } from "@foreverworks/mcp-kit";
+import { checkPolicy, idempotentWrites, needsPerson } from "@foreverworks/mcp-kit";
 import { describe, expect, it } from "vitest";
 
 import { buildDeps } from "../src/composition.js";
@@ -24,6 +24,19 @@ describe("the app-stores server", () => {
     expect(() => checkPolicy("app-stores", (s) => registerAll(s, buildDeps({})), POLICY)).not.toThrow();
     expect(idempotentWrites(POLICY)).toEqual(["reply_app_store_review", "reply_play_review"]);
     expect(Object.values(POLICY).some((p) => p.access === "money")).toBe(false);
+  });
+
+  it("has a person confirm each public reply, naming the store, the review and the start of the text", () => {
+    const long = "word ".repeat(60);
+    for (const [name, store] of [["reply_app_store_review", "App Store"], ["reply_play_review", "Google Play"]] as const) {
+      const rule = POLICY[name];
+      if (rule === undefined || !needsPerson(rule)) throw new Error(`${name} is not confirmed`);
+      expect(rule.access).toBe("write");
+      expect(rule.summary({ review: "r1", text: "Thanks,\nwe fixed it." })).toBe(`publish a public reply to ${store} review r1: "Thanks, we fixed it."`);
+      const line = rule.summary({ review: "r1", text: long });
+      expect(line.length).toBeLessThanOrEqual(300);
+      expect(line).toContain("…");
+    }
   });
 
   it("is healthy without credentials, saying each store is not configured", async () => {
