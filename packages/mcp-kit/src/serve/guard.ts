@@ -8,7 +8,7 @@ import { inCall, type LinkForPerson, type Progress, progressSender } from "../ca
 import { failGuard } from "../guardErrors.js";
 import { asFailure, failure, outcomeOf } from "../envelope.js";
 import { type HandedBack, watchHandedBack } from "../handedBack.js";
-import { type Access, type ConfirmedRule, isIdempotent, needsPerson, type ToolArgs, type ToolPolicy, type ToolRule } from "../policy.js";
+import { type Access, type ConfirmedRule, isIdempotent, needsPerson, needsPersonFor, type ToolArgs, type ToolPolicy, type ToolRule } from "../policy.js";
 import { ceilingRefusing, DEFAULT_SETTINGS, type GuardSettings, within } from "./confirm.js";
 import { askApproval } from "./approvals.js";
 import { answering, answerTo, canOpenLink, canShowForm, clientCapabilities, digestOf, stateFor } from "./asking.js";
@@ -163,15 +163,17 @@ const noteFor = (rule: ToolRule, settings: GuardSettings): string => {
   if (!within(rule.access, settings.maxAccess)) return ` Disabled on this server, which runs ${settings.maxAccess} tools at most.`;
   if (!needsPerson(rule)) return "";
   const what = rule.access === "money" ? "Moves money or makes a legal document" : "Acts outside the computer";
+  // A conditional tool names its condition; one without a text still says that only some calls ask.
+  const each = rule.confirmWhen === undefined ? "each call" : rule.confirmWhenText === undefined ? "each call that needs it" : `each call ${rule.confirmWhenText}`;
   switch (settings.confirm) {
     case "elicit":
-      return ` ${what}: the server asks the user to confirm each call before it runs.`;
+      return ` ${what}: the server asks the user to confirm ${each} before it runs.`;
     case "approvals":
-      return ` ${what}: the server asks a person to approve each call on their own device, and waits for the answer before it runs.`;
+      return ` ${what}: the server asks a person to approve ${each} on their own device, and waits for the answer before it runs.`;
     case "client":
-      return ` ${what}: the client asks the user to approve each call.`;
+      return ` ${what}: the client asks the user to approve ${each}.`;
     case "none":
-      return ` ${what}: confirm with the user before each call.`;
+      return ` ${what}: confirm with the user before ${each}.`;
   }
 };
 
@@ -492,7 +494,10 @@ const wrapCallback = (
       }
       const answered = await answering(ctx, name, client);
       if (answered?.kind === "link") return linkAnswered(asking, answered);
-      return needsPerson(rule) ? runConfirmed(asking, rule, options, cb, hadSchema, args, answered) : { result: await run(cb, hadSchema, args, ctx) };
+      // A rule with `confirmWhen` asks only when its predicate says so (a throw asks), on the raw arguments.
+      return needsPerson(rule) && (await needsPersonFor(rule, args))
+        ? runConfirmed(asking, rule, options, cb, hadSchema, args, answered)
+        : { result: await run(cb, hadSchema, args, ctx) };
     }))
       .then((ran) => (offered.link === undefined || ran.asked !== undefined ? ran : linkOffered(asking, offered.link, ran)))
       .then((ran): Ran => (output === undefined || ran.asked !== undefined ? ran : { ...ran, result: structured(name, output, ran.result) }))

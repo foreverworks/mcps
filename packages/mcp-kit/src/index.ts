@@ -113,7 +113,7 @@ export {
 } from "./serve/files.js";
 export { folderInside, openInside as openFileInside, removeFolders, type Folder, type Opened } from "./serve/filesServe.js";
 export { sha256OfHandle, storeStream, type Stored, type StoreOptions } from "./fileStream.js";
-export { idempotentWrites, isIdempotent, mergePolicies, needsPerson, summaryFrom, unclassified, type Access, type Confirmation, type ConfirmedRule, type ToolArgs, type ToolPolicy, type ToolRule } from "./policy.js";
+export { idempotentWrites, isIdempotent, mergePolicies, needsPerson, needsPersonFor, summaryFrom, unclassified, type Access, type Confirmation, type ConfirmedRule, type ToolArgs, type ToolPolicy, type ToolRule } from "./policy.js";
 export { ALL_TOOLSETS, toolsetPolicy, toolsetsFrom, type Toolsets } from "./toolsets.js";
 export { ACCESS_META, annotationsFor, auditText, callerIdentity, guard, registeredNames, REQUIRES_USER_META, requestContext, type AuditLine, type GuardOptions, type ServerVocabulary } from "./serve/guard.js";
 export {

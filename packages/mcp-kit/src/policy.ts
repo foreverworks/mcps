@@ -16,7 +16,15 @@
  *   server provides here (MCP_CONFIRM, serve/confirm.ts).
  *
  * A `write` may also be marked `confirm`: the same confirmation, for an effect
- * a person must see coming although nothing is paid or signed.
+ * a person must see coming although nothing is paid or signed. A confirmed
+ * write may add `confirmWhen`, a predicate on the call's arguments: the call
+ * then needs a person only when it returns true, and runs as a plain write
+ * when it returns false (a mail sent versus a mail saved as a draft). A
+ * predicate that throws or rejects counts as true: when in doubt, ask. It is
+ * evaluated on the raw arguments, after the ceiling check and before anyone is
+ * asked; `confirmWhenText` (a short phrase such as "with send set") completes
+ * the sentence in the tool's description, "... each call <text>". Money
+ * never carries it: every money call is confirmed.
  */
 
 export type Access = "read" | "write" | "money";
@@ -52,6 +60,17 @@ export type Confirmation = {
  */
 type MaybeIdempotent = { readonly idempotent?: true };
 
+/**
+ * A confirmed write that needs a person only for some calls. `confirmWhen`
+ * gets the call's raw arguments (after the ceiling check): true asks, false
+ * runs it as a plain write, and a throw or a rejection asks. `confirmWhenText`
+ * says when, for the tool's description.
+ */
+type ConfirmedWhen = {
+  readonly confirmWhen?: (args: ToolArgs) => boolean | Promise<boolean>;
+  readonly confirmWhenText?: string;
+};
+
 export type ToolRule =
   | { readonly access: "read"; readonly confirm?: undefined; readonly idempotent?: undefined }
   | ({ readonly access: "write"; readonly confirm?: undefined } & MaybeIdempotent)
@@ -61,14 +80,35 @@ export type ToolRule =
    * over whatever lies on its glass). Confirmed exactly like money
    * (MCP_CONFIRM), and still a write for the ceiling.
    */
-  | ({ readonly access: "write"; readonly confirm: true } & MaybeIdempotent & Confirmation)
-  /** Never idempotent here: a money call is not one a client may repeat on its own. */
-  | ({ readonly access: "money"; readonly idempotent?: undefined } & Confirmation);
+  | ({ readonly access: "write"; readonly confirm: true } & MaybeIdempotent & Confirmation & ConfirmedWhen)
+  /** Never idempotent here: a money call is not one a client may repeat on its own, nor one a predicate may let through unasked. */
+  | ({
+      readonly access: "money";
+      readonly idempotent?: undefined;
+      readonly confirmWhen?: undefined;
+      readonly confirmWhenText?: undefined;
+    } & Confirmation);
 
 /** A rule whose every call needs a person's yes: money, or a write marked `confirm`. */
 export type ConfirmedRule = Extract<ToolRule, Confirmation>;
 
+/** Whether the tool MAY need a person: its annotations, description and client mark follow this. A call's own answer is `needsPersonFor`. */
 export const needsPerson = (rule: ToolRule): rule is ConfirmedRule => rule.access === "money" || rule.confirm === true;
+
+/**
+ * Whether THIS call needs a person: a confirmed rule without `confirmWhen`
+ * always does; with it, only when the predicate says true. A predicate that
+ * throws or rejects counts as true.
+ */
+export const needsPersonFor = async (rule: ToolRule, args: ToolArgs): Promise<boolean> => {
+  if (!needsPerson(rule)) return false;
+  if (rule.confirmWhen === undefined) return true;
+  try {
+    return (await rule.confirmWhen(args)) !== false;
+  } catch {
+    return true;
+  }
+};
 
 export type ToolPolicy = Readonly<Record<string, ToolRule>>;
 

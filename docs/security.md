@@ -112,6 +112,15 @@ the computer, so a person approves each call (the printer server's `print` and
 `scan` put paper through a printer or light up a scanner in someone's home).
 Such a tool stays a write for the ceiling and is confirmed exactly like money.
 
+A confirmed write may add `confirmWhen(args)` to its policy line: the call is
+asked only when the predicate returns true for its arguments, and runs as a
+plain write when it returns false (a mail with `send` set is asked, the same
+mail saved as a draft is not). The predicate runs on the raw arguments after the
+ceiling check; one that throws or rejects counts as true, so a failure asks. The
+tool still carries the client's confirmation mark and its description says when
+the server asks (`confirmWhenText`). A `money` rule cannot carry it: every money
+call is confirmed.
+
 - **`client`.** The client asks. Each such tool carries
   `_meta["anthropic/requiresUserInteraction"]: true`, so Claude Code prompts
   on every call, in every permission mode and whatever its allow rules say,

@@ -125,7 +125,11 @@ and the guard in more depth.
    legal or fiscal document is made or unmade). The server will not start with a
    tool missing from its policy. A `write` that acts outside the computer (paper
    through a printer, a scanner's lamp) is marked `confirm: true` with a
-   `summary`, and is confirmed like money. A `write` that sets a state rather
+   `summary`, and is confirmed like money. A confirmed `write` that needs a
+   person only for some calls (a mail that is sent, not one saved as a draft)
+   adds `confirmWhen(args)`, which asks for the calls it returns true for, and
+   `confirmWhenText`, a phrase for the tool's description; a predicate that
+   throws asks, and a `money` tool never has one. A `write` that sets a state rather
    than adding one (a label on, a message in the trash) may be marked
    `idempotent: true`, which tells clients they may repeat it; add a test that
    calls it twice and finds no second effect (`idempotentWrites(POLICY)` lists

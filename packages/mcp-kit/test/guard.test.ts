@@ -13,7 +13,7 @@ import { pause, reportProgress } from "../src/call.js";
 import { makeHandled } from "../src/envelope.js";
 import { makeErrorKit } from "../src/errors.js";
 import { readInputFile } from "../src/inputFile.js";
-import { idempotentWrites, type ToolPolicy } from "../src/policy.js";
+import { idempotentWrites, needsPerson, needsPersonFor, type ToolPolicy } from "../src/policy.js";
 import { type GuardSettings, guardSettingsFrom } from "../src/serve/confirm.js";
 import { ACCESS_META, guard, registeredNames, REQUIRES_USER_META } from "../src/serve/guard.js";
 import { checkPolicy } from "../src/serve.js";
@@ -294,6 +294,92 @@ describe("guard, a write a person approves (confirm: true)", () => {
     expect((await none.tool())?._meta).toEqual({ [ACCESS_META]: "write" });
     expect((await none.tool())?.description).toBe("prints. Acts outside the computer: confirm with the user before each call.");
     expect(printed).toEqual([]);
+  });
+});
+
+describe("guard, a write that asks only when confirmWhen says so", () => {
+  const sent: string[] = [];
+  const conditional: ToolPolicy = {
+    mail_it: {
+      access: "write",
+      confirm: true,
+      summary: (args) => `send "${String(args["subject"])}"`,
+      confirmWhen: (args) => {
+        if (args["send"] === "boom") throw new Error("predicate failed");
+        if (args["send"] === "reject") return Promise.reject(new Error("predicate rejected"));
+        return args["send"] === true;
+      },
+      confirmWhenText: "that sends",
+    },
+  };
+  const connect = async (settings: GuardSettings) => {
+    const server = new McpServer({ name: "t", version: "0" });
+    guard(server, { service: "svc", policy: conditional, settings, log: () => {} }).registerTool(
+      "mail_it",
+      { description: "mails.", inputSchema: { subject: z.string(), send: z.union([z.boolean(), z.string()]).default(false) } },
+      handled(async ({ subject }: { subject: string }) => {
+        sent.push(subject);
+        return { done: subject };
+      }),
+    );
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a as Transport);
+    const client = new Client({ name: "c", version: "0" }, { capabilities: { elicitation: {} } });
+    const prompts: string[] = [];
+    client.setRequestHandler("elicitation/create", async (request) => {
+      prompts.push(request.params.message);
+      return { action: "accept", content: { confirm: true } };
+    });
+    await client.connect(b as Transport);
+    return { client, prompts };
+  };
+  beforeEach(() => {
+    sent.length = 0;
+  });
+
+  it("asks when the predicate is true and runs unasked when it is false", async () => {
+    const { client, prompts } = await connect({ maxAccess: "write", confirm: "elicit" });
+    expect(parse(await client.callTool({ name: "mail_it", arguments: { subject: "draft only" } }))).toEqual({ done: "draft only" });
+    expect(prompts).toEqual([]);
+    expect(parse(await client.callTool({ name: "mail_it", arguments: { subject: "real", send: true } }))).toEqual({ done: "real" });
+    expect(prompts).toEqual(['Confirm? svc: send "real"']);
+    expect(sent).toEqual(["draft only", "real"]);
+  });
+
+  it("asks when the predicate throws or rejects", async () => {
+    const { client, prompts } = await connect({ maxAccess: "write", confirm: "elicit" });
+    expect(parse(await client.callTool({ name: "mail_it", arguments: { subject: "thrown", send: "boom" } }))).toEqual({ done: "thrown" });
+    expect(parse(await client.callTool({ name: "mail_it", arguments: { subject: "rejected", send: "reject" } }))).toEqual({ done: "rejected" });
+    expect(prompts).toEqual(['Confirm? svc: send "thrown"', 'Confirm? svc: send "rejected"']);
+  });
+
+  it("still marks the tool for the client and says when the server asks", async () => {
+    const client = await connect({ maxAccess: "write", confirm: "client" });
+    const listed = (await client.client.listTools()).tools.find((t) => t.name === "mail_it");
+    expect(listed?._meta).toEqual({ [ACCESS_META]: "write", [REQUIRES_USER_META]: true });
+    expect(listed?.description).toBe("mails. Acts outside the computer: the client asks the user to approve each call that sends.");
+    const elicit = await connect({ maxAccess: "write", confirm: "elicit" });
+    expect((await elicit.client.listTools()).tools.find((t) => t.name === "mail_it")?.description).toBe(
+      "mails. Acts outside the computer: the server asks the user to confirm each call that sends before it runs.",
+    );
+  });
+
+  it("answers needsPersonFor from the rule and the arguments", async () => {
+    const rule = conditional["mail_it"] as ToolPolicy[string];
+    expect(needsPerson(rule)).toBe(true);
+    expect(await needsPersonFor(rule, { send: true })).toBe(true);
+    expect(await needsPersonFor(rule, {})).toBe(false);
+    expect(await needsPersonFor(rule, { send: "boom" })).toBe(true);
+    expect(await needsPersonFor({ access: "read" }, {})).toBe(false);
+    expect(await needsPersonFor({ access: "write" }, {})).toBe(false);
+    expect(await needsPersonFor({ access: "write", confirm: true, summary: () => "x" }, {})).toBe(true);
+    expect(await needsPersonFor({ access: "money", summary: () => "x" }, {})).toBe(true);
+  });
+
+  it("cannot be put on money", () => {
+    // @ts-expect-error a money rule never carries confirmWhen: every money call is confirmed
+    const money: ToolPolicy = { pay: { access: "money", summary: () => "x", confirmWhen: () => false } };
+    expect(Object.keys(money)).toEqual(["pay"]);
   });
 });
 
