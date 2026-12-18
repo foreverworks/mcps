@@ -56,7 +56,7 @@ const makeInbox = () => {
   };
 };
 
-const where = (reach: Reach): string => (reach.kind === "door" ? `door 127.0.0.1:${reach.port}` : `adb ${reach.port}/${reach.serial}`);
+const where = (reach: Reach): string => (reach.kind === "door" ? `door ${reach.host}:${reach.port}` : `adb ${reach.port}/${reach.serial}`);
 
 const frame = (payload: string): string => `${payload.length.toString(16).padStart(4, "0")}${payload}`;
 
@@ -65,16 +65,16 @@ const frame = (payload: string): string => `${payload.length.toString(16).padSta
  * CNXN both ways, OPEN, then WRTE and OKAY in each direction, one message in flight per side. The whole
  * stream lives for at most `timeoutMs`.
  */
-const openDoor = (port: number, service: string, timeoutMs: number): Promise<Stream> =>
+const openDoor = (host: string, port: number, service: string, timeoutMs: number): Promise<Stream> =>
   new Promise((resolve, reject) => {
-    const socket: Socket = connect({ host: "127.0.0.1", port });
+    const socket: Socket = connect({ host, port });
     const inbox = makeInbox();
     let buffer: Buffer = Buffer.alloc(0);
     let remote: number | undefined;
     let slice = SLICE;
     let release: () => void = () => undefined;
     let acked: Promise<void> = Promise.resolve();
-    const name = `door 127.0.0.1:${port}`;
+    const name = `door ${host}:${port}`;
     const finish = (error?: string) => {
       clearTimeout(timer);
       if (remote === undefined) reject(new Error(error ?? "closed before the service opened"));
@@ -178,7 +178,7 @@ const openServer = (port: number, serial: string, service: string, timeoutMs: nu
 
 /** Opens a service on the device `reach` names; a refusal is a host failure that says where. */
 export const openService = (reach: Reach, service: string, timeoutMs: number): Promise<Stream> =>
-  (reach.kind === "door" ? openDoor(reach.port, service, timeoutMs) : openServer(reach.port, reach.serial, service, timeoutMs)).catch((e: unknown) => fail(hostError(where(reach), String((e as Error).message ?? e))));
+  (reach.kind === "door" ? openDoor(reach.host, reach.port, service, timeoutMs) : openServer(reach.port, reach.serial, service, timeoutMs)).catch((e: unknown) => fail(hostError(where(reach), String((e as Error).message ?? e))));
 
 /** Everything the device sends until it closes, up to `cap` bytes (more is a failure, not a truncation). */
 export const readAll = async (stream: Stream, cap: number): Promise<Buffer> => {

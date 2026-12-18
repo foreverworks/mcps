@@ -514,6 +514,10 @@ describe("catalog", () => {
       ["pool1", "default", { kind: "door", port: 16000 }],
       ["acmephone", "guest:acme", { kind: "unit" }],
     ]);
+    const dialled = { ...slot, id: "forge-emu-1", instance: "emu1", adb: { port: 15038, serial: "192.0.2.9:15581" }, probe: "unit", adbd: { host: "192.0.2.9", port: 15581 } };
+    const withAdbd = parseCatalog(JSON.stringify({ ...base, profiles, hosts: [...base.hosts, emu], devices: [...base.devices, dialled] }), "broker-1").catalog;
+    expect(withAdbd.devices.find((d) => d.id === "forge-emu-1")?.adbd).toEqual({ host: "192.0.2.9", port: 15581 });
+    expect(() => parseCatalog(JSON.stringify({ ...base, profiles, hosts: [...base.hosts, emu], devices: [...base.devices, { ...dialled, adbd: { host: "forge", port: 15581 } }] }), "broker-1")).toThrow();
     const refused = (catalog: unknown): string => {
       try {
         parseCatalog(JSON.stringify(catalog), "broker-1");

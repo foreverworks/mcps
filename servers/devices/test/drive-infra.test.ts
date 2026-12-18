@@ -135,7 +135,7 @@ describe("an Android device's screen and installs, through a slot's door", () =>
   it("reads the screen as a PNG, byte for byte", async () => {
     const fake = adbd();
     const port = await listen(fake.server);
-    expect(await makeAndroidDrive().screencap({ kind: "door", port }, 5_000)).toEqual(PNG);
+    expect(await makeAndroidDrive().screencap({ kind: "door", host: "127.0.0.1", port }, 5_000)).toEqual(PNG);
     expect(fake.seen.services).toEqual(["exec:screencap -p"]);
   });
 
@@ -145,7 +145,7 @@ describe("an Android device's screen and installs, through a slot's door", () =>
     const apk = Buffer.alloc(300_000, 7);
     const file = join(await tmp(), "app.apk");
     await writeFile(file, apk);
-    expect(await makeAndroidDrive().install({ kind: "door", port }, file, apk.length, { grantPermissions: true, timeoutMs: 10_000 })).toBe("Success");
+    expect(await makeAndroidDrive().install({ kind: "door", host: "127.0.0.1", port }, file, apk.length, { grantPermissions: true, timeoutMs: 10_000 })).toBe("Success");
     expect(fake.seen.services).toEqual([`exec:cmd package install -S ${apk.length} -r -t -g`]);
     expect(fake.seen.installed.equals(apk)).toBe(true);
     expect(fake.seen.overlapped).toBe(false);
@@ -156,11 +156,11 @@ describe("an Android device's screen and installs, through a slot's door", () =>
     const port = await listen(fake.server);
     const file = join(await tmp(), "app.apk");
     await writeFile(file, Buffer.alloc(10, 1));
-    await expect(makeAndroidDrive().install({ kind: "door", port }, file, 10, { grantPermissions: false, timeoutMs: 5_000 })).rejects.toMatchObject({ error: { message: expect.stringMatching(/INSTALL_FAILED_INSUFFICIENT_STORAGE/) } });
+    await expect(makeAndroidDrive().install({ kind: "door", host: "127.0.0.1", port }, file, 10, { grantPermissions: false, timeoutMs: 5_000 })).rejects.toMatchObject({ error: { message: expect.stringMatching(/INSTALL_FAILED_INSUFFICIENT_STORAGE/) } });
   });
 
   it("fails with a host error where nothing answers, and where the device is not a PNG source", async () => {
-    await expect(makeAndroidDrive().screencap({ kind: "door", port: 1 }, 2_000)).rejects.toMatchObject({ error: { kind: "host" } });
+    await expect(makeAndroidDrive().screencap({ kind: "door", host: "127.0.0.1", port: 1 }, 2_000)).rejects.toMatchObject({ error: { kind: "host" } });
     const refusing = createServer((socket) =>
       socket.on("data", (c: Buffer) => {
         const m = readMessages(c).messages[0];
@@ -173,7 +173,7 @@ describe("an Android device's screen and installs, through a slot's door", () =>
       }),
     );
     const port = await listen(refusing);
-    await expect(makeAndroidDrive().screencap({ kind: "door", port }, 5_000)).rejects.toMatchObject({ error: { message: expect.stringMatching(/did not answer with a PNG/) } });
+    await expect(makeAndroidDrive().screencap({ kind: "door", host: "127.0.0.1", port }, 5_000)).rejects.toMatchObject({ error: { message: expect.stringMatching(/did not answer with a PNG/) } });
   });
 });
 

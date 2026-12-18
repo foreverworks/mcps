@@ -280,10 +280,10 @@ export const MAESTRO_ENV: Readonly<Record<string, string>> = { MAESTRO_CLI_NO_AN
 
 /**
  * How the broker reaches an Android device's adb: through its door (the slot's adbd on the broker's own
- * loopback), or through the adb server at the device's `adb.port`. A guest's slot, read by its unit, is
- * not reachable at all.
+ * loopback, or at the catalog's `adbd` address on the broker's network), or through the adb server at the
+ * device's `adb.port`. A slot read by its unit with no `adbd` (its adb is its holder's alone) is not reachable.
  */
-export type Reach = { readonly kind: "door"; readonly port: number } | { readonly kind: "server"; readonly port: number; readonly serial: string };
+export type Reach = { readonly kind: "door"; readonly host: string; readonly port: number } | { readonly kind: "server"; readonly port: number; readonly serial: string };
 
 export type AndroidAccess = {
   readonly reach: Reach;
@@ -300,7 +300,8 @@ const hostPort = (serial: string): { readonly host: string; readonly port: numbe
 
 export const androidAccess = (device: Device): AndroidAccess | undefined => {
   const probe = device.probe;
-  if (probe?.kind === "door") return { reach: { kind: "door", port: probe.port }, direct: { host: "127.0.0.1", port: probe.port } };
+  if (device.adbd !== undefined) return { reach: { kind: "door", host: device.adbd.host, port: device.adbd.port }, direct: { host: device.adbd.host, port: device.adbd.port } };
+  if (probe?.kind === "door") return { reach: { kind: "door", host: "127.0.0.1", port: probe.port }, direct: { host: "127.0.0.1", port: probe.port } };
   if (probe?.kind === "unit" || device.adb === undefined) return undefined;
   const direct = hostPort(device.adb.serial);
   return { reach: { kind: "server", port: device.adb.port, serial: device.adb.serial }, ...(direct === undefined ? {} : { direct }) };

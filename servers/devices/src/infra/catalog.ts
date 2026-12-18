@@ -56,6 +56,8 @@ const schema = z.object({
         adb: z.object({ port: z.number().int().min(1).max(65535), serial: z.string().min(1) }).optional(),
         // {"door": <port>}: the slot's adbd on the broker's loopback; "unit": its state from the host's control command.
         probe: z.union([z.object({ door: z.number().int().min(1).max(65535) }), z.literal("unit")]).optional(),
+        // {"host": <IPv4>, "port": <port>}: where the broker dials the slot's adbd itself to drive it (install, screenshot, Maestro).
+        adbd: z.object({ host: z.string().regex(/^\d{1,3}(\.\d{1,3}){3}$/), port: z.number().int().min(1).max(65535) }).optional(),
         tenant: z.string().min(1).default(DEFAULT_TENANT),
         instance: z.string().min(1).optional(),
         // Other system images on the same emulator slot: another instance each, on its serial, adb port and probe.
@@ -128,6 +130,7 @@ export const parseCatalog = (text: string, box: string): LoadedCatalog => {
       maestro: d.maestro,
       ...(d.adb === undefined ? {} : { adb: { port: d.adb.port, serial: d.adb.serial } }),
       ...(d.probe === undefined ? {} : { probe: probeOf(d.probe) }),
+      ...(d.adbd === undefined ? {} : { adbd: { host: d.adbd.host, port: d.adbd.port } }),
       tenant: d.tenant,
       ...(d.instance === undefined ? {} : { instance: d.instance }),
       ...(d.variants === undefined ? {} : { variants: d.variants.map((v) => ({ profile: v.profile, instance: v.instance })) }),

@@ -129,10 +129,15 @@ describe("how Maestro is pointed at an Android device", () => {
   });
 
   it("reaches a slot by its door, a network device by its address, and an emulator on a shared server only through the server", () => {
-    expect(androidAccess(device({ probe: { kind: "door", port: 16000 }, adb: { port: 16100, serial: "192.0.2.5:5555" } }))).toEqual({ reach: { kind: "door", port: 16000 }, direct: { host: "127.0.0.1", port: 16000 } });
+    expect(androidAccess(device({ probe: { kind: "door", port: 16000 }, adb: { port: 16100, serial: "192.0.2.5:5555" } }))).toEqual({ reach: { kind: "door", host: "127.0.0.1", port: 16000 }, direct: { host: "127.0.0.1", port: 16000 } });
     expect(androidAccess(device({ adb: { port: 5037, serial: "192.0.2.5:5555" } }))).toEqual({ reach: { kind: "server", port: 5037, serial: "192.0.2.5:5555" }, direct: { host: "192.0.2.5", port: 5555 } });
     expect(androidAccess(device({ adb: { port: 5037, serial: "emulator-5554" } }))).toEqual({ reach: { kind: "server", port: 5037, serial: "emulator-5554" } });
     expect(androidAccess(device({ probe: { kind: "unit" }, adb: { port: 1, serial: "127.0.0.1:1" } }))).toBeUndefined();
+    // A slot read by its unit whose adbd answers the broker's network: dialled there, for every drive tool.
+    expect(androidAccess(device({ probe: { kind: "unit" }, adb: { port: 15038, serial: "192.0.2.9:15581" }, adbd: { host: "192.0.2.9", port: 15581 } }))).toEqual({
+      reach: { kind: "door", host: "192.0.2.9", port: 15581 },
+      direct: { host: "192.0.2.9", port: 15581 },
+    });
   });
 });
 

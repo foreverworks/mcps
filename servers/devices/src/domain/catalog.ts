@@ -107,6 +107,12 @@ export type AdbAddress = {
   readonly serial: string;
 };
 
+/** A slot's adbd as the broker dials it: an IPv4 address and a port. */
+export type AdbdAddress = {
+  readonly host: string;
+  readonly port: number;
+};
+
 /** An Android serial that is `<IPv4>:<port>`. */
 const NETWORK_SERIAL = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/;
 
@@ -190,6 +196,12 @@ export type Device = {
   readonly adb?: AdbAddress;
   /** How the broker reads its boot and resets it, when not through the adb server at `adb.port`. */
   readonly probe?: Probe;
+  /**
+   * Where the broker itself dials the slot's adbd (adb's device protocol, no key: `ro.adb.secure=0`) to drive it:
+   * install_app, screenshot and run_flow. For a slot whose `adb` address is its holder's (a door attached to a hub
+   * the broker cannot reach) but whose adbd answers the broker's network at `host:port`.
+   */
+  readonly adbd?: AdbdAddress;
   /** Whom it serves. */
   readonly tenant: Tenant;
   /**
@@ -370,6 +382,7 @@ export const catalogProblems = (catalog: Catalog): readonly string[] => {
     if (d.simulator?.watch !== undefined && d.mode !== "spawn") problems.push(`ios device ${d.id} has a watch but is not a spawn slot: the broker pairs only the simulators it creates`);
     if (!TENANT.test(d.tenant)) problems.push(`device ${d.id} has tenant ${JSON.stringify(d.tenant)}, not ${TENANT.source}`);
     else if (d.tenant !== DEFAULT_TENANT && host !== undefined && !host.isolates) problems.push(`device ${d.id} serves ${d.tenant} on ${host.id}, a host that does not isolate its devices: it may serve the default tenant only`);
+    if (d.adbd !== undefined && d.platform !== "android") problems.push(`device ${d.id} has an adbd but is not android: only an Android slot's adbd is dialled`);
     if (d.probe !== undefined && d.instance === undefined) problems.push(`device ${d.id} has a probe but no instance: only an emulator the broker starts is probed that way`);
     if (!Object.hasOwn(catalog.profiles, d.profile)) problems.push(`device ${d.id} has profile ${d.profile}, which is not declared`);
     if (d.variants === undefined) continue;
