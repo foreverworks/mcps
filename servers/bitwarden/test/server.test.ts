@@ -423,7 +423,7 @@ describe("move_item", () => {
 
   it("answers that an item is already there, and sends nothing, however often it is asked", async () => {
     const { call, items, moves, syncs } = await connected();
-    expect(idempotentWrites(POLICY)).toEqual(["move_item"]);
+    expect(idempotentWrites(POLICY)).toEqual(["delete_item", "move_item"]);
     for (const collection of ["AGENTS", "c-agents"]) {
       expect(await call("move_item", { id: ID, collection })).toEqual({ id: ID, kind: "login", name: "Forum login", collections: ["Agents"], previousCollections: ["Agents"], moved: false });
     }
@@ -470,6 +470,51 @@ describe("move_item", () => {
     const { call } = await connected(INBOX, ignoring);
     const result = await call("move_item", { id: ID, collection: "Shared" });
     expect(result.error).toMatchObject({ kind: "cli", message: "Forum login was sent to Shared, but after a sync Bitwarden lists it in Agents; check it in the web vault" });
+  });
+});
+
+describe("delete_item", () => {
+  const PERSONAL = "22222222-2222-4222-8222-222222222222";
+  const HIDDEN = "33333333-3333-4333-8333-333333333333";
+
+  it("moves a login or a note to the trash, checks after a sync that the vault no longer lists it, and answers no secret", async () => {
+    const { call, trash, trashes, syncs } = await connected();
+    const out = await call("delete_item", { id: ID });
+    expect(out).toEqual({ id: ID, kind: "login", name: "Forum login", collections: ["Agents"], trashed: true, restorableDays: 30 });
+    expect(trashes).toEqual([ID]);
+    expect(trash.has(ID)).toBe(true);
+    expect(syncs).toEqual([undefined, true]);
+    expect(JSON.stringify(out)).not.toMatch(/s3cret|GEZDGNBV|1234/);
+    expect((await call("find_logins", { search: "Forum" })).count).toBe(0);
+
+    expect(await call("delete_item", { id: NOTE })).toMatchObject({ kind: "note", trashed: true });
+  });
+
+  it("answers that an item is already in the trash, and sends nothing, however often it is asked", async () => {
+    const { call, trashes } = await connected();
+    expect(idempotentWrites(POLICY)).toEqual(["delete_item", "move_item"]);
+    expect((await call("delete_item", { id: ID })).trashed).toBe(true);
+    for (let i = 0; i < 2; i++) expect(await call("delete_item", { id: ID })).toMatchObject({ trashed: false, restorableDays: 30 });
+    expect(trashes).toEqual([ID]);
+  });
+
+  it("refuses an item in the account's own vault, or in no collection the account sees, and sends nothing", async () => {
+    const { call, items, trashes } = await connected();
+    items.set(PERSONAL, login({ id: PERSONAL, name: "Personal login", organizationId: null, collectionIds: [] }));
+    items.set(HIDDEN, login({ id: HIDDEN, name: "Hidden login", collectionIds: ["c-elsewhere"] }));
+    expect((await call("delete_item", { id: PERSONAL })).error).toMatchObject({ kind: "input", message: expect.stringContaining("Personal login is in the account's own vault") });
+    expect((await call("delete_item", { id: HIDDEN })).error).toMatchObject({ kind: "input", message: expect.stringContaining("Hidden login is in none of the collections") });
+    expect((await call("delete_item", { id: "99999999-9999-4999-8999-999999999999" })).error).toMatchObject({ kind: "not_found" });
+    expect(trashes).toEqual([]);
+  });
+
+  it("fails, naming the item, when the vault still lists it after the delete", async () => {
+    const ignoring = (v: VaultPort): VaultPort => ({ ...v, trashItem: async () => undefined });
+    const { call } = await connected(INBOX, ignoring);
+    expect((await call("delete_item", { id: ID })).error).toMatchObject({
+      kind: "cli",
+      message: "Forum login was sent to the trash, but after a sync Bitwarden still lists it; check it in the web vault",
+    });
   });
 });
 

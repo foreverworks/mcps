@@ -200,6 +200,14 @@ export const makeBwVault = ({ run, credentials, serverUrl, now }: BwVaultOptions
       if (result.code !== 0 && /not found/i.test(bwMessage(result))) return fail(notFound(`no item ${id}`));
       if (result.code !== 0) failed(result);
     },
+    // `bw delete item <id>` without --permanent sets the item's deletedDate: it goes to the trash, and `bw list items`
+    // leaves it out from then on. --permanent is never passed.
+    trashItem: async (id) => {
+      checkId(id);
+      const result = await withSession(["delete", "item", id]);
+      if (result.code !== 0 && /not found/i.test(bwMessage(result))) return fail(notFound(`no item ${id}`));
+      if (result.code !== 0) failed(result);
+    },
     // `bw edit item` replaces the login with what it is given (CipherExport.toView builds a new LoginView), so a
     // payload without `fido2Credentials` would drop every passkey: the edit starts from the item as read.
     setPasskeys: async (id, passkeys) => {

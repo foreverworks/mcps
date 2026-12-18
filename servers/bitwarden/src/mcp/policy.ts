@@ -20,9 +20,13 @@ import type { ToolPolicy } from "@foreverworks/mcp-kit";
  * when that is already above 0 (Bitwarden's apps make every passkey with 0,
  * and leave a 0 alone). `create_passkey` and `import_passkeys` add to the
  * vault; `create_passkey` replaces a login's passkey only when it is for the
- * same account on the same site, as Bitwarden's apps do. `delete_passkey` is
- * the one tool that removes anything, one passkey from its login, and says so
- * with `destructiveHint`. Nothing exports or touches the account's settings.
+ * same account on the same site, as Bitwarden's apps do. Two tools remove
+ * something, and say so with `destructiveHint`: `delete_passkey` takes one
+ * passkey from its login, and `delete_item` moves a login or a secure note of
+ * an organization's collection to the trash, where a person can restore it for
+ * 30 days; nothing here deletes past the trash. `delete_item` is idempotent: a
+ * second call finds the item in the trash and sends nothing. Nothing exports
+ * or touches the account's settings.
  */
 export const POLICY: ToolPolicy = {
   health: { access: "read" },
@@ -38,6 +42,7 @@ export const POLICY: ToolPolicy = {
   create_note: { access: "write" },
   replace_note_field: { access: "write" },
   move_item: { access: "write", idempotent: true },
+  delete_item: { access: "write", idempotent: true },
   list_passkeys: { access: "read" },
   assert_passkey: { access: "read" },
   create_passkey: { access: "write" },

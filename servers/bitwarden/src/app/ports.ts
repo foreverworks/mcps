@@ -35,6 +35,12 @@ export type VaultPort = {
    */
   readonly moveItem: (id: string, collectionIds: readonly string[]) => Promise<void>;
   /**
+   * Move an item to the trash, where Bitwarden keeps it 30 days before it
+   * empties it; never a permanent delete. A trashed item drops out of
+   * listLogins. List again after a forced sync to see what the server holds.
+   */
+  readonly trashItem: (id: string) => Promise<void>;
+  /**
    * Leave a login holding exactly these passkeys, its other fields as they
    * are, and answer it as the vault read it back. A stored passkey this
    * server cannot read is kept whatever the list says.

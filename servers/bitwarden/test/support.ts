@@ -64,6 +64,8 @@ export const fakeVault = () => {
   ]);
   const syncs: (boolean | undefined)[] = [];
   const moves: { id: string; collectionIds: readonly string[] }[] = [];
+  const trash = new Set<string>();
+  const trashes: string[] = [];
   let next = 1;
   const vault: VaultPort = {
     status: async () => ({ status: "unlocked", userEmail: "agents@example.test", serverUrl: null, lastSync: "2026-01-01T00:00:00.000Z" }),
@@ -71,7 +73,7 @@ export const fakeVault = () => {
       syncs.push(options?.force);
     },
     listLogins: async (filter) =>
-      [...items.values()].filter((l) => !filter.search || l.name.toLowerCase().includes(filter.search.toLowerCase())),
+      [...items.values()].filter((l) => !trash.has(l.id)).filter((l) => !filter.search || l.name.toLowerCase().includes(filter.search.toLowerCase())),
     getLogin: async (id) => items.get(id) ?? fail(notFound(`no item ${id}`)),
     createLogin: async (draft) => {
       const created: Login = {
@@ -148,13 +150,19 @@ export const fakeVault = () => {
       moves.push({ id, collectionIds: [...collectionIds] });
       items.set(id, { ...before, collectionIds: [...collectionIds], revisionDate: "moved" });
     },
+    // As the CLI does without --permanent: the item stays readable by id and drops out of every list.
+    trashItem: async (id) => {
+      if (!items.has(id)) fail(notFound(`no item ${id}`));
+      trashes.push(id);
+      trash.add(id);
+    },
     collections: async () => COLLECTIONS,
     organizations: async () => [
       { id: "org-1", name: "Example Org" },
       { id: "org-2", name: "Other Org" },
     ],
   };
-  return { vault, items, syncs, moves };
+  return { vault, items, syncs, moves, trash, trashes };
 };
 
 /** The reader's one root; a fixed path, so the snapshot is the same on every machine. */
@@ -165,7 +173,7 @@ export const SECRET_SHA1 = createHash("sha1").update("s3cret-Pa55!").digest("hex
 export const RANGE = [`${"0".repeat(35)}:0`, `${SECRET_SHA1.slice(5)}:42`, `${"F".repeat(35)}:3`].join("\r\n");
 
 export const connected = async (inbox = INBOX, change: (vault: VaultPort) => VaultPort = (v) => v, range: (prefix: string) => Promise<string> = async () => RANGE) => {
-  const { vault: plain, items, syncs, moves } = fakeVault();
+  const { vault: plain, items, syncs, moves, trash, trashes } = fakeVault();
   const vault = change(plain);
   const ranges: string[] = [];
   let n = 0;
@@ -195,6 +203,6 @@ export const connected = async (inbox = INBOX, change: (vault: VaultPort) => Vau
     const result = (await client.callTool({ name, arguments: args })) as { content: { text: string }[] };
     return JSON.parse(result.content[0]?.text ?? "{}");
   };
-  return { call, items, client, syncs, ranges, moves };
+  return { call, items, client, syncs, ranges, moves, trash, trashes };
 };
 

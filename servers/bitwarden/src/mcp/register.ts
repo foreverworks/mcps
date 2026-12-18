@@ -6,6 +6,7 @@ import { checkHealth } from "../app/usecases/health.js";
 import { checkExposed, createLogin, currentTotp, findLogins, getField, getLogin, getPassword, syncVault, updateLogin } from "../app/usecases/logins.js";
 import { moveItem } from "../app/usecases/move.js";
 import { createNote, replaceNoteField } from "../app/usecases/notes.js";
+import { trashItem } from "../app/usecases/trash.js";
 import { MAX_FIELD_BYTES, MAX_NOTES_BYTES } from "../domain/note.js";
 import { MAX_GIVEN_LENGTH, MAX_LENGTH, MIN_LENGTH } from "../domain/password.js";
 import { handled } from "./envelope.js";
@@ -62,6 +63,16 @@ const MOVE_OUTPUT = z.strictObject({
   collections: z.array(z.string()).describe("The item's collections now, by name"),
   previousCollections: z.array(z.string()).describe("Its collections before the call, by name"),
   moved: z.boolean().describe("false when the item was already in exactly that collection, and nothing was sent"),
+});
+
+/** delete_item's answer: which item, where it was, and that it is in the trash. */
+const TRASH_OUTPUT = z.strictObject({
+  id: z.string(),
+  kind: z.enum(["login", "note"]),
+  name: z.string(),
+  collections: z.array(z.string()).describe("The collections the item was in, by name"),
+  trashed: z.boolean().describe("false when the item was already in the trash, and nothing was sent"),
+  restorableDays: z.number().int().describe("How many days Bitwarden keeps a trashed item before it empties the trash; until then a person restores it from the web vault's Trash"),
 });
 
 /** replace_note_field's answer: the note, and what its field holds now, without the value. */
@@ -384,6 +395,23 @@ export const registerAll = (server: McpServer, deps: Deps): void => {
       outputSchema: MOVE_OUTPUT,
     },
     handled((a): Promise<OutputOf<typeof MOVE_OUTPUT>> => moveItem(deps, a.id, a.collection)),
+  );
+
+  server.registerTool(
+    "delete_item",
+    {
+      title: "Delete item (to the trash)",
+      description:
+        "Move a login or secure note to Bitwarden's trash, for a secret that must stop being handed out: a revoked token, a key " +
+        "that moved elsewhere. Never further than the trash: Bitwarden keeps the item there for 30 days, when a person can restore " +
+        "it from the web vault's Trash, and only then empties it. Only an item in one of the account's organization collections; " +
+        "an item in the account's own vault is refused. An item already in the trash is left as it is (trashed: false). After the " +
+        "delete the vault is synced and listed again, so the answer is what Bitwarden holds. Returns no secret.",
+      inputSchema: { id },
+      outputSchema: TRASH_OUTPUT,
+      annotations: { destructiveHint: true },
+    },
+    handled((a): Promise<OutputOf<typeof TRASH_OUTPUT>> => trashItem(deps, a.id)),
   );
 
   server.registerTool(

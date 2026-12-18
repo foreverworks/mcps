@@ -9,7 +9,8 @@ is also a passkey authenticator: it registers passkeys and signs WebAuthn
 sign-ins with them, stored the way Bitwarden's own apps store passkeys, so
 either can use the other's. `create_login`, `update_login`, `create_note`,
 `replace_note_field`, `move_item`, `create_passkey` and `import_passkeys` write; `delete_passkey`
-removes one passkey from its login, and no other tool deletes. Nothing exports
+removes one passkey from its login, and `delete_item` moves a login or note to the trash, where you
+can restore it for 30 days; nothing deletes past the trash. Nothing exports
 or changes settings, and no tool is `money`.
 
 **You need** a Bitwarden account set aside for the agent, not your personal
@@ -138,7 +139,8 @@ and the other variables every server shares are in
 ## Tools
 
 **read** changes nothing in the vault; **write** adds an item or changes one.
-Only `delete_passkey` removes anything: one passkey, from a login that stays.
+Two tools remove something: `delete_passkey` takes one passkey from a login
+that stays, and `delete_item` moves an item to Bitwarden's trash, never further.
 
 ### Logins and notes
 
@@ -157,6 +159,7 @@ Only `delete_passkey` removes anything: one passkey, from a login that stays.
 | `create_note` | write | A new secure note for secrets that are not a login, each in a hidden field, typed or read whole from a file; the result gives lengths and a file's SHA-256, never a value. |
 | `replace_note_field` | write | A new value for one field of an existing secure note, typed or from a file, the rest of the note as it was; the result gives the stored value's length and SHA-256, never the value. The value a hidden field held before stays readable (`get_field` with `previous`). |
 | `move_item` | write | Put a login or secure note in exactly one collection of its own organization, by name or id; the result gives its collections before and after. |
+| `delete_item` | write | Move a login or secure note of an organization collection to the trash, where a person can restore it for 30 days; never a permanent delete. |
 
 ### Passkeys
 
@@ -300,6 +303,15 @@ exactly that collection is answered as it is, and nothing is sent, so the call
 is safe to repeat. After a move the server syncs and reads the item back, and
 the answer is what Bitwarden holds rather than what the CLI printed. A move
 stays inside the item's own organization: see [Limitations](#limitations).
+
+**Deleting goes to the trash.** When a secret must stop being handed out (a
+token you revoked, a key that now lives somewhere else), `delete_item` moves
+its login or note to Bitwarden's trash through `bw delete item`, never with
+`--permanent`. Bitwarden keeps it there for 30 days, so a mistake is one click
+in the web vault's Trash to undo, and empties it after that. Only items in the
+organization's collections can go: an item in the account's own vault is
+refused. After the delete the server syncs and lists the vault again, and an
+item already in the trash is answered as it is, so the call is safe to repeat.
 
 **Passkeys.** The vault answers WebAuthn as an authenticator does: it gets
 the RP ID, the client data's hash and the credential ids a site named, never

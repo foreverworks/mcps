@@ -423,6 +423,80 @@
     }
   },
   {
+    "name": "delete_item",
+    "title": "Delete item (to the trash)",
+    "description": "Move a login or secure note to Bitwarden's trash, for a secret that must stop being handed out: a revoked token, a key that moved elsewhere. Never further than the trash: Bitwarden keeps the item there for 30 days, when a person can restore it from the web vault's Trash, and only then empties it. Only an item in one of the account's organization collections; an item in the account's own vault is refused. An item already in the trash is left as it is (trashed: false). After the delete the vault is synced and listed again, so the answer is what Bitwarden holds. Returns no secret.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The item id, from find_logins."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "login",
+            "note"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "collections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The collections the item was in, by name"
+        },
+        "trashed": {
+          "type": "boolean",
+          "description": "false when the item was already in the trash, and nothing was sent"
+        },
+        "restorableDays": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "How many days Bitwarden keeps a trashed item before it empties the trash; until then a person restores it from the web vault's Trash"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "collections",
+        "trashed",
+        "restorableDays"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Delete item (to the trash)",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
     "name": "delete_passkey",
     "title": "Delete passkey",
     "description": "Remove one passkey from its login. The login and everything else in it (username, password, 2FA key) stay. The site keeps its copy of the public key, so remove the passkey there too if it should stop being offered. Not undone by anything here.",
