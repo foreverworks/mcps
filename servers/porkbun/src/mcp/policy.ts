@@ -3,6 +3,7 @@ import type { ToolArgs, ToolPolicy, ToolRule } from "@foreverworks/mcp-kit";
 import type { ToolSpec } from "../app/ports.js";
 import { CHARGED_NOW, type CentsField, PURCHASE_COST, TOP_UP_AMOUNT } from "../domain/charges.js";
 import { contactsChange, dollars, domainOf, dryRunPrefix, events, FROM_CREDIT, fundedBy, given, mailboxOf, mailboxPassword, mailDns } from "./policy/lines.js";
+import { freeRecordCondition, type RecordTypeLookup } from "./policy/freeRecords.js";
 import { writeLine } from "./policy/writeLines.js";
 
 /**
@@ -13,9 +14,13 @@ import { writeLine } from "./policy/writeLines.js";
  * - MONEY -> money: the client asks the user to approve each call; the line
  *   below is what the server shows when it asks itself (MCP_CONFIRM=elicit).
  * - WRITE -> write; with `confirmWrites` (PORKBUN_CONFIRM_WRITES) a write that
- *   is confirmed like money, with its own line (policy/writeLines.ts). That
- *   switch touches WRITE alone: MONEY is confirmed whatever it says, and there
- *   is no setting that turns a money confirmation off.
+ *   is confirmed like money, with its own line (policy/writeLines.ts): every
+ *   WRITE tool with `true`, only the ROUTING ones (those that decide where a
+ *   domain, its web traffic or its mail goes) with `routing`. A record of a
+ *   type the deployment lists as free (PORKBUN_FREE_RECORD_TYPES,
+ *   policy/freeRecords.ts) is let through unasked. That switch touches WRITE
+ *   alone: MONEY is confirmed whatever it says, and there is no setting that
+ *   turns a money confirmation off.
  *
  * MONEY and WRITE are the only lists kept by hand, and each tool is named once.
  * A tool without `readOnlyHint` that is in neither stops the server at startup
@@ -134,6 +139,39 @@ const WRITE: readonly string[] = [
   "delete_cloudflare_record",
 ];
 
+/**
+ * The WRITE tools that decide where a domain, its web traffic or its mail
+ * goes: nameservers, DNSSEC and glue at the registry, forwards, records in
+ * Porkbun's zone or in Cloudflare's, and moving a zone between the two. The
+ * rest of WRITE (hosting files and plans, webhooks, verification codes,
+ * transfer preparation, Cloudflare proxy and zone settings) is confirmed only
+ * with PORKBUN_CONFIRM_WRITES=true. Every name here must be in WRITE.
+ */
+const ROUTING: readonly string[] = [
+  "update_nameservers",
+  "create_dnssec_record",
+  "delete_dnssec_record",
+  "create_glue_record",
+  "update_glue_record",
+  "delete_glue_record",
+  "create_url_forward",
+  "delete_url_forward",
+  "create_email_forward",
+  "delete_email_forward",
+  "import_dns_records",
+  "restore_dns_zone",
+  "connect_domains_to_cloudflare",
+  "disconnect_cloudflare",
+  "retry_cloudflare_domain",
+  "rollback_cloudflare_domain",
+  "create_dns_record",
+  "update_dns_record",
+  "delete_dns_record",
+  "create_cloudflare_record",
+  "edit_cloudflare_record",
+  "delete_cloudflare_record",
+];
+
 /** This server's own tools (src/mcp/register.ts OWN_TOOLS), beside the vendor's: what each may do. */
 const OWN: Readonly<Record<string, ToolRule>> = {
   // Lists the records (list_dns_records) and writes a zone file to the outbox; changes nothing at Porkbun.
@@ -143,17 +181,26 @@ const OWN: Readonly<Record<string, ToolRule>> = {
 const moneyRule = (line: (args: ToolArgs) => string): ToolRule => ({ access: "money", summary: (args) => `${dryRunPrefix(args)}${line(args)}` });
 
 /** A write the user confirms: still a write for the ceiling, confirmed as money is. */
-const confirmedWrite = (name: string): ToolRule => ({ access: "write", confirm: true, summary: (args) => writeLine(name, args) });
+const confirmedWrite = (name: string, options: PolicyOptions): ToolRule => ({
+  access: "write",
+  confirm: true,
+  summary: (args) => writeLine(name, args),
+  ...freeRecordCondition(name, options.freeRecordTypes ?? [], options.recordType),
+});
 
-const ruleFor = (tool: ToolSpec, confirmWrites: boolean): ToolRule => {
+/** Whether a write is confirmed under this setting: every one with `true`, the routing ones with `routing`. */
+const confirmed = (name: string, confirmWrites: ConfirmWrites | undefined): boolean =>
+  confirmWrites === true || (confirmWrites === "routing" && ROUTING.includes(name));
+
+const ruleFor = (tool: ToolSpec, options: PolicyOptions): ToolRule => {
   const line = MONEY[tool.name];
   if (line !== undefined) return moneyRule(line);
   if (tool.annotations.readOnlyHint === true) return { access: "read" };
-  return confirmWrites ? confirmedWrite(tool.name) : { access: "write" };
+  return confirmed(tool.name, options.confirmWrites) ? confirmedWrite(tool.name, options) : { access: "write" };
 };
 
 /** What is wrong with MONEY and WRITE against this catalog; empty when nothing is. */
-export const policyGaps = (catalog: readonly ToolSpec[]): readonly string[] => {
+export const policyGaps = (catalog: readonly ToolSpec[], routing: readonly string[] = ROUTING): readonly string[] => {
   const names = new Set(catalog.map((tool) => tool.name));
   const readOnly = new Set(catalog.filter((tool) => tool.annotations.readOnlyHint === true).map((tool) => tool.name));
   const money = Object.keys(MONEY);
@@ -163,6 +210,8 @@ export const policyGaps = (catalog: readonly ToolSpec[]): readonly string[] => {
     [`in both MONEY and WRITE`, WRITE.filter((name) => Object.hasOwn(MONEY, name))],
     [`in WRITE but read-only by the vendor's own hint (drop them)`, WRITE.filter((name) => readOnly.has(name))],
     [`named twice in WRITE`, WRITE.filter((name, i) => WRITE.indexOf(name) !== i)],
+    [`in ROUTING but not in WRITE`, routing.filter((name) => !WRITE.includes(name))],
+    [`named twice in ROUTING`, routing.filter((name, i) => routing.indexOf(name) !== i)],
     [`classified but not offered by the vendor`, [...money, ...WRITE].filter((name) => !names.has(name))],
     [`checked against a monthly cap (src/domain/charges.ts) but not money`, Object.keys(CHARGED_NOW).filter((name) => !Object.hasOwn(MONEY, name))],
     [`this server's own but also the vendor's (rename ours)`, Object.keys(OWN).filter((name) => names.has(name))],
@@ -170,17 +219,27 @@ export const policyGaps = (catalog: readonly ToolSpec[]): readonly string[] => {
   return gaps.filter(([, tools]) => tools.length > 0).map(([what, tools]) => `${what}: ${tools.join(", ")}`);
 };
 
+/** PORKBUN_CONFIRM_WRITES as the policy takes it: `false` none, `true` every WRITE tool, `"routing"` only the ROUTING ones. */
+export type ConfirmWrites = boolean | "routing";
+
+export type PolicyOptions = {
+  readonly confirmWrites?: ConfirmWrites;
+  /** PORKBUN_FREE_RECORD_TYPES, upper case: record types that run unconfirmed (policy/freeRecords.ts). */
+  readonly freeRecordTypes?: readonly string[];
+  /** How the type of an existing record is read, for an update or a delete of a free type; without it those always ask. */
+  readonly recordType?: RecordTypeLookup;
+};
+
 /**
  * The policy for the vendor's catalog; throws, stopping the server, when MONEY and WRITE do not fit it.
  * `confirmWrites` (PORKBUN_CONFIRM_WRITES, src/mcp/confirmWrites.ts) adds a confirmation to every WRITE
- * tool; it is off unless asked for, and changes nothing for money or reads.
+ * tool, or only the ROUTING ones; it is off unless asked for, and changes nothing for money or reads.
  */
-export const policyFor = (catalog: readonly ToolSpec[], options: { readonly confirmWrites?: boolean } = {}): ToolPolicy => {
+export const policyFor = (catalog: readonly ToolSpec[], options: PolicyOptions = {}): ToolPolicy => {
   const gaps = policyGaps(catalog);
   if (gaps.length > 0) throw new Error(`porkbun: src/mcp/policy.ts does not fit the vendor's tools; ${gaps.join("; ")}`);
-  const confirmWrites = options.confirmWrites === true;
-  return { ...Object.fromEntries(catalog.map((tool) => [tool.name, ruleFor(tool, confirmWrites)])), ...OWN };
+  return { ...Object.fromEntries(catalog.map((tool) => [tool.name, ruleFor(tool, options)])), ...OWN };
 };
 
 /** The hand-kept lists, for the tests that check them against the vendor. */
-export const CLASSIFIED = { money: Object.keys(MONEY), write: WRITE, own: Object.keys(OWN) } as const;
+export const CLASSIFIED = { money: Object.keys(MONEY), write: WRITE, routing: ROUTING, own: Object.keys(OWN) } as const;

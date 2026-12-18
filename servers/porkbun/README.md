@@ -10,7 +10,7 @@ Every tool that spends money, commits to a charge, changes a domain's owner
 or hands out a secret is `money`: your client asks you first, and a charge
 over the account's monthly API limit is refused before it reaches Porkbun.
 DNS, nameserver and other account changes are plain `write` tools; set
-`PORKBUN_CONFIRM_WRITES` to have those confirmed too
+`PORKBUN_CONFIRM_WRITES` to have those confirmed too, all of them or only those that decide where a domain goes
 ([Confirming DNS and other changes](#confirming-dns-and-other-changes)).
 
 **You need** a Porkbun account and an API key pair (`pk1_...` and `sk1_...`),
@@ -84,7 +84,8 @@ In a JSON configuration, the command is `node` and its one argument the full pat
 | `PORKBUN_BASE_URL`, `PORKBUN_DOCS_BASE` | no | Read by Porkbun's package: the API base (default `https://api.porkbun.com/api/json/v3`) and where the documentation tools fetch from (default `https://porkbun.com`). Leave them unset. |
 | `PORKBUN_X402_PRIVATE_KEY`, `PORKBUN_X402_MAX_CENTS` | no | Read by Porkbun's package to pay in USDC, which this server does not offer. Never set them. |
 | `PORKBUN_TOOLSETS` | no | The toolsets to load, separated by commas; unset, every one ([Toolsets](#toolsets)). |
-| `PORKBUN_CONFIRM_WRITES` | no | `true`, `1` or `on` to have every `write` tool confirmed like a purchase; `false`, `0`, `off` or empty (the default) leaves them unconfirmed. Case does not matter; any other value stops the server at start. Never changes a `money` tool, which is always confirmed ([Confirming DNS and other changes](#confirming-dns-and-other-changes)). |
+| `PORKBUN_CONFIRM_WRITES` | no | `true`, `1` or `on` to have every `write` tool confirmed like a purchase; `routing` to confirm only the writes that decide where a domain, its web traffic or its mail goes; `false`, `0`, `off` or empty (the default) leaves them unconfirmed. Case does not matter; any other value stops the server at start. Never changes a `money` tool, which is always confirmed ([Confirming DNS and other changes](#confirming-dns-and-other-changes)). |
+| `PORKBUN_FREE_RECORD_TYPES` | no | Record types that run unconfirmed under `PORKBUN_CONFIRM_WRITES` `true` or `routing`, as a comma list (`A,AAAA,CNAME`). Empty or unset (the default) is none. A name that is not one of `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `ALIAS`, `SRV`, `TLSA`, `CAA`, `SSHFP`, `HTTPS`, `SVCB` stops the server at start ([Confirming DNS and other changes](#confirming-dns-and-other-changes)). |
 
 The keys are read on the first call that needs them, so the documentation
 tools (`read_doc`, `search_docs`, `list_doc_topics`), `get_pricing` and
@@ -394,7 +395,13 @@ server's environment. Every `write` tool is then confirmed exactly as a
 `money` tool is, in whichever way `MCP_CONFIRM` says: your client's prompt (the
 default, in Claude Code on every call whatever its permission mode), the
 server's own question (`elicit`), or an approval service. Reads are never
-asked. Each question is one line that says what will happen, and never shows a
+asked. With `PORKBUN_CONFIRM_WRITES=routing` only the writes that decide where
+the domain, its web traffic or its mail goes are confirmed: the nameservers, DNSSEC
+and glue records, URL and email forwards, DNS records (importing and restoring a
+zone too), Cloudflare records, and moving a domain to or from Cloudflare.
+Hosting files and `deploy_site`, webhooks, verification codes, transfer
+preparation and the Cloudflare proxy and zone settings then run without asking.
+Each question is one line that says what will happen, and never shows a
 secret (an authorization code or a verification code is named, not printed, and
 a webhook or forward address is shown as its host alone):
 
@@ -413,6 +420,18 @@ nothing, and `MCP_MAX_ACCESS=read` still refuses it. The server prints one
 line at start saying how many tools are confirmed. A value it does not know (`yes`,
 `enabled`) stops the server with the accepted ones, rather than leaving your
 DNS unconfirmed by mistake.
+
+**Record types that need no question.** With `true` or `routing`, a long list of
+records of the plain kinds can still be tiresome to approve one by one. Set
+`PORKBUN_FREE_RECORD_TYPES=A,AAAA,CNAME` and a `create_dns_record` or
+`create_cloudflare_record` whose `type` is on the list runs without asking. An
+`update_dns_record` or `delete_dns_record` is let through only when the record
+as it is now (the server reads it with `list_dns_records`, by its id) and, for an
+update, the type it would become are both on the list; a record it cannot find,
+or a lookup that fails, is asked. A Cloudflare edit or delete is always asked,
+and so is a dry run of anything that would be asked. Money is never affected, and
+a type that is not a record type Porkbun takes stops the server at start. With
+`PORKBUN_CONFIRM_WRITES` off, the list has no effect.
 
 ### The monthly caps, checked first
 
@@ -465,7 +484,10 @@ toolset`.** Fix the name; the message lists the ones there are
 ([Toolsets](#toolsets)).
 
 **The server will not start: `PORKBUN_CONFIRM_WRITES "..." is not one of
-true, 1, on, false, 0, off`.** Use one of those, or unset it.
+true, 1, on, routing, false, 0, off`.** Use one of those, or unset it.
+
+**The server will not start: `PORKBUN_FREE_RECORD_TYPES "..." names "...", not
+a record type`.** Name record types only, separated by commas, or unset it.
 
 **The assistant says a tool is not on this server.** Its toolset is not in
 `PORKBUN_TOOLSETS`: add it, or unset the variable to load every one.

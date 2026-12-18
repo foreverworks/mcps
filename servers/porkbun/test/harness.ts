@@ -51,7 +51,7 @@ export const CONFIRMING: GuardSettings = { maxAccess: "money", confirm: "elicit"
  */
 export const connect = async (env: NodeJS.ProcessEnv, settings: GuardSettings = CONFIRMING, answer: (line: string) => boolean = () => true) => {
   const deps = buildDeps(env);
-  const { policy } = loadToolsets(policyFromEnv(deps.porkbun.catalog, env).policy, env);
+  const { policy } = loadToolsets(policyFromEnv(deps.porkbun, env).policy, env);
   const audit: string[] = [];
   const server = new McpServer({ name: "porkbun", version: "test" });
   registerAll(guard(server, { service: "porkbun", policy, settings, log: (line) => audit.push(line) }), deps, policy);

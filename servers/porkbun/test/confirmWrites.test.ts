@@ -1,14 +1,16 @@
 /**
  * PORKBUN_CONFIRM_WRITES: off, the policy is what it always was; on, every
- * WRITE tool (and nothing read, nothing money) is confirmed with its own line.
- * Money is confirmed whatever the switch says: no value of it removes that.
+ * WRITE tool (and nothing read, nothing money) is confirmed with its own line;
+ * `routing`, only the ROUTING ones. PORKBUN_FREE_RECORD_TYPES lets records of
+ * the listed types through unasked. Money is confirmed whatever the settings
+ * say: no value of them removes that.
  */
 import { ACCESS_META, connectInMemory, guard, McpServer, needsPerson, REQUIRES_USER_META, type ToolArgs, type ToolPolicy, type ToolRule } from "@foreverworks/mcp-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildDeps } from "../src/composition.js";
-import { CONFIRM_WRITES_VARIABLE, confirmWritesFrom } from "../src/mcp/confirmWrites.js";
-import { CLASSIFIED, policyFor } from "../src/mcp/policy.js";
+import { CONFIRM_WRITES_VARIABLE, confirmWritesFrom, FREE_RECORD_TYPES_VARIABLE, freeRecordTypesFrom, RECORD_TYPES } from "../src/mcp/confirmWrites.js";
+import { CLASSIFIED, policyFor, policyGaps } from "../src/mcp/policy.js";
 import { CUT, LINE_MAX, LINED_WRITES, writeLine } from "../src/mcp/policy/writeLines.js";
 import { registerAll } from "../src/mcp/register.js";
 import { connect, json, keyFiles, stubFetch } from "./harness.js";
@@ -43,13 +45,16 @@ describe("reading the setting", () => {
     ["on", true],
     ["On", true],
     [" TRUE ", true],
+    ["routing", "routing"],
+    ["Routing", "routing"],
+    [" ROUTING ", "routing"],
   ] as const)("reads %j as %s", (value, expected) => {
     expect(confirmWritesFrom(value === undefined ? {} : { [CONFIRM_WRITES_VARIABLE]: value })).toBe(expected);
   });
 
-  it.each(["yes", "no", "enabled", "2", "tru", "all"])("stops the server at start on %j, naming the variable and the values", (value) => {
+  it.each(["yes", "no", "enabled", "2", "tru", "all", "route", "routings"])("stops the server at start on %j, naming the variable and the values", (value) => {
     expect(() => confirmWritesFrom({ [CONFIRM_WRITES_VARIABLE]: value })).toThrow(
-      new RegExp(`PORKBUN_CONFIRM_WRITES "${value}" is not one of true, 1, on, false, 0, off`),
+      new RegExp(`PORKBUN_CONFIRM_WRITES "${value}" is not one of true, 1, on, routing, false, 0, off`),
     );
   });
 
@@ -317,5 +322,189 @@ describe("through the server", () => {
     const { call, asked } = await connect({ ...keyFiles(), PORKBUN_CONFIRM_WRITES: "off" });
     await call("update_auto_renew", { domain: "example.com", status: "on" });
     expect(asked).toEqual(["porkbun: turn auto-renew ON for example.com: Porkbun charges account credit at every expiry"]);
+  });
+});
+
+describe("routing: only the writes that decide where a domain, its web and its mail go", () => {
+  const routing = policyFor(catalog, { confirmWrites: "routing" });
+  const confirmedNames = names.filter((name) => routing[name]?.access === "write" && needsPerson(routing[name] as ToolRule));
+
+  it("keeps its list in WRITE, once each, and the policy test stops the server on a stray name", () => {
+    expect(CLASSIFIED.routing.length).toBe(22);
+    expect(policyGaps(catalog)).toEqual([]);
+    expect(policyGaps(catalog, [...CLASSIFIED.routing, "register_domain"])).toEqual(["in ROUTING but not in WRITE: register_domain"]);
+    expect(policyGaps(catalog, [...CLASSIFIED.routing, "update_nameservers"])).toEqual(["named twice in ROUTING: update_nameservers"]);
+  });
+
+  it("confirms exactly the routing writes, each with its own line, still writes", () => {
+    expect([...confirmedNames].sort()).toEqual([...CLASSIFIED.routing].sort());
+    for (const name of CLASSIFIED.routing) expect(shown(routing, name, { domain: "example.com" }).length, name).toBeGreaterThan("porkbun: ".length + 8);
+  });
+
+  it("leaves hosting, webhooks, verification codes, transfer preparation and Cloudflare proxy and zone settings unconfirmed", () => {
+    const left = CLASSIFIED.write.filter((name) => !CLASSIFIED.routing.includes(name));
+    expect(left).toEqual(
+      expect.arrayContaining(["deploy_site", "delete_hosting", "update_webhook", "send_phone_verification_code", "prepare_transfer", "update_transfer_auth_code", "set_cloudflare_proxy", "set_cloudflare_zone_settings"]),
+    );
+    for (const name of left) expect(routing[name], name).toEqual({ access: "write" });
+  });
+
+  it("changes nothing for reads and money", () => {
+    for (const name of CLASSIFIED.money) expect(routing[name]?.access, name).toBe("money");
+    for (const name of names.filter((n) => off[n]?.access === "read")) expect(routing[name], name).toEqual({ access: "read" });
+  });
+
+  it("marks the routing writes for the client, and no other write", async () => {
+    const deps = buildDeps({});
+    const server = new McpServer({ name: "porkbun", version: "test" });
+    registerAll(guard(server, { service: "porkbun", policy: routing, log: () => undefined }), deps, routing);
+    const client = await connectInMemory(server);
+    const marked = (await client.listTools()).tools.filter((t) => t._meta?.[ACCESS_META] === "write" && t._meta?.[REQUIRES_USER_META] === true).map((t) => t.name);
+    expect(marked.sort()).toEqual([...CLASSIFIED.routing].sort());
+  });
+});
+
+describe("PORKBUN_FREE_RECORD_TYPES", () => {
+  it.each([
+    [undefined, []],
+    ["", []],
+    ["  ", []],
+    ["A", ["A"]],
+    ["a, aaaa ,Cname", ["A", "AAAA", "CNAME"]],
+    ["A,A,a", ["A"]],
+  ] as const)("reads %j as %j", (value, expected) => {
+    expect(freeRecordTypesFrom(value === undefined ? {} : { [FREE_RECORD_TYPES_VARIABLE]: value })).toEqual(expected);
+  });
+
+  it.each(["A,PTR", "SPF", "A,,AAAA", "A;AAAA", "all", "*", "A AAAA"])("stops the server at start on %j, naming the variable and the types", (value) => {
+    expect(() => freeRecordTypesFrom({ [FREE_RECORD_TYPES_VARIABLE]: value })).toThrow(/^PORKBUN_FREE_RECORD_TYPES ".*" names .*, not a record type: use a comma list of A, AAAA, CNAME, MX/);
+  });
+
+  it("accepts exactly the types the vendor's create_dns_record takes", () => {
+    const type = catalog.find((t) => t.name === "create_dns_record")?.inputSchema["type"] as unknown as { options?: readonly string[] } | undefined;
+    expect(type?.options).toEqual(RECORD_TYPES);
+  });
+
+  it("is checked even where it has no effect, so a typo cannot hide behind a setting that is off", async () => {
+    await expect(connect({ ...keyFiles(), PORKBUN_FREE_RECORD_TYPES: "A,PTR" })).rejects.toThrow(/PORKBUN_FREE_RECORD_TYPES/);
+  });
+});
+
+describe("free record types, through the server", () => {
+  const ZONE = [
+    { id: "1", name: "www.example.com", type: "A", content: "203.0.113.10", ttl: "600" },
+    { id: "2", name: "example.com", type: "MX", content: "mail.example.net", ttl: "600", prio: "10" },
+    { id: "3", name: "app.example.com", type: "CNAME", content: "example.com", ttl: "600" },
+  ];
+  /** The zone answers the read, anything else is a success; `retrieve` can be made to fail or answer another zone. */
+  const serve = (retrieve: () => Response = () => json({ status: "SUCCESS", records: ZONE })) =>
+    stubFetch((url) => (url.includes("/dns/retrieve/") ? retrieve() : json({ status: "SUCCESS" })));
+  const env = (confirm: string, types = "A,AAAA,CNAME") => ({ ...keyFiles(), PORKBUN_CONFIRM_WRITES: confirm, PORKBUN_FREE_RECORD_TYPES: types });
+
+  it.each(["routing", "true"])("with %s: a record of a free type is created unasked, any other type asks", async (mode) => {
+    const sent = serve();
+    const { call, asked } = await connect(env(mode));
+    expect((await call("create_dns_record", { domain: "example.com", type: "A", name: "www", content: "203.0.113.10" })).isError).toBe(false);
+    expect((await call("create_dns_record", { domain: "example.com", type: "CNAME", name: "x", content: "example.com" })).isError).toBe(false);
+    expect(asked).toEqual([]);
+    expect(sent.some((s) => s.url.includes("/dns/create/"))).toBe(true);
+    await call("create_dns_record", { domain: "example.com", type: "MX", content: "mail.example.net", prio: 10 });
+    expect(asked).toEqual(['porkbun: add the DNS record MX example.com with content "mail.example.net", priority 10 to example.com']);
+  });
+
+  it("applies to Cloudflare creates the same way, and never to a Cloudflare edit or delete", async () => {
+    serve();
+    const { call, asked } = await connect(env("routing"));
+    await call("create_cloudflare_record", { domain: "example.com", type: "A", name: "www", content: "203.0.113.10" });
+    expect(asked).toEqual([]);
+    await call("create_cloudflare_record", { domain: "example.com", type: "TXT", name: "@", content: "hello" });
+    await call("edit_cloudflare_record", { domain: "example.com", record_id: "abc", type: "A", content: "203.0.113.11" });
+    await call("delete_cloudflare_record", { domain: "example.com", record_id: "abc" });
+    expect(asked).toHaveLength(3);
+  });
+
+  it("an update or delete is unasked only when the record is of a free type now, and an update when it stays one", async () => {
+    const sent = serve();
+    const { call, asked } = await connect(env("routing"));
+    await call("update_dns_record", { domain: "example.com", record_id: "1", content: "203.0.113.20" });
+    await call("update_dns_record", { domain: "example.com", record_id: "1", type: "AAAA", content: "2001:db8::1" });
+    await call("delete_dns_record", { domain: "example.com", record_id: "3" });
+    expect(asked).toEqual([]);
+    expect(sent.filter((s) => s.url.includes("/dns/retrieve/"))).toHaveLength(3);
+    expect(sent.filter((s) => s.url.includes("/dns/edit/") || s.url.includes("/dns/delete/"))).toHaveLength(3);
+
+    await call("update_dns_record", { domain: "example.com", record_id: "1", type: "MX", content: "mail.example.net", prio: 10 });
+    await call("update_dns_record", { domain: "example.com", record_id: "2", ttl: 300 });
+    await call("delete_dns_record", { domain: "example.com", record_id: "2" });
+    expect(asked).toEqual([
+      'porkbun: change DNS record 1 of example.com to type MX, content "mail.example.net", priority 10',
+      "porkbun: change DNS record 2 of example.com to ttl 300",
+      "porkbun: delete DNS record 2 from example.com",
+    ]);
+  });
+
+  it("asks when the record is not found, when the lookup fails, and when the record has no usable id", async () => {
+    serve();
+    const missing = await connect(env("routing"));
+    await missing.call("delete_dns_record", { domain: "example.com", record_id: "99" });
+    expect(missing.asked).toEqual(["porkbun: delete DNS record 99 from example.com"]);
+
+    serve(() => json({ status: "ERROR", message: "no" }, 500));
+    const failing = await connect(env("routing"));
+    await failing.call("update_dns_record", { domain: "example.com", record_id: "1", ttl: 300 });
+    expect(failing.asked).toEqual(["porkbun: change DNS record 1 of example.com to ttl 300"]);
+
+    serve(() => json({ status: "SUCCESS", records: "not a list" }));
+    const odd = await connect(env("routing"));
+    await odd.call("delete_dns_record", { domain: "example.com", record_id: "1" });
+    expect(odd.asked).toHaveLength(1);
+  });
+
+  it("asks for a dry run exactly as for the real call", async () => {
+    serve();
+    const { call, asked } = await connect(env("routing"));
+    await call("create_dns_record", { domain: "example.com", type: "A", content: "203.0.113.10", dry_run: true });
+    expect(asked).toEqual([]);
+    await call("create_dns_record", { domain: "example.com", type: "MX", content: "mail.example.net", prio: 10, dry_run: true });
+    expect(asked).toHaveLength(1);
+  });
+
+  it("with routing, a write outside the routing set stays unasked, and with true it asks, whatever the types", async () => {
+    serve();
+    const routing = await connect(env("routing"));
+    await routing.call("delete_hosting_file", { domain: "example.com", path: "old" });
+    expect(routing.asked).toEqual([]);
+    const all = await connect(env("true"));
+    await all.call("delete_hosting_file", { domain: "example.com", path: "old" });
+    expect(all.asked).toHaveLength(1);
+  });
+
+  it("does nothing where writes are not confirmed, and without a list every record write asks, as before", async () => {
+    serve();
+    const off = await connect(env("off"));
+    await off.call("create_dns_record", { domain: "example.com", type: "MX", content: "mail.example.net", prio: 10 });
+    expect(off.asked).toEqual([]);
+    const none = await connect({ ...keyFiles(), PORKBUN_CONFIRM_WRITES: "routing" });
+    await none.call("create_dns_record", { domain: "example.com", type: "A", content: "203.0.113.10" });
+    await none.call("delete_dns_record", { domain: "example.com", record_id: "1" });
+    expect(none.asked).toHaveLength(2);
+  });
+
+  it("says in the tool's description when the server asks, and still marks it for the client", async () => {
+    serve();
+    const { client } = await connect(env("routing"), { maxAccess: "money", confirm: "client" });
+    const tools = (await client.listTools()).tools;
+    const create = tools.find((t) => t.name === "create_dns_record");
+    expect(create?.description).toContain("the client asks the user to approve each call unless its record type is one of A, AAAA, CNAME.");
+    expect(create?._meta?.[REQUIRES_USER_META]).toBe(true);
+    expect(tools.find((t) => t.name === "delete_dns_record")?.description).toContain("each call unless the record is, and stays, one of A, AAAA, CNAME.");
+    expect(tools.find((t) => t.name === "edit_cloudflare_record")?.description).toContain("approve each call.");
+  });
+
+  it("never touches money: the same lines and class under every setting", async () => {
+    for (const mode of ["routing", "true", "false"]) {
+      const policy = policyFor(catalog, { confirmWrites: mode === "routing" ? "routing" : mode === "true", freeRecordTypes: [...RECORD_TYPES] });
+      for (const name of CLASSIFIED.money) expect(policy[name]?.access, `${name} ${mode}`).toBe("money");
+    }
   });
 });
