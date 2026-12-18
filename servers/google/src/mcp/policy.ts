@@ -1,5 +1,6 @@
 import { mergePolicies, toolsetPolicy, type ToolPolicy, type Toolsets } from "@foreverworks/mcp-kit";
 
+import { forwardLine, replyLine, sendDraftLine, sendMessageLine, sends } from "../gmail/mcp/summaries.js";
 import { COLLABORATION } from "../collaboration/policy.js";
 import type { ConsentProduct } from "../consent/domain/consent.js";
 import { CONSENT } from "../consent/policy.js";
@@ -15,7 +16,11 @@ import { TASKS } from "../tasks/policy.js";
  * Every tool of the server, classified (packages/mcp-kit, policy.ts), one map
  * per product so each product's list sits beside its tools. Nothing here is
  * `money`; the outward writes (a sent mail, an invitation answered) are `write`,
- * and their descriptions say a send needs the user's explicit go. A write marked
+ * and their descriptions say a send needs the user's explicit go. A mail that
+ * leaves (send_message, send_draft, reply or forward with send) and a change to
+ * who can open a file (share_file, update_permission) are marked `confirm`, so a
+ * deployment that sets MCP_CONFIRM has the server itself ask a person; reply and
+ * forward ask only with send true, and a draft they save stays free. A write marked
  * `idempotent` sets a state rather than adding one (labels on or off, a message
  * in or out of the trash); test/gmail/idempotent.test.ts holds each to that.
  */
@@ -38,10 +43,10 @@ const GMAIL: ToolPolicy = {
   create_draft: { access: "write" },
   update_draft: { access: "write" },
   delete_draft: { access: "write" },
-  send_draft: { access: "write" },
-  send_message: { access: "write" },
-  reply: { access: "write" },
-  forward: { access: "write" },
+  send_draft: { access: "write", confirm: true, summary: sendDraftLine },
+  send_message: { access: "write", confirm: true, summary: sendMessageLine },
+  reply: { access: "write", confirm: true, summary: replyLine, confirmWhen: sends, confirmWhenText: "that sends" },
+  forward: { access: "write", confirm: true, summary: forwardLine, confirmWhen: sends, confirmWhenText: "that sends" },
   create_label: { access: "write" },
   update_label: { access: "write" },
   delete_label: { access: "write" },

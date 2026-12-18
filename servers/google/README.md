@@ -8,8 +8,13 @@ deletes mail or a file for good: Gmail and Drive keep the trash for 30 days.
 
 **Mail stays a draft until you say send.** Sending, sharing a file and
 publishing a revision are `write` tools that tell your assistant to wait for
-your explicit go. The server does not ask you itself; your client can, before
-each call. `MCP_MAX_ACCESS=read` makes the server read-only.
+your explicit go. Sending a mail (`send_message`, `send_draft`, `reply` and
+`forward` with `send`) and changing who can open a file (`share_file`,
+`update_permission`) are also confirmed by a person where the deployment sets
+`MCP_CONFIRM`: your client asks by default, or the server asks you itself
+(`elicit`, `approvals`), so a client that calls the endpoint directly cannot skip
+you. A reply or forward saved as a draft is not asked. `MCP_MAX_ACCESS=read`
+makes the server read-only.
 
 **You need** one or more Google accounts, a browser, and about ten minutes
 for `npx -y @foreverworks/mcp-google setup`, which walks you through the rest:
@@ -382,8 +387,8 @@ wrong identity goes out under that identity.
 | `list_filters` | read | Filters, with the search each one's criteria amount to. |
 | `get_draft` / `list_drafts` | read | Drafts, each with its Gmail web link. |
 | `create_draft` / `update_draft` / `delete_draft` | write | Drafts: the default for anything addressed to someone. |
-| `reply` / `forward` | write | Threaded for every party; a draft unless `send` is true. |
-| `send_draft` / `send_message` | write | Send. Only on the user's explicit go for that message. |
+| `reply` / `forward` | write | Threaded for every party; a draft unless `send` is true, which a person confirms (`MCP_CONFIRM`). |
+| `send_draft` / `send_message` | write | Send. Only on the user's explicit go for that message, which a person confirms (`MCP_CONFIRM`). |
 | `modify_labels` / `modify_labels_matching` | write | Archive, mark read, star, file: labels on given threads, or on every thread a search matches (a dry run by default). |
 | `create_label` / `update_label` / `delete_label` | write | User labels; system labels are refused. |
 | `create_filter` / `delete_filter` | write | Filters that set labels (no forwarding); one that sends mail to TRASH or SPAM needs `discard`. |
@@ -455,7 +460,7 @@ and Slides account.
 | `add_comment` / `reply_to_comment` | write | A new thread, or a reply that may resolve or reopen one. |
 | `edit_comment` / `delete_comment` | write | A comment's or a reply's text changed, or removed. |
 | `list_permissions` | read | Who has access and how, and the link sharing in a line. |
-| `share_file` / `update_permission` / `remove_permission` | write | Access given to a person, group, domain or anyone with the link, changed or taken away; Drive's email only when asked. Only on the user's explicit go. |
+| `share_file` / `update_permission` / `remove_permission` | write | Access given to a person, group, domain or anyone with the link, changed or taken away; Drive's email only when asked. Only on the user's explicit go; `share_file` and `update_permission` are also confirmed by a person (`MCP_CONFIRM`). |
 | `list_revisions` | read | A file's revisions: who, when, and the formats an old one can be saved as. |
 | `download_revision` | read | One revision into the downloads folder, checked against its MD5, or exported for a Google file. |
 | `update_revision` | write | Keep a revision forever, or publish a Google file's revision to the web (only on the user's explicit go). |

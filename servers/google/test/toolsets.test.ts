@@ -35,7 +35,8 @@ const INSTRUCTIONS_ALL =
   "contacts with a Workspace directory, and Meet's transcripts. Start with list_accounts: one account label is one identity " +
   "in every product. search_threads, agenda, free_busy, list_tasks and find_people read every account when none is given; " +
   "every write names its account (Drive tools take none). For mail, create_draft is the default: send_message, send_draft, " +
-  "reply or forward with send, and share_file act only on the user's explicit go for that message or file. Before any " +
+  "reply or forward with send, and share_file act only on the user's explicit go for that message or file, and the server asks a person first where " +
+  "its deployment sets MCP_CONFIRM. Before any " +
   "batch_update_* call, editors_api_reference says what each request takes. When a grant is missing or lapsed, begin_consent " +
   "gives the account's owner a link to open, and complete_consent takes the address it lands on.";
 
@@ -86,7 +87,7 @@ describe("GOOGLE_TOOLSETS=gmail,calendar", () => {
       "Several Google accounts through one server: Gmail and Calendar. Start with list_accounts: one account label is one identity " +
         "in every product. search_threads, agenda and free_busy read every account when none is given; every write names its account. " +
         "For mail, create_draft is the default: send_message, send_draft, reply or forward with send act only on the user's explicit go " +
-        "for that message. When a grant is missing or lapsed, begin_consent gives the account's owner a link to open, and " +
+        "for that message, and the server asks a person first where its deployment sets MCP_CONFIRM. When a grant is missing or lapsed, begin_consent gives the account's owner a link to open, and " +
         "complete_consent takes the address it lands on.",
     );
   });

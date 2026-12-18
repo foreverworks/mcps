@@ -32,7 +32,7 @@ export const instructionsFor = (loaded: readonly Toolset[]): string => {
       ? []
       : [
           `${has("gmail") ? "For mail, create_draft is the default: " : ""}${sends.join(", and ")} ` +
-            `${has("gmail") ? "act" : "acts"} only on the user's explicit go for that ${listed(only([["gmail", "message"], ["collaboration", "file"]]), "or")}.`,
+            `${has("gmail") ? "act" : "acts"} only on the user's explicit go for that ${listed(only([["gmail", "message"], ["collaboration", "file"]]), "or")}, and the server asks a person first where its deployment sets MCP_CONFIRM.`,
         ]),
     ...(editors.length > 0 ? ["Before any batch_update_* call, editors_api_reference says what each request takes."] : []),
     "When a grant is missing or lapsed, begin_consent gives the account's owner a link to open, and complete_consent takes the address it lands on.",

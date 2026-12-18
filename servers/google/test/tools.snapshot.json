@@ -3228,7 +3228,7 @@
   {
     "name": "forward",
     "title": "Forward",
-    "description": "Forward a message WITH its attachments, under Gmail's 'Forwarded message' block, with an optional note above it (body_text / body_html). Creates a DRAFT unless send is true. Extra attachments can be added.",
+    "description": "Forward a message WITH its attachments, under Gmail's 'Forwarded message' block, with an optional note above it (body_text / body_html). Creates a DRAFT unless send is true. Extra attachments can be added. Acts outside the computer: the client asks the user to approve each call that sends.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3332,7 +3332,8 @@
       "openWorldHint": true
     },
     "_meta": {
-      "foreverworks.com/access": "write"
+      "foreverworks.com/access": "write",
+      "anthropic/requiresUserInteraction": true
     }
   },
   {
@@ -5465,7 +5466,7 @@
   {
     "name": "reply",
     "title": "Reply",
-    "description": "Answer a message, threaded properly for every party: the original's threadId, In-Reply-To and References, a 'Re:' subject, and the recipients Gmail's own Reply picks (Reply-To when the original has one, else From; a reply to a message you SENT goes to its recipients). Goes out from the alias the original reached. Creates a DRAFT unless send is true. `to` replaces the computed recipients; `cc` and `bcc` add to them.",
+    "description": "Answer a message, threaded properly for every party: the original's threadId, In-Reply-To and References, a 'Re:' subject, and the recipients Gmail's own Reply picks (Reply-To when the original has one, else From; a reply to a message you SENT goes to its recipients). Goes out from the alias the original reached. Creates a DRAFT unless send is true. `to` replaces the computed recipients; `cc` and `bcc` add to them. Acts outside the computer: the client asks the user to approve each call that sends.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5574,7 +5575,8 @@
       "openWorldHint": true
     },
     "_meta": {
-      "foreverworks.com/access": "write"
+      "foreverworks.com/access": "write",
+      "anthropic/requiresUserInteraction": true
     }
   },
   {
@@ -5821,7 +5823,7 @@
   {
     "name": "send_draft",
     "title": "Send draft",
-    "description": "Send an existing draft as it stands. SENDING IS OUTWARD-FACING AND CANNOT BE UNDONE: only send when the user has explicitly approved THIS message (its recipients and its text) in the current conversation. Otherwise create a draft and give the user its webUrl. Returns the sent message's webUrl.",
+    "description": "Send an existing draft as it stands. SENDING IS OUTWARD-FACING AND CANNOT BE UNDONE: only send when the user has explicitly approved THIS message (its recipients and its text) in the current conversation. Otherwise create a draft and give the user its webUrl. Returns the sent message's webUrl. Acts outside the computer: the client asks the user to approve each call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5849,13 +5851,14 @@
       "openWorldHint": true
     },
     "_meta": {
-      "foreverworks.com/access": "write"
+      "foreverworks.com/access": "write",
+      "anthropic/requiresUserInteraction": true
     }
   },
   {
     "name": "send_message",
     "title": "Send message",
-    "description": "Send a NEW message immediately. SENDING IS OUTWARD-FACING AND CANNOT BE UNDONE: only send when the user has explicitly approved THIS message (its recipients and its text) in the current conversation. Otherwise create a draft and give the user its webUrl. Prefer create_draft. To answer an existing message use reply, which threads it. Returns the sent message's webUrl.",
+    "description": "Send a NEW message immediately. SENDING IS OUTWARD-FACING AND CANNOT BE UNDONE: only send when the user has explicitly approved THIS message (its recipients and its text) in the current conversation. Otherwise create a draft and give the user its webUrl. Prefer create_draft. To answer an existing message use reply, which threads it. Returns the sent message's webUrl. Acts outside the computer: the client asks the user to approve each call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5944,7 +5947,8 @@
       "openWorldHint": true
     },
     "_meta": {
-      "foreverworks.com/access": "write"
+      "foreverworks.com/access": "write",
+      "anthropic/requiresUserInteraction": true
     }
   },
   {
@@ -5996,7 +6000,7 @@
   {
     "name": "share_file",
     "title": "Share a file",
-    "description": "Give a person or group (email_address), a domain, or anyone with the link access to a Drive file, as reader, commenter, writer (organizer roles on shared drives), with an optional expiry. Drive's email goes out only with notify: true, with `message` in it. Making someone the owner needs transfer_ownership: true. It changes who can open the file: do it only on the user's explicit go for this file and these people.",
+    "description": "Give a person or group (email_address), a domain, or anyone with the link access to a Drive file, as reader, commenter, writer (organizer roles on shared drives), with an optional expiry. Drive's email goes out only with notify: true, with `message` in it. Making someone the owner needs transfer_ownership: true. It changes who can open the file: do it only on the user's explicit go for this file and these people. Acts outside the computer: the client asks the user to approve each call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -6082,7 +6086,8 @@
       "openWorldHint": true
     },
     "_meta": {
-      "foreverworks.com/access": "write"
+      "foreverworks.com/access": "write",
+      "anthropic/requiresUserInteraction": true
     }
   },
   {
@@ -6619,7 +6624,7 @@
   {
     "name": "update_permission",
     "title": "Change someone's access",
-    "description": "A permission's role or expiry (or its expiry removed). Making someone the owner needs transfer_ownership: true. It changes who can open the file: do it only on the user's explicit go for this file and these people.",
+    "description": "A permission's role or expiry (or its expiry removed). Making someone the owner needs transfer_ownership: true. It changes who can open the file: do it only on the user's explicit go for this file and these people. Acts outside the computer: the client asks the user to approve each call.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -6680,7 +6685,8 @@
       "openWorldHint": true
     },
     "_meta": {
-      "foreverworks.com/access": "write"
+      "foreverworks.com/access": "write",
+      "anthropic/requiresUserInteraction": true
     }
   },
   {
