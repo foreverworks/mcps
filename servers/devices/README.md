@@ -81,12 +81,13 @@ and two brokers would each lease a device the other holds.
 | `DEVICES_STATE_DIR` | no | Where `state.json` (leases, queue, quarantines) and ssh's `known_hosts` go; created on first use. Default in [docs/configuration.md](../../docs/configuration.md#conventions). |
 | `DEVICES_BOX` | no | The name `status` gives this broker when the catalog has no `box`. Default: the hostname. |
 | `DEVICES_ARTIFACT_DIR` | no | Where uploaded flows and apps, and the folders a flow runs in, are kept while their lease lasts (one folder per lease). Default: `artifacts` in the state directory. Folders no live lease owns are deleted, so give it a directory nothing else uses. |
-| `DEVICES_OUTBOX_DIR` | no | Where `run_flow` and `screenshot` put the logs and PNGs they hand back. Default: `outbox` in the state directory. To let a client fetch them over HTTP, give the server's file endpoint (`MCP_HTTP_FILES_OUTBOX`) the same directory ([docs/configuration.md](../../docs/configuration.md)). |
+| `DEVICES_OUTBOX_DIR` | no | Where `run_flow` and `screenshot` put the logs and PNGs they hand back, under names with a random part. Default: `outbox` in the state directory. To let a client fetch them over HTTP, give the server's file endpoint (`MCP_HTTP_FILES_OUTBOX`) the same directory ([docs/configuration.md](../../docs/configuration.md)): when both are set and differ, the broker refuses to start, since the links would lead nowhere. |
 | `DEVICES_MAESTRO` | no | The Maestro command for Android runs on the broker's machine. Default: `maestro` on the `PATH` (the image has it). |
 | `DEVICES_UPLOAD_MAX_MB` | no | The largest single upload, 1 to 8192 (default 512). |
+| `DEVICES_UNPACKED_MAX_MB` | no | What one archive may hold once unpacked, 1 to 65536 (default 2048): a few megabytes of zeros can unpack to gigabytes, so the archive's own listing is summed at `upload_commit`. |
 | `DEVICES_LEASE_UPLOAD_MAX_MB` | no | Everything one lease may hold at once, uploads in flight counted at their declared size, 1 to 16384 (default 1024). |
 | `DEVICES_CHUNK_MAX_KB` | no | The most one `upload_chunk` carries before base64, 16 to 2048 (default 1024). Base64 adds a third, and the HTTP body limit (`MCP_HTTP_MAX_BODY`, 4 MiB by default) must stay above that. |
-| `DEVICES_FLOW_MAX_SECONDS` | no | The longest one flow may run, 10 to 7200 (default 780). A run is one tool call, which the server ends at `MCP_HTTP_TIMEOUT_MS` (15 minutes by default): raise both together, never this one alone. |
+| `DEVICES_FLOW_MAX_SECONDS` | no | The longest one flow may run, 10 to 7200 (default 700). A run is one tool call, which the server ends at `MCP_HTTP_TIMEOUT_MS` (15 minutes by default, which the broker reads): this plus two minutes for unpacking and the final screenshot must fit in that less 30 seconds, or the broker reports a `config` failure naming both. Raise `MCP_HTTP_TIMEOUT_MS` first. A single run is also cut shorter, with a `timeout_note`, when setup and the copy to a Mac took the call's time. |
 | `DEVICES_FLOW_MAX_RUNS` | no | Flows the broker runs at once, 1 to 64 (default 4). Each is a Java process of a few hundred megabytes. |
 
 A limit that is not a whole number in its range is a `config` failure on every tool, naming the variable.
@@ -420,7 +421,9 @@ release        { "session": "...", "state": "dirty" }
 - **What a flow archive holds.** The folder as it is on your side, packed so that
   `path` is inside it: `tar czf flows.tar.gz .maestro` makes `.maestro/login.yaml`. `path` defaults to `.`, the
   whole folder. Names, links and sizes are checked before anything is written: an archive with a
-  symbolic or hard link, an absolute path, a `..`, or no `.yaml` file is refused at `commit`, naming what is wrong.
+  symbolic or hard link, an absolute path, a `..` (a backslash counts as a slash, as a Windows zip may use it), no `.yaml` file, or more
+  unpacked than `DEVICES_UNPACKED_MAX_MB` is refused at `commit`, naming what is wrong. Unpacking drops the archive's owner and modes and makes
+  everything writable, so a folder of mode 000 cannot make the lease's files impossible to delete.
 - **What an app is.** Android: the `.apk`, replaced if installed (`grant_permissions` adds `-g`).
   iOS: the simulator build's `.app` folder zipped (`zip -r MyApp.zip MyApp.app`), or an `.ipa`
   built for a simulator. A zipped `.app` that holds a link is refused.
@@ -445,6 +448,9 @@ release        { "session": "...", "state": "dirty" }
   the flow as Maestro's `-e NAME=value`, readable as `${NAME}`. One run per lease at a time, a few across the
   broker. Releasing the lease, its expiry, or cancelling the call stops Maestro (on the Mac too) and says `cancelled`.
   A run counts as your activity: it keeps the lease from going idle.
+- **Only the deployment's own agents run flows.** A flow runs in the broker's own account (a Java process on its machine, or the Mac's
+  `maestro`), so `run_flow` answers a guest tenant ([Tenants](#tenants)) with a refusal. A guest can still upload, `install_app` where the
+  broker can reach its device, and `screenshot`.
 - **Everything goes with the lease.** Uploads, artifacts, unpacked folders and the Mac's copy of them are
   deleted when the lease ends, by release or expiry; the broker also sweeps folders no live lease owns, and cleans
   each Mac's `~/.devices-broker` of dead leases once an hour. Artifacts do not survive a restart of the broker: upload again.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_LIMITS, androidAccess, androidMaestroArgs, archiveProblem, envProblem, flowPathProblem, formatOf, holdsApp, holdsFlow, judge, limitsFrom, listingNames, listingTypes, plain, tailOf } from "../src/domain/drive.js";
+import { DEFAULT_LIMITS, androidAccess, androidMaestroArgs, archiveProblem, envProblem, flowPathProblem, formatOf, holdsApp, holdsFlow, judge, limitsFrom, killPattern, listingNames, plain, tailOf, tarListing, unpackedProblem, zipListing } from "../src/domain/drive.js";
 import { DEFAULT_TENANT, type Device } from "../src/domain/catalog.js";
 
 const device = (extra: Partial<Device>): Device => ({ id: "d", platform: "android", host: "h", profile: "p", mode: "spawn", maestro: true, tenant: DEFAULT_TENANT, ...extra });
@@ -44,10 +44,34 @@ describe("what an archive may hold", () => {
     expect(archiveProblem(["a", "b\nc"], ["-"])).toMatch(/newline/);
   });
 
-  it("reads names and kinds from listings, as tar and zipinfo print them", () => {
+  it("reads names, kinds and sizes from a tar listing, and drops a row it cannot read so the counts disagree", () => {
     expect(listingNames("a/\na/b.yaml\n")).toEqual(["a/", "a/b.yaml"]);
-    expect(listingTypes("drwxr-xr-x 0/0 0 2026-12-18 10:00 a/\n-rw-r--r-- 0/0 3 2026-12-18 10:00 a/b.yaml\nlrwxrwxrwx 0/0 0 2026-12-18 10:00 l -> a\n")).toEqual(["d", "-", "l"]);
-    expect(listingTypes("Archive:  x.zip\n-rw-r--r--  3.0 unx  4 b- stor 26-Dec-18 10:00 a.yaml\n1 file, 4 bytes uncompressed\n")).toEqual(["-"]);
+    const verbose = "drwxr-xr-x 0/0 0 2026-12-18 10:00 a/\n-rw-r--r-- 1000/1000 3141 2026-12-18 10:00:05 a/b.yaml\nlrwxrwxrwx 0/0 0 2026-12-18 10:00 l -> a\n";
+    expect(tarListing("a/\na/b.yaml\nl\n", verbose)).toEqual({ names: ["a/", "a/b.yaml", "l"], types: ["d", "-", "l"], sizes: [0, 3141, 0] });
+    const odd = tarListing("a\nb\n", "-rw-r--r-- 0/0 1,2 2026-12-18 10:00 a\n");
+    expect([odd.names.length, odd.types.length]).toEqual([2, 0]);
+  });
+
+  it("reads a zip's entries from unzip -Z, a Windows zip's FAT permissions included, and refuses what its own count contradicts", () => {
+    const unix = "Archive:  x.zip\ndrwxr-xr-x  3.0 unx        0 bx stor 26-Dec-18 10:00 a/\n-rw-r--r--  3.0 unx     4096 tx defN 26-Dec-18 10:00 a/b c.yaml\n2 files, 4096 bytes uncompressed, 80 bytes compressed:  98%\n";
+    expect(zipListing(unix)).toEqual({ names: ["a/", "a/b c.yaml"], types: ["d", "-"], sizes: [0, 4096] });
+    const windows = "Archive:  w.zip\ndrwx---     2.0 fat        0 bx stor 26-Dec-18 10:00 .maestro/\n-rw-a--     2.0 fat      120 tx defN 26-Dec-18 10:00 .maestro/login.yaml\n2 files, 120 bytes uncompressed, 90 bytes compressed:  25%\n";
+    expect(zipListing(windows)).toEqual({ names: [".maestro/", ".maestro/login.yaml"], types: ["d", "-"], sizes: [0, 120] });
+    expect(zipListing("-rw-r--r--  3.0 unx 4 tx defN 26-Dec-18 10:00 a\n-rw-r--r--  3.0 unx 4 tx defN 26-Dec-18 10:00 b\nc\n1 file, 8 bytes uncompressed, 8 bytes compressed:  0%\n")).toBeUndefined();
+    expect(zipListing("Archive:  x.zip\n")).toBeUndefined();
+  });
+
+  it("refuses an archive that unpacks to more than the cap, however small it is packed", () => {
+    expect(unpackedProblem([100, 200], 300)).toBeUndefined();
+    expect(unpackedProblem([100, 201], 300)).toMatch(/over the 0 MiB a lease may unpack/);
+    expect(unpackedProblem([4 * 1024 ** 3], 2048 * 1024 ** 2)).toMatch(/unpacks to 4096 MiB, over the 2048 MiB/);
+  });
+
+  it("treats a backslash as a separator in an entry's name, as a Windows zip may use it", () => {
+    expect(archiveProblem(["a\\..\\..\\x"], ["-"])).toMatch(/climbs out/);
+    expect(archiveProblem(["\\x"], ["-"])).toMatch(/unsafe name/);
+    expect(archiveProblem(["C:\\x"], ["-"])).toMatch(/unsafe name/);
+    expect(archiveProblem([".maestro\\login.yaml"], ["-"])).toBeUndefined();
   });
 
   it("knows a flow folder from an iOS app bundle", () => {
@@ -112,6 +136,26 @@ describe("how Maestro is pointed at an Android device", () => {
   });
 });
 
+describe("finding what runs in a folder on the Mac", () => {
+  const found = (folder: string, commandLine: string): boolean => new RegExp(killPattern(folder)).test(commandLine);
+
+  it("finds a run of the folder itself and of a flow in it, and never another folder whose name starts the same", () => {
+    const run = ".devices-broker/ls-1/run-2";
+    expect(found(run, "java -cp x maestro.cli.AppKt --device U test /Users/me/.devices-broker/ls-1/run-2")).toBe(true);
+    expect(found(run, "java maestro test -e A=1 /Users/me/.devices-broker/ls-1/run-2/.maestro/login.yaml")).toBe(true);
+    expect(found(run, "maestro --device U test /Users/me/.devices-broker/ls-1/run-2 --format junit")).toBe(true);
+    expect(found(run, "maestro test /Users/me/.devices-broker/ls-1/run-21/a.yaml")).toBe(false);
+    expect(found(run, "maestro test /Users/me/.devices-broker/ls-10/run-2/a.yaml")).toBe(false);
+    expect(found(".devices-broker/ls-1", "maestro test /Users/me/.devices-broker/ls-1/run-2")).toBe(true);
+    expect(found(".devices-broker/ls-1", "maestro test /Users/me/.devices-broker/ls-10/run-2")).toBe(false);
+  });
+
+  it("does not match the remote shell's own command line, which holds the pattern", () => {
+    const pattern = killPattern(".devices-broker/ls-1/run-2");
+    expect(new RegExp(pattern).test(`zsh -c pkill -f '${pattern}' || true`)).toBe(false);
+  });
+});
+
 describe("the limits", () => {
   it("are the defaults with nothing set, and read from the environment in the units the README names", () => {
     expect(limitsFrom({})).toEqual(DEFAULT_LIMITS);
@@ -122,6 +166,19 @@ describe("the limits", () => {
       flowMaxSeconds: 300,
       flowMaxConcurrent: 2,
     });
+  });
+
+  it("read the unpack cap, and take the call's time from the server's own limit", () => {
+    expect(limitsFrom({ DEVICES_UNPACKED_MAX_MB: "512" }).unpackedMaxBytes).toBe(512 * 1024 * 1024);
+    expect(limitsFrom({}).callBudgetMs).toBe(870_000);
+    expect(limitsFrom({ MCP_HTTP_TIMEOUT_MS: "1800000", DEVICES_FLOW_MAX_SECONDS: "1500" })).toMatchObject({ callBudgetMs: 1_770_000, flowMaxSeconds: 1500 });
+  });
+
+  it("refuse a flow cap that a call cannot hold with its unpacking and its final screen, naming both settings", () => {
+    expect(() => limitsFrom({ DEVICES_FLOW_MAX_SECONDS: "800" })).toThrow(/DEVICES_FLOW_MAX_SECONDS 800 s plus 120 s .* 870 s \(MCP_HTTP_TIMEOUT_MS less 30 s\)/);
+    expect(() => limitsFrom({ MCP_HTTP_TIMEOUT_MS: "300000" })).toThrow(/DEVICES_FLOW_MAX_SECONDS 700/);
+    expect(limitsFrom({ MCP_HTTP_TIMEOUT_MS: "300000", DEVICES_FLOW_MAX_SECONDS: "100" }).flowMaxSeconds).toBe(100);
+    expect(() => limitsFrom({ MCP_HTTP_TIMEOUT_MS: "soon" })).toThrow(/MCP_HTTP_TIMEOUT_MS "soon"/);
   });
 
   it("refuse a value that is not a whole number in its range, naming the variable", () => {

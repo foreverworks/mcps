@@ -251,7 +251,7 @@ describe("run_flow on an Android slot", () => {
   it("runs Maestro against the slot's door in the unpacked folder, and answers passed with the log, the log file and the final screen", async () => {
     const p = await readyAndroid();
     const answer = await run(p, { env: { USER_NAME: "ana", PASSWORD: "it's a secret" } });
-    expect(answer).toMatchObject({ status: "passed", passed: true, platform: "android", artifact: "ar-1", path: ".maestro/login.yaml", run: 1, exit_code: 0, log_file: `/outbox/${p.lease}-run-1.log`, screenshot_file: `/outbox/${p.lease}-run-1-final.png` });
+    expect(answer).toMatchObject({ status: "passed", passed: true, platform: "android", artifact: "ar-1", path: ".maestro/login.yaml", run: 1, exit_code: 0, log_file: `/outbox/${p.lease}-run-1-rand.log`, screenshot_file: `/outbox/${p.lease}-run-1-rand-final.png` });
     expect((answer as { log_tail: string }).log_tail).toMatch(/Tap on "Sign in"\.\.\. COMPLETED/);
     const [maestro] = p.world.drive.maestro;
     expect(maestro?.argv).toEqual(["maestro", "--host", "127.0.0.1", "--port", "16000", "--platform", "android", "--driver-host-port", "40001", "test", "--test-output-dir", `/files/${p.lease}/run-1/out/test`, "--debug-output", `/files/${p.lease}/run-1/out/debug`, "-e", "USER_NAME=ana", "-e", "PASSWORD=it's a secret", ".maestro/login.yaml"]);
@@ -261,8 +261,8 @@ describe("run_flow on an Android slot", () => {
     // Not the broker's whole environment: its settings are not a flow's to read.
     expect(maestro?.inherit).toContain("PATH");
     expect(maestro?.inherit).not.toContain("DEVICES_CATALOG_FILE");
-    expect(p.world.drive.outbox.get(`${p.lease}-run-1-final.png`)).toEqual(PNG_BYTES);
-    expect(p.world.drive.outbox.get(`${p.lease}-run-1.log`)?.toString()).toMatch(/Launch app/);
+    expect(p.world.drive.outbox.get(`${p.lease}-run-1-rand-final.png`)).toEqual(PNG_BYTES);
+    expect(p.world.drive.outbox.get(`${p.lease}-run-1-rand.log`)?.toString()).toMatch(/Launch app/);
     // The unpacked folder is gone once the run ends.
     expect(p.world.drive.processes).toContain(`remove ${p.lease}/run-1`);
   });
@@ -289,7 +289,7 @@ describe("run_flow on an Android slot", () => {
     expect(answer.log_tail.length).toBeLessThan(8_400);
     expect(answer.log_tail).toMatch(/^\.\.\. \(earlier output cut\)/);
     expect(answer.log_tail).toMatch(/last step\.\.\. COMPLETED\n$/);
-    expect(p.world.drive.outbox.get(`${p.lease}-run-1.log`)?.length).toBeGreaterThan(30_000);
+    expect(p.world.drive.outbox.get(`${p.lease}-run-1-rand.log`)?.length).toBeGreaterThan(30_000);
   });
 
   it("keeps working when the screen cannot be taken, and says so", async () => {
@@ -307,8 +307,8 @@ describe("run_flow on an Android slot", () => {
     expect(await refused(call({ path: "/etc/passwd" }))).toMatch(/relative path inside the flow folder/);
     expect(await refused(call({ path: "a;b" }))).toMatch(/relative path/);
     expect(await refused(call({ env: { "bad-name": "x" } }))).toMatch(/env name "bad-name"/);
-    expect(await refused(call({ timeoutSeconds: 5 }))).toMatch(/timeout_seconds is 10 to 780/);
-    expect(await refused(call({ timeoutSeconds: 781 }))).toMatch(/timeout_seconds is 10 to 780/);
+    expect(await refused(call({ timeoutSeconds: 5 }))).toMatch(/timeout_seconds is 10 to 700/);
+    expect(await refused(call({ timeoutSeconds: 701 }))).toMatch(/timeout_seconds is 10 to 700/);
     expect(p.world.drive.maestro).toEqual([]);
   });
 
@@ -389,14 +389,14 @@ describe("run_flow on an iOS simulator", () => {
     const { ours, world, lease } = await readyIos();
     const flows = await send(ours, { kind: "flow", name: "flows.tgz", bytes: FLOWS });
     const answer = await ours.runFlow({ session: A, artifact: flows, path: ".maestro/login.yaml", env: { LOGIN: "o'neil" }, timeoutSeconds: 300 });
-    expect(answer).toMatchObject({ status: "passed", platform: "ios", run: 1, screenshot_file: `/outbox/${lease}-run-1-final.png` });
+    expect(answer).toMatchObject({ status: "passed", platform: "ios", run: 1, screenshot_file: `/outbox/${lease}-run-1-rand-final.png` });
     const into = `.devices-broker/${lease}/run-1`;
     expect(world.drive.copies[0]).toBe(`to runner@mac-1.example.com:.devices-broker/${lease}/${flows}.tgz <- /files/${lease}/${flows}.tgz`);
-    expect(world.drive.remote).toContain(`tar -xf .devices-broker/${lease}/${flows}.tgz -C ${into} --no-same-owner && { test -e ${into}/'.maestro/login.yaml' || exit 3; }`);
+    expect(world.drive.remote).toContain(`tar -xf .devices-broker/${lease}/${flows}.tgz -C ${into} --no-same-owner && chmod -R u+rwX ${into} && { test -e ${into}/'.maestro/login.yaml' || exit 44; }`);
     expect(world.drive.remote).toContain(`cd ${into} && MAESTRO_CLI_NO_ANALYTICS=true MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true maestro --device ${udid} test -e 'LOGIN=o'\\''neil' "$PWD"/'.maestro/login.yaml'`);
     expect(world.drive.copies.some((c) => c.startsWith("from "))).toBe(true);
     await settled();
-    expect(world.drive.remote).toContain(`rm -rf ${into}`);
+    expect(world.drive.remote).toContain(`chmod -R u+rwX ${into} 2>/dev/null || true; rm -rf ${into}`);
   });
 
   it("judges an iOS run that completed no step as failed, since its driver may not have started", async () => {
@@ -422,16 +422,101 @@ describe("run_flow on an iOS simulator", () => {
     await ours.release({ session: A, state: "clean" });
     expect(await running).toMatchObject({ passed: false, reasons: [expect.stringMatching(/^cancelled/)] });
     await settled();
-    expect(world.drive.remote).toContain(`pkill -f '[.]devices-broker/${lease}/run-1/' || true`);
-    expect(world.drive.remote.some((c) => c === `pkill -f '[.]devices-broker/${lease}/' || true; rm -rf .devices-broker/${lease}`)).toBe(true);
+    expect(world.drive.remote).toContain(`pkill -f '[.]devices-broker/${lease}/run-1([/ ]|$)' || true`);
+    expect(world.drive.remote.some((c) => c === `pkill -f '[.]devices-broker/${lease}([/ ]|$)' || true; chmod -R u+rwX .devices-broker/${lease} 2>/dev/null || true; rm -rf .devices-broker/${lease}`)).toBe(true);
+  });
+});
+
+describe("what an archive may unpack to, and how it is unpacked", () => {
+  it("refuses at commit an archive that unpacks to more than the broker lets a lease unpack, however small it is packed", async () => {
+    const p = pool({ unpackedMaxBytes: 1000 });
+    await p.ours.acquire({ want: android, session: A, purpose: "flows" });
+    bootAll(p.world);
+    await p.ours.acquire({ want: android, session: A, purpose: "flows" });
+    const bomb = Buffer.from(JSON.stringify({ names: ["a.yaml", "zeros"], sizes: [10, 4_294_967_296] }));
+    expect(await refused(send(p.ours, { kind: "flow", name: "bomb.tgz", bytes: bomb }))).toMatch(/unpacks to 4097 MiB, over the 0 MiB a lease may unpack \(DEVICES_UNPACKED_MAX_MB\)/);
+    const zip = Buffer.from(JSON.stringify({ names: ["a.yaml", "zeros"], sizes: [10, 4_294_967_296] }));
+    expect(await refused(send(p.ours, { kind: "flow", name: "bomb.zip", bytes: zip }))).toMatch(/unpacks to/);
+    expect([...p.world.drive.files.keys()].filter((k) => k.includes("/ar-"))).toEqual([]);
+    expect(await send(p.ours, { kind: "flow", name: "ok.tgz", bytes: Buffer.from(JSON.stringify({ names: ["a.yaml"], sizes: [900] })) })).toMatch(/^ar-/);
+  });
+
+  it("unpacks on the broker without the archive's owner and modes, and makes the tree writable after", async () => {
+    const p = await readyAndroid();
+    const flows = await send(p.ours, { kind: "flow", name: "flows.tgz", bytes: FLOWS });
+    await p.ours.runFlow({ session: A, artifact: flows, path: ".", env: {}, timeoutSeconds: 60 });
+    expect(p.world.drive.processes).toContain(`tar -xf /files/${p.lease}/${flows}.tgz -C /files/${p.lease}/run-1 --no-same-owner --no-same-permissions`);
+    expect(p.world.drive.processes).toContain(`chmod -R u+rwX /files/${p.lease}/run-1`);
+    const zipped = await send(p.ours, { kind: "flow", name: "flows.zip", bytes: FLOWS });
+    await p.ours.runFlow({ session: A, artifact: zipped, path: ".", env: {}, timeoutSeconds: 60 });
+    expect(p.world.drive.processes).toContain(`unzip -q -o /files/${p.lease}/${zipped}.zip -d /files/${p.lease}/run-2`);
+  });
+
+  it("on the Mac, an unpack that fails is a format error, not a path that is missing, and a missing path is told apart", async () => {
+    const { ours, world } = await readyIos();
+    const zipped = await send(ours, { kind: "flow", name: "flows.zip", bytes: FLOWS });
+    world.drive.macFails = { when: "unzip -q -o", code: 3, output: "End-of-central-directory signature not found" };
+    expect(await refused(ours.runFlow({ session: A, artifact: zipped, path: ".", env: {}, timeoutSeconds: 60 }))).toMatch(/could not unpack ar-1 on the Mac \(exit 3, a damaged or unfamiliar zip format\): End-of-central-directory/);
+    world.drive.macFails = undefined;
+    expect(await refused(ours.runFlow({ session: A, artifact: zipped, path: "missing.yaml", env: {}, timeoutSeconds: 60 }))).toMatch(/missing\.yaml is not in ar-1/);
+    expect(world.drive.remote.some((c) => c.includes("unzip -q -o") && c.includes("|| test $? -le 1"))).toBe(true);
+  });
+
+  it("refuses to run an archive on the Mac that is over the unpack cap, checked again where it is unpacked", async () => {
+    const p = await readyIos({ unpackedMaxBytes: 1_000_000 });
+    const big = await send(p.ours, { kind: "flow", name: "f.tgz", bytes: Buffer.from(JSON.stringify({ names: ["a.yaml"], sizes: [900_000] })) });
+    p.world.drive.limits = { ...p.world.drive.limits, unpackedMaxBytes: 1000 };
+    expect(await refused(p.ours.runFlow({ session: A, artifact: big, path: ".", env: {}, timeoutSeconds: 60 }))).toMatch(/unpacks to/);
+    expect(p.world.drive.copies).toEqual([]);
+  });
+});
+
+describe("a call stays inside the time the server gives it", () => {
+  it("cuts the run to what is left of the call after setup and the final screen, and says so", async () => {
+    const p = pool({ callBudgetMs: 100_000 });
+    await p.ours.acquire({ want: android, session: A, purpose: "flows" });
+    bootAll(p.world);
+    await p.ours.acquire({ want: android, session: A, purpose: "flows" });
+    const flows = await send(p.ours, { kind: "flow", name: "f.tgz", bytes: FLOWS });
+    const answer = await p.ours.runFlow({ session: A, artifact: flows, path: ".", env: {}, timeoutSeconds: 90 });
+    expect(answer).toMatchObject({ status: "passed", timeout_note: expect.stringMatching(/timeout_seconds 90 was cut to 30 s: .* the 100 s a call may last/) });
+  });
+
+  it("refuses a run when the call has no time left for it, instead of starting one the server would end", async () => {
+    const p = pool({ callBudgetMs: 75_000 });
+    await p.ours.acquire({ want: android, session: A, purpose: "flows" });
+    bootAll(p.world);
+    await p.ours.acquire({ want: android, session: A, purpose: "flows" });
+    const flows = await send(p.ours, { kind: "flow", name: "f.tgz", bytes: FLOWS });
+    expect(await refused(p.ours.runFlow({ session: A, artifact: flows, path: ".", env: {}, timeoutSeconds: 60 }))).toMatch(/no time left to run the flow/);
+    expect(p.world.drive.maestro).toEqual([]);
+  });
+
+  it("gives the copy to the Mac and the setup the call's time, not a bound of their own", async () => {
+    const p = await readyIos({ callBudgetMs: 300_000 });
+    const flows = await send(p.ours, { kind: "flow", name: "f.tgz", bytes: FLOWS });
+    expect(await p.ours.runFlow({ session: A, artifact: flows, path: ".", env: {}, timeoutSeconds: 600 })).toMatchObject({ timeout_note: expect.stringMatching(/cut to/) });
+  });
+});
+
+describe("who may run a flow", () => {
+  it("refuses a guest tenant: a flow runs in the broker's own account", async () => {
+    const world = makeWorld(POOL_SLOTS);
+    const guest = as(rawBrokerFor(world, POOL), GUEST);
+    await guest.acquire({ want: android, session: A, purpose: "flows" });
+    bootAll(world);
+    await guest.acquire({ want: android, session: A, purpose: "flows" });
+    const flows = await send(guest, { kind: "flow", name: "f.tgz", bytes: FLOWS });
+    expect(await refused(guest.runFlow({ session: A, artifact: flows, path: ".", env: {}, timeoutSeconds: 60 }))).toMatch(/not offered to guests: a flow runs in the broker's own account/);
+    expect(world.drive.maestro).toEqual([]);
   });
 });
 
 describe("screenshot", () => {
   it("takes the screen through the slot's door and links the PNG from the outbox", async () => {
     const { ours, world, lease } = await readyAndroid();
-    expect(await ours.screenshot({ session: A })).toMatchObject({ status: "taken", lease, platform: "android", file: `/outbox/${lease}-screenshot-1.png`, size: PNG_BYTES.length, sha256: sha(PNG_BYTES) });
-    expect(world.drive.outbox.get(`${lease}-screenshot-1.png`)).toEqual(PNG_BYTES);
+    expect(await ours.screenshot({ session: A })).toMatchObject({ status: "taken", lease, platform: "android", file: `/outbox/${lease}-screenshot-1-rand.png`, size: PNG_BYTES.length, sha256: sha(PNG_BYTES) });
+    expect(world.drive.outbox.get(`${lease}-screenshot-1-rand.png`)).toEqual(PNG_BYTES);
   });
 
   it("takes an iOS simulator's through simctl on the Mac and copies it back", async () => {
@@ -459,8 +544,23 @@ describe("when a lease ends", () => {
     await ours.release({ session: A, state: "clean" });
     await settled();
     expect(files(world, lease)).toEqual([]);
-    expect(world.drive.remote.at(-1)).toBe(`pkill -f '[.]devices-broker/${lease}/' || true; rm -rf .devices-broker/${lease}`);
+    expect(world.drive.remote.at(-1)).toBe(`pkill -f '[.]devices-broker/${lease}([/ ]|$)' || true; chmod -R u+rwX .devices-broker/${lease} 2>/dev/null || true; rm -rf .devices-broker/${lease}`);
     expect(await refused(ours.installApp({ session: A, lease, artifact: app, grantPermissions: false }))).toMatch(/no lease/);
+  });
+
+  it("logs a cleanup that fails instead of swallowing it, and the sweep tries again", async () => {
+    const { ours, world, raw, lease } = await readyAndroid();
+    await send(ours, { kind: "flow", name: "f.tar", bytes: FLOWS });
+    world.drive.removeFails = "EACCES: permission denied";
+    await ours.release({ session: A, state: "clean" });
+    await settled();
+    expect(world.drive.logs.some((l) => l.includes(`deleting the files of ${lease}`) && l.includes("EACCES"))).toBe(true);
+    world.drive.logs.length = 0;
+    await raw.tick();
+    expect(world.drive.logs.some((l) => l.includes(`sweeping the files of ${lease}`))).toBe(true);
+    world.drive.removeFails = undefined;
+    await raw.tick();
+    expect(files(world, lease)).toEqual([]);
   });
 
   it("deletes it when the lease runs out unreleased", async () => {

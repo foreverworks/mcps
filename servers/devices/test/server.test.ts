@@ -158,7 +158,7 @@ describe("devices over MCP", () => {
     const apk = await upload("app", "app.apk", ["AndroidManifest.xml"]);
     const flows = await upload("flow", "flows.tar.gz", [".maestro/login.yaml"]);
     expect(await callAs("agent", "install_app", { session: "s-1", artifact: apk })).toMatchObject({ isError: false, status: "installed" });
-    expect(await callAs("agent", "run_flow", { session: "s-1", artifact: flows, path: ".maestro/login.yaml", env: { USER_NAME: "ana" } })).toMatchObject({ isError: false, status: "passed", log_file: expect.stringMatching(/-run-1\.log$/) });
+    expect(await callAs("agent", "run_flow", { session: "s-1", artifact: flows, path: ".maestro/login.yaml", env: { USER_NAME: "ana" } })).toMatchObject({ isError: false, status: "passed", log_file: expect.stringMatching(/-run-1-rand\.log$/) });
     expect(await callAs("agent", "screenshot", { session: "s-1" })).toMatchObject({ isError: false, status: "taken" });
     // Nobody else's lease: another tenant's token reaches none of it.
     expect(await callAs("guest-acme", "run_flow", { session: "s-1", artifact: flows })).toMatchObject({ isError: true, error: { kind: "input" } });

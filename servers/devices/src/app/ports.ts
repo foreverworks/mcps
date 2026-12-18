@@ -169,6 +169,8 @@ export type DrivePorts = {
   readonly freePort: () => Promise<number>;
   /** Names the next artifact or upload: `<prefix>-<n>`. */
   readonly nextId: (prefix: "ar" | "up") => string;
+  /** A random part for the names of files handed back through the outbox, which a link reaches: not to be guessed. */
+  readonly random: () => string;
 };
 
 export type Deps = {

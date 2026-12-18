@@ -484,7 +484,7 @@
   {
     "name": "run_flow",
     "title": "Run a Maestro flow on your phone",
-    "description": "Run a Maestro flow from a flow folder you uploaded (kind flow) on the Android emulator or iOS simulator you lease, and wait for it to end. Android: Maestro runs inside the broker against the device's own adb door. iOS: it runs on the Mac, in a folder of its own for the lease, against the simulator (booted first if it is shut down). The client needs no key, no adb and no Mac. Judged by what Maestro printed as well as by its exit code: Maestro has exited 0 for a flow it reported as FAILED, so the run fails on a non-zero exit, on a step printed as FAILED, on a run that found no flow, and when it times out. Answers passed or failed with the reasons, the end of the log, the full log and a screenshot of the final screen (taken even after a failure) as files in the server's outbox, linked in the result. path picks a flow file or a folder inside the archive (default: the whole folder); env passes values to the flow as Maestro's -e NAME=value, readable in a flow as ${NAME}. A run is bounded by timeout_seconds, only one runs per lease, and releasing the lease cancels it. The app must already be installed (install_app), or the flow's own launchApp must find it.",
+    "description": "Run a Maestro flow from a flow folder you uploaded (kind flow) on the Android emulator or iOS simulator you lease, and wait for it to end. Android: Maestro runs inside the broker against the device's own adb door. iOS: it runs on the Mac, in a folder of its own for the lease, against the simulator (booted first if it is shut down). The client needs no key, no adb and no Mac. Judged by what Maestro printed as well as by its exit code: Maestro has exited 0 for a flow it reported as FAILED, so the run fails on a non-zero exit, on a step printed as FAILED, on a run that found no flow, and when it times out. Answers passed or failed with the reasons, the end of the log, the full log and a screenshot of the final screen (taken even after a failure) as files in the server's outbox, linked in the result. path picks a flow file or a folder inside the archive (default: the whole folder); env passes values to the flow as Maestro's -e NAME=value, readable in a flow as ${NAME}. A run is bounded by timeout_seconds, only one runs per lease, and releasing the lease cancels it. Not offered to guest tenants: a flow runs in the broker's own account. The app must already be installed (install_app), or the flow's own launchApp must find it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -533,7 +533,7 @@
         },
         "timeout_seconds": {
           "default": 600,
-          "description": "The longest the run may take; the broker's own cap (DEVICES_FLOW_MAX_SECONDS, 780 by default) applies.",
+          "description": "The longest the run may take; the broker's own cap (DEVICES_FLOW_MAX_SECONDS, 700 by default) applies, and the run is cut shorter, with a timeout_note, when unpacking and the final screenshot need the time of the call.",
           "type": "integer",
           "minimum": 10,
           "maximum": 9007199254740991

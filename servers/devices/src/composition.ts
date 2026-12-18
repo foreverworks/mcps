@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -22,13 +23,20 @@ import { makeStore } from "./infra/store.js";
 /**
  * The composition root: the only module naming both a port and what
  * implements it. The catalog is read once at startup, so a changed catalog
- * reaches the broker when it restarts. Nothing here can stop the start: a
- * catalog that cannot be read is every tool's config failure instead.
+ * reaches the broker when it restarts. Nothing here can stop the start but one
+ * contradiction in the settings (two outbox folders): a catalog that cannot be
+ * read, or a limit that is not valid, is every tool's config failure instead.
  */
 export const buildDeps = async (env: NodeJS.ProcessEnv = process.env): Promise<Deps> => {
   const stateDir = stateDirOf(env, "devices", "DEVICES_STATE_DIR");
   const box = env["DEVICES_BOX"]?.trim() || hostname();
   const { catalog, note, problem } = await loadCatalog(envPath(env, "DEVICES_CATALOG_FILE"), box);
+  const outbox = envPath(env, "DEVICES_OUTBOX_DIR") ?? join(stateDir, "outbox");
+  // What a tool hands back by link is read from the server's own outbox: two folders would be a link to nothing.
+  const served = envPath(env, "MCP_HTTP_FILES_OUTBOX");
+  if (envPath(env, "DEVICES_OUTBOX_DIR") !== undefined && served !== undefined && served !== outbox) {
+    throw new Error(`DEVICES_OUTBOX_DIR (${outbox}) and MCP_HTTP_FILES_OUTBOX (${served}) differ: the logs and screenshots run_flow and screenshot save would never be served; set them to one folder, or set only one`);
+  }
   const runProcess = makeProcess();
   const limits = limitsOrProblem(env);
   let sequence = 0;
@@ -37,11 +45,12 @@ export const buildDeps = async (env: NodeJS.ProcessEnv = process.env): Promise<D
     android: makeAndroidDrive(),
     mac: makeMacDrive(stateDir, runProcess),
     files: makeArtifactFiles(envPath(env, "DEVICES_ARTIFACT_DIR") ?? join(stateDir, "artifacts")),
-    outbox: makeOutbox(envPath(env, "DEVICES_OUTBOX_DIR") ?? join(stateDir, "outbox")),
+    outbox: makeOutbox(outbox),
     process: runProcess,
     maestro: env["DEVICES_MAESTRO"]?.trim() || "maestro",
     freePort,
     nextId: (prefix) => `${prefix}-${++sequence}`,
+    random: () => randomBytes(12).toString("hex"),
   };
   return {
     catalog,
@@ -67,13 +76,16 @@ const limitsOrProblem = (env: NodeJS.ProcessEnv): { readonly limits: DriveLimits
   }
 };
 
-/** A TCP port nothing listens on, found by asking the system for one and giving it back. */
-const freePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const port = (probe.address() as { port: number }).port;
-      probe.close(() => resolve(port));
+/** A TCP port nothing listens on, found by asking the system for one and giving it back; once more if the system could not bind. */
+const freePort = async (): Promise<number> => {
+  const ask = (): Promise<number> =>
+    new Promise((resolve, reject) => {
+      const probe = createServer();
+      probe.once("error", reject);
+      probe.listen(0, "127.0.0.1", () => {
+        const port = (probe.address() as { port: number }).port;
+        probe.close(() => resolve(port));
+      });
     });
-  });
+  return ask().catch(() => ask());
+};

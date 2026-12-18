@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { buildDeps } from "../src/composition.js";
 import { makeAndroidDrive } from "../src/infra/android.js";
 import { A_CLSE, A_CNXN, A_OKAY, A_OPEN, A_WRTE, message, readMessages } from "../src/infra/door.js";
 import { makeArtifactFiles } from "../src/infra/files.js";
@@ -305,5 +306,80 @@ describe("an iOS host over ssh and scp", () => {
   it("fails a copy as a host failure with the last of what scp said", async () => {
     const mac = makeMacDrive(await tmp(), recorder().run);
     await expect(mac.copyTo("runner@mac.example.com", "fail", "x", 1000)).rejects.toMatchObject({ error: { kind: "host", host: "runner@mac.example.com", message: expect.stringMatching(/copy failed \(exit 1\): scp: no such file \| exit/) } });
+  });
+});
+
+describe("an archive that holds folders no one can enter", () => {
+  /** A tar of a folder and a file, every mode removed (`--mode=a-rwx`): what a hostile or careless archive carries. */
+  const lockedTar = async (): Promise<{ readonly root: string; readonly archive: string }> => {
+    const root = await tmp();
+    const src = join(root, "src");
+    await mkdir(join(src, "flows", "deep"), { recursive: true });
+    await writeFile(join(src, "flows", "deep", "a.yaml"), "appId: x\n---\n- launchApp\n");
+    const archive = join(root, "locked.tar");
+    const made = await makeProcess()(["tar", "-cf", archive, "--mode=a-rwx", "-C", src, "flows"], { timeoutMs: 10_000 });
+    expect(made.code).toBe(0);
+    return { root, archive };
+  };
+
+  it("unpacks with the broker's flags and the chmod that follows, and the folder can then be deleted", async () => {
+    const { root, archive } = await lockedTar();
+    const out = join(root, "run-1");
+    await mkdir(out);
+    const run = makeProcess();
+    expect((await run(["tar", "-xf", archive, "-C", out, "--no-same-owner", "--no-same-permissions"], { timeoutMs: 10_000 })).code).toBe(0);
+    expect((await run(["chmod", "-R", "u+rwX", out], { timeoutMs: 10_000 })).code).toBe(0);
+    expect((await readFile(join(out, "flows", "deep", "a.yaml"), "utf8")).startsWith("appId")).toBe(true);
+    // Writable now: an ordinary delete works.
+    await rm(out, { recursive: true });
+  });
+
+  it("deletes a lease's folder even when it holds a folder of mode 000, which rm alone cannot enter", async () => {
+    const root = await tmp();
+    const files = makeArtifactFiles(root);
+    const run = await files.folder("ls-3", "run-1");
+    await mkdir(join(run, "closed", "inner"), { recursive: true });
+    await writeFile(join(run, "closed", "inner", "f"), "x");
+    await chmod(join(run, "closed", "inner"), 0o000);
+    await chmod(join(run, "closed"), 0o000);
+    await expect(rm(join(root, "ls-3"), { recursive: true })).rejects.toThrow(/EACCES/);
+    await files.remove("ls-3");
+    expect(await files.leases()).toEqual([]);
+  });
+
+  it("reports a folder that will not go, so the cleanup is logged and not hidden", async () => {
+    const root = await tmp();
+    const files = makeArtifactFiles(root);
+    await files.folder("ls-4", "run-1");
+    // Its parent has lost write, which no chmod of the folder's own contents mends: the failure must reach the caller, who logs it.
+    await chmod(join(root, "ls-4"), 0o500);
+    await expect(files.remove("ls-4", "run-1")).rejects.toThrow(/EACCES/);
+    await chmod(join(root, "ls-4"), 0o700);
+    expect(await readdir(join(root, "ls-4"))).toEqual(["run-1"]);
+  });
+});
+
+describe("the broker's start", () => {
+  const env = async (extra: Record<string, string>) => ({ DEVICES_STATE_DIR: await tmp(), ...extra });
+
+  it("fails when its outbox folder and the server's differ, and says which, and starts when they are one or only one is set", async () => {
+    await expect(buildDeps(await env({ DEVICES_OUTBOX_DIR: "/srv/a", MCP_HTTP_FILES_OUTBOX: "/srv/b" }))).rejects.toThrow(/DEVICES_OUTBOX_DIR \(\/srv\/a\) and MCP_HTTP_FILES_OUTBOX \(\/srv\/b\) differ/);
+    await expect(buildDeps(await env({ DEVICES_OUTBOX_DIR: "/srv/a", MCP_HTTP_FILES_OUTBOX: "/srv/a" }))).resolves.toBeDefined();
+    await expect(buildDeps(await env({ DEVICES_OUTBOX_DIR: "/srv/a" }))).resolves.toBeDefined();
+    await expect(buildDeps(await env({ MCP_HTTP_FILES_OUTBOX: "/srv/b" }))).resolves.toBeDefined();
+  });
+
+  it("names the files it hands back with a random part nobody can guess, and finds a free port", async () => {
+    const deps = await buildDeps(await env({}));
+    const a = deps.drive.random();
+    expect(a).toMatch(/^[0-9a-f]{24}$/);
+    expect(deps.drive.random()).not.toBe(a);
+    const port = await deps.drive.freePort();
+    expect(port).toBeGreaterThan(1023);
+  });
+
+  it("reads a limit that is wrong as every tool's config failure, not as a crash", async () => {
+    const deps = await buildDeps(await env({ DEVICES_FLOW_MAX_SECONDS: "9000" }));
+    expect(deps.catalogProblem).toMatch(/DEVICES_FLOW_MAX_SECONDS/);
   });
 });

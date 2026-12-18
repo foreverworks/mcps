@@ -293,6 +293,9 @@ export type DriveWorld = {
   installResult: string | "fail";
   screenFails: boolean;
   outbox: Map<string, Buffer>;
+  /** What the broker logged, and a cleanup that fails with this text. */
+  logs: string[];
+  removeFails: string | undefined;
 };
 
 export const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -313,6 +316,8 @@ export const makeDriveWorld = (): DriveWorld => ({
   installResult: "Success",
   screenFails: false,
   outbox: new Map(),
+  logs: [],
+  removeFails: undefined,
 });
 
 export const makeWorld = (instances: readonly string[] = EMULATORS): World => ({
@@ -357,9 +362,9 @@ const until = (gate: Promise<void> | undefined, signal: AbortSignal | undefined)
         void gate.then(() => resolve(false));
       });
 
-const listing = (bytes: Buffer): { names: string[]; types: string[] } => {
-  const parsed = JSON.parse(bytes.toString("utf8")) as { names: string[]; types?: string[] };
-  return { names: parsed.names, types: parsed.types ?? parsed.names.map((n) => (n.endsWith("/") ? "d" : "-")) };
+const listing = (bytes: Buffer): { names: string[]; types: string[]; sizes: number[] } => {
+  const parsed = JSON.parse(bytes.toString("utf8")) as { names: string[]; types?: string[]; sizes?: number[] };
+  return { names: parsed.names, types: parsed.types ?? parsed.names.map((n) => (n.endsWith("/") ? "d" : "-")), sizes: parsed.sizes ?? parsed.names.map(() => 100) };
 };
 
 /** The driving tools' ports against the world's files and answers; the pieces are as small as their ports. */
@@ -372,10 +377,13 @@ const driveFor = (world: World): Deps["drive"] => {
   const folders = new Map<string, string[]>();
   const byPath = (path: string): Buffer | undefined => d.files.get(path.replace(/^\/files\//, ""));
   return {
-    limits: d.limits,
+    get limits() {
+      return d.limits;
+    },
     maestro: "maestro",
     freePort: async () => ++port,
     nextId: (prefix) => `${prefix}-${++counters[prefix]}`,
+    random: () => "rand",
     files: {
       folder: async (lease, sub) => `/files/${lease}${sub === undefined ? "" : `/${sub}`}`,
       pathOf: (lease, file) => `/files/${fileKey(lease, file)}`,
@@ -400,6 +408,7 @@ const driveFor = (world: World): Deps["drive"] => {
         return names !== undefined && (path === "." || path === "" || names.some((n) => n === path || n.startsWith(`${path}/`)));
       },
       remove: async (lease, sub) => {
+        if (d.removeFails !== undefined) return fail(hostError("files", d.removeFails));
         for (const key of [...d.files.keys(), ...folders.keys()]) if (sub === undefined ? key.startsWith(`${lease}/`) : key === fileKey(lease, sub) || key.startsWith(`${fileKey(lease, sub)}/`)) (d.files.delete(key), folders.delete(key));
         d.processes.push(`remove ${lease}${sub === undefined ? "" : `/${sub}`}`);
       },
@@ -428,7 +437,7 @@ const driveFor = (world: World): Deps["drive"] => {
           return cancelled ? { ...done("partial output\n", 130), cancelled: true } : done(d.macMaestro.output, d.macMaestro.code);
         }
         if (command.includes("xcrun simctl install")) return done("com.example.app\n");
-        if (command.includes("test -e") && command.includes("missing.yaml")) return done("", 3);
+        if (command.includes("test -e") && command.includes("missing.yaml")) return done("", 44);
         void target;
         return done();
       },
@@ -446,10 +455,18 @@ const driveFor = (world: World): Deps["drive"] => {
         d.maestro.push({ argv: [...argv], env: { ...options.env }, inherit: options.inherit, cwd: options.cwd ?? "", files: [...(folders.get(options.cwd?.replace(/^\/files\//, "") ?? "") ?? [])] });
         return cancelled ? { ...done("partial output\n", 130), cancelled: true } : done(d.maestroResult.output, d.maestroResult.code);
       }
-      if (cmd === "tar" && a === "-tf") return done(listing(byPath(path) ?? Buffer.from('{"names":[]}')).names.join("\n") + "\n");
-      if (cmd === "tar" && a === "-tvf") return done(listing(byPath(path) ?? Buffer.from('{"names":[]}')).names.map((n, i) => `${listing(byPath(path) ?? Buffer.from('{"names":[]}')).types[i]}rw-r--r-- 0/0 1 2026-12-18 10:00 ${n}`).join("\n") + "\n");
-      if (cmd === "unzip" && a === "-Z1") return done(listing(byPath(path) ?? Buffer.from('{"names":[]}')).names.join("\n") + "\n");
-      if (cmd === "unzip" && a === "-Z") return done(`Archive:  x\n${listing(byPath(path) ?? Buffer.from('{"names":[]}')).names.map((n, i) => `${listing(byPath(path) ?? Buffer.from('{"names":[]}')).types[i]}rw-r--r--  3.0 unx  1 b- stor 26-Dec-18 10:00 ${n}`).join("\n")}\n`);
+      const empty = Buffer.from('{"names":[]}');
+      if (cmd === "tar" && a === "-tf") return done(`${listing(byPath(path) ?? empty).names.join("\n")}\n`);
+      if (cmd === "tar" && a === "--numeric-owner") {
+        const l = listing(byPath(argv[3] ?? "") ?? empty);
+        return done(`${l.names.map((n, i) => `${l.types[i]}rw-r--r-- 0/0 ${l.sizes[i]} 2026-12-18 10:00 ${n}`).join("\n")}\n`);
+      }
+      if (cmd === "unzip" && a === "-Z1") return done(`${listing(byPath(path) ?? empty).names.join("\n")}\n`);
+      if (cmd === "unzip" && a === "-Z") {
+        const l = listing(byPath(path) ?? empty);
+        return done(`Archive:  x\n${l.names.map((n, i) => `${l.types[i]}rw-r--r--  3.0 unx ${String(l.sizes[i]).padStart(8)} tx defN 26-Dec-18 10:00 ${n}`).join("\n")}\n${l.names.length} files, ${l.sizes.reduce((x, y) => x + y, 0)} bytes uncompressed, 10 bytes compressed:  50%\n`);
+      }
+      if (cmd === "chmod") return done();
       if ((cmd === "tar" && a === "-xf") || (cmd === "unzip" && a === "-q")) {
         const from = cmd === "tar" ? path : (argv[3] ?? "");
         const into = cmd === "tar" ? (argv[4] ?? "") : (argv[5] ?? "");
@@ -552,7 +569,7 @@ export const depsFor = (world: World, catalog: Catalog = CATALOG): Deps => ({
   sleep: async (ms) => {
     world.clock += ms;
   },
-  log: () => undefined,
+  log: (line) => void world.drive.logs.push(line),
 });
 
 /** The broker as one tenant calls it: every use case with that caller's tenant filled in, as the MCP layer does. */

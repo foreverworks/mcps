@@ -306,7 +306,7 @@ export const registerAll = (server: McpServer, broker: Broker, catalog: Catalog,
         "Android: Maestro runs inside the broker against the device's own adb door. iOS: it runs on the Mac, in a folder of its own for the lease, against the simulator (booted first if it is shut down). The client needs no key, no adb and no Mac. " +
         "Judged by what Maestro printed as well as by its exit code: Maestro has exited 0 for a flow it reported as FAILED, so the run fails on a non-zero exit, on a step printed as FAILED, on a run that found no flow, and when it times out. " +
         "Answers passed or failed with the reasons, the end of the log, the full log and a screenshot of the final screen (taken even after a failure) as files in the server's outbox, linked in the result. " +
-        "path picks a flow file or a folder inside the archive (default: the whole folder); env passes values to the flow as Maestro's -e NAME=value, readable in a flow as ${NAME}. A run is bounded by timeout_seconds, only one runs per lease, and releasing the lease cancels it. The app must already be installed (install_app), or the flow's own launchApp must find it.",
+        "path picks a flow file or a folder inside the archive (default: the whole folder); env passes values to the flow as Maestro's -e NAME=value, readable in a flow as ${NAME}. A run is bounded by timeout_seconds, only one runs per lease, and releasing the lease cancels it. Not offered to guest tenants: a flow runs in the broker's own account. The app must already be installed (install_app), or the flow's own launchApp must find it.",
       inputSchema: {
         session,
         lease,
@@ -314,7 +314,7 @@ export const registerAll = (server: McpServer, broker: Broker, catalog: Catalog,
         artifact: artifactId,
         path: z.string().trim().min(1).max(200).default(".").describe("A flow file, or a folder of flows, inside the archive, relative to its root (.maestro/login.yaml). . runs the whole folder."),
         env: z.record(z.string(), z.string().max(2000)).default({}).describe(`Values handed to the flow as Maestro's -e NAME=value (at most ${ENV_MAX}); names are letters, digits and _.`),
-        timeout_seconds: z.number().int().min(10).default(600).describe("The longest the run may take; the broker's own cap (DEVICES_FLOW_MAX_SECONDS, 780 by default) applies."),
+        timeout_seconds: z.number().int().min(10).default(600).describe("The longest the run may take; the broker's own cap (DEVICES_FLOW_MAX_SECONDS, 700 by default) applies, and the run is cut shorter, with a timeout_note, when unpacking and the final screenshot need the time of the call."),
       },
     },
     handled((a) =>

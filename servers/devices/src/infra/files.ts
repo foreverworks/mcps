@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join, normalize, sep } from "node:path";
 
 import { saveToOutbox } from "@foreverworks/mcp-kit";
@@ -11,6 +11,28 @@ import { fail, inputError } from "../domain/errors.js";
 
 /** A file of ours inside a lease's folder: a name the broker made (`ar-3.tar.gz`, `up-2.part`, `run-1`), never a path. */
 const OWN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/**
+ * Gives the owner back read, write and search on a folder and everything in it (`chmod -R u+rwX`), going down as it goes: an archive
+ * may hold a folder of mode 000, which `rm` cannot enter. Links are never followed.
+ */
+const makeWritable = async (path: string): Promise<void> => {
+  const info = await lstat(path).catch(() => undefined);
+  if (info === undefined || info.isSymbolicLink()) return;
+  if (info.isDirectory()) {
+    await chmod(path, info.mode | 0o700);
+    for (const name of await readdir(path)) await makeWritable(join(path, name));
+  } else await chmod(path, info.mode | 0o600);
+};
+
+/** Deletes a file or folder, whatever modes an unpacked archive gave it; a folder that still will not go is an error to log, not to hide. */
+const removeAll = async (path: string): Promise<void> => {
+  await rm(path, { recursive: true, force: true }).catch(async (e: NodeJS.ErrnoException) => {
+    if (e.code !== "EACCES" && e.code !== "EPERM" && e.code !== "ENOTEMPTY") throw e;
+    await makeWritable(path);
+    await rm(path, { recursive: true, force: true });
+  });
+};
 
 const leaseOf = (lease: string): string => (LEASE_ID.test(lease) ? lease : fail(inputError(`not a lease id: ${lease}`)));
 const own = (name: string): string => (OWN.test(name) ? name : fail(inputError(`not a file name of the broker's: ${name}`)));
@@ -58,7 +80,7 @@ export const makeArtifactFiles = (root: string): ArtifactFilesPort => {
         () => false,
       );
     },
-    remove: async (lease, sub) => rm(sub === undefined ? dir(lease) : pathOf(lease, sub), { recursive: true, force: true }),
+    remove: (lease, sub) => removeAll(sub === undefined ? dir(lease) : pathOf(lease, sub)),
     leases: async () => (await readdir(root).catch(() => [])).filter((n) => LEASE_ID.test(n)),
   };
 };

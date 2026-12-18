@@ -24,6 +24,10 @@ export type Format = "tar" | "zip" | "apk";
 export type DriveLimits = {
   /** The largest single upload. */
   readonly artifactMaxBytes: number;
+  /** What one archive may hold once unpacked (a small file can unpack to gigabytes). */
+  readonly unpackedMaxBytes: number;
+  /** The most one tool call may last: the server's own call limit less a margin. A flow's setup, run and capture all fit in it. */
+  readonly callBudgetMs: number;
   /** Everything one lease holds at once, in-flight uploads counted at their declared size. */
   readonly leaseMaxBytes: number;
   /** The most bytes one chunk carries (before base64). */
@@ -45,11 +49,13 @@ const MIB = 1024 * 1024;
 export const DEFAULT_LIMITS: DriveLimits = {
   artifactMaxBytes: 512 * MIB,
   leaseMaxBytes: 1024 * MIB,
+  unpackedMaxBytes: 2048 * MIB,
+  callBudgetMs: 870_000,
   chunkMaxBytes: MIB,
   maxArtifacts: 8,
   maxUploads: 2,
   uploadIdleMs: 30 * 60_000,
-  flowMaxSeconds: 780,
+  flowMaxSeconds: 700,
   flowMaxConcurrent: 4,
 };
 
@@ -124,8 +130,9 @@ export const archiveProblem = (names: readonly string[], types: readonly string[
   if (names.length !== types.length) return "the archive lists names the broker cannot read safely (a newline in a name?)";
   for (const [i, name] of names.entries()) {
     // eslint-disable-next-line no-control-regex
-    if (name === "" || name.startsWith("/") || /[\u0000-\u001f]/.test(name)) return `the archive holds an entry with an unsafe name: ${JSON.stringify(name.slice(0, 80))}`;
-    if (name.split("/").some((s) => s === "..")) return `the archive holds an entry that climbs out of its folder: ${JSON.stringify(name.slice(0, 80))}`;
+    if (name === "" || /^[/\\]|^[A-Za-z]:/.test(name) || /[\u0000-\u001f]/.test(name)) return `the archive holds an entry with an unsafe name: ${JSON.stringify(name.slice(0, 80))}`;
+    // A zip made on Windows may use backslashes as separators: they climb out as slashes do.
+    if (name.split(/[/\\]/).some((s) => s === "..")) return `the archive holds an entry that climbs out of its folder: ${JSON.stringify(name.slice(0, 80))}`;
     const type = types[i] ?? "";
     if (type === "l" || type === "h") return `the archive holds a link (${JSON.stringify(name.slice(0, 80))}); pack the files themselves`;
     if (type !== "-" && type !== "d") return `the archive holds an entry that is neither a file nor a folder: ${JSON.stringify(name.slice(0, 80))}`;
@@ -133,18 +140,47 @@ export const archiveProblem = (names: readonly string[], types: readonly string[
   return undefined;
 };
 
-/** The first character of each entry of a long listing: tar's `tar -tvf`, or zipinfo's `unzip -Z`. */
-export const listingTypes = (listing: string): readonly string[] =>
-  listing
-    .split("\n")
-    .filter((line) => /^[-dlhbcps?][-rwxsStT]{9}/.test(line))
-    .map((line) => line.charAt(0));
+/** What an archive's listing says of its entries, in order: the name and the kind of each (`-` file, `d` folder, `l` and `h` links) and the bytes it unpacks to. */
+export type Listing = { readonly names: readonly string[]; readonly types: readonly string[]; readonly sizes: readonly number[] };
 
 /** The names of a listing, one per line, with no blank line at the end. */
 export const listingNames = (listing: string): readonly string[] => {
   const lines = listing.split("\n");
   if (lines.at(-1) === "") lines.pop();
   return lines;
+};
+
+/**
+ * A tar's listing: names from `tar -tf`, and from `tar --numeric-owner -tvf` (GNU: `perms uid/gid size date time name`)
+ * the kind and size of each entry. A row it cannot read is left out, so the counts disagree and the archive is refused.
+ */
+export const tarListing = (names: string, verbose: string): Listing => {
+  const rows = verbose
+    .split("\n")
+    .map((line) => /^([-dlhbcps?])[-rwxsStT]{9}\s+\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}(?::\d{2})?\s/.exec(line))
+    .filter((m): m is RegExpExecArray => m !== null);
+  return { names: listingNames(names), types: rows.map((m) => m[1] ?? ""), sizes: rows.map((m) => Number(m[2])) };
+};
+
+/**
+ * A zip's listing from `unzip -Z` (zipinfo's short form, one row per entry: `perms version os size flags method date time name`,
+ * then a summary of `N files`). The names come from the rows, so a zip made on Windows (FAT permissions, `-rw-a--`) reads as a
+ * Unix one does, and the summary's count must equal the rows read: a name with a newline in it makes them differ. Undefined then.
+ */
+export const zipListing = (text: string): Listing | undefined => {
+  const rows = text
+    .split("\n")
+    .map((line) => /^([-dlbcps?])\S*\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\d{2}-\w{3}-\d{2}\s+\d{1,2}:\d{2}\s(.*)$/.exec(line))
+    .filter((m): m is RegExpExecArray => m !== null);
+  const declared = /^(\d+) files?, /m.exec(text);
+  if (declared === null || Number(declared[1]) !== rows.length) return undefined;
+  return { names: rows.map((m) => m[3] ?? ""), types: rows.map((m) => m[1] ?? ""), sizes: rows.map((m) => Number(m[2])) };
+};
+
+/** Why an archive may not be unpacked for its size, or undefined: what it holds once unpacked, against the broker's cap. */
+export const unpackedProblem = (sizes: readonly number[], capBytes: number): string | undefined => {
+  const total = sizes.reduce((n, x) => n + x, 0);
+  return total > capBytes ? `the archive unpacks to ${Math.ceil(total / (1024 * 1024))} MiB, over the ${Math.floor(capBytes / (1024 * 1024))} MiB a lease may unpack (DEVICES_UNPACKED_MAX_MB)` : undefined;
 };
 
 /** Whether a flow archive holds a Maestro flow at all: a YAML file somewhere in it. */
@@ -270,6 +306,14 @@ export const androidAccess = (device: Device): AndroidAccess | undefined => {
   return { reach: { kind: "server", port: device.adb.port, serial: device.adb.serial }, ...(direct === undefined ? {} : { direct }) };
 };
 
+/**
+ * What `pkill -f` is given to find what runs in one of the broker's folders on the Mac (`.devices-broker/ls-1/run-2`):
+ * the folder's path followed by a slash, a space or the end of the command line, so a run of the folder itself
+ * (`path` ".", where Maestro's last argument is the folder) is found and `ls-1` never matches `ls-10`. The bracket
+ * keeps the pattern from matching the remote shell's own command line, which holds it, and pkill would end that shell.
+ */
+export const killPattern = (folder: string): string => `${folder.replace(/^\./, "[.]")}([/ ]|$)`;
+
 /** Single-quotes a value for a remote shell. */
 export const quoted = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -288,14 +332,39 @@ const wholeNumber = (env: NodeJS.ProcessEnv, name: string, fallback: number, min
   return n;
 };
 
+/** The server ends a tool call at MCP_HTTP_TIMEOUT_MS (900 s by default): a call keeps this margin under it. */
+const CALL_MARGIN_MS = 30_000;
+
+/** What a run needs besides Maestro's own time: unpacking the flows and taking the final screen, each bounded at a minute. */
+export const RUN_OVERHEAD_MS = 120_000;
+
+const callBudget = (env: NodeJS.ProcessEnv): number => {
+  const text = env["MCP_HTTP_TIMEOUT_MS"]?.trim();
+  if (text === undefined || text === "") return DEFAULT_LIMITS.callBudgetMs;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 60_000) throw new Error(`MCP_HTTP_TIMEOUT_MS "${text}" is not a whole number of milliseconds, at least 60000`);
+  return n - CALL_MARGIN_MS;
+};
+
 /**
  * The limits from the environment (the README's Configuration table). A value that is not a whole number
  * in its range stops the broker from starting, as a time zone that does not exist does elsewhere: a limit
  * quietly replaced by a default is how a cap ends up wrong.
  */
-export const limitsFrom = (env: NodeJS.ProcessEnv): DriveLimits => ({
+export const limitsFrom = (env: NodeJS.ProcessEnv): DriveLimits => {
+  const limits = limitsOf(env);
+  // A run is one tool call: its Maestro time, unpacking and final screen must fit in what the server lets a call last.
+  if (limits.flowMaxSeconds * 1000 + RUN_OVERHEAD_MS > limits.callBudgetMs) {
+    throw new Error(`DEVICES_FLOW_MAX_SECONDS ${limits.flowMaxSeconds} s plus ${RUN_OVERHEAD_MS / 1000} s to unpack and photograph does not fit in a tool call of ${Math.round(limits.callBudgetMs / 1000)} s (MCP_HTTP_TIMEOUT_MS less ${CALL_MARGIN_MS / 1000} s): lower it, or raise MCP_HTTP_TIMEOUT_MS`);
+  }
+  return limits;
+};
+
+const limitsOf = (env: NodeJS.ProcessEnv): DriveLimits => ({
   artifactMaxBytes: wholeNumber(env, "DEVICES_UPLOAD_MAX_MB", DEFAULT_LIMITS.artifactMaxBytes / MIB, 1, 8192) * MIB,
   leaseMaxBytes: wholeNumber(env, "DEVICES_LEASE_UPLOAD_MAX_MB", DEFAULT_LIMITS.leaseMaxBytes / MIB, 1, 16384) * MIB,
+  unpackedMaxBytes: wholeNumber(env, "DEVICES_UNPACKED_MAX_MB", DEFAULT_LIMITS.unpackedMaxBytes / MIB, 1, 65536) * MIB,
+  callBudgetMs: callBudget(env),
   // A request body is capped at 4 MiB by default (MCP_HTTP_MAX_BODY) and base64 adds a third.
   chunkMaxBytes: wholeNumber(env, "DEVICES_CHUNK_MAX_KB", DEFAULT_LIMITS.chunkMaxBytes / 1024, 16, 2048) * 1024,
   maxArtifacts: DEFAULT_LIMITS.maxArtifacts,
