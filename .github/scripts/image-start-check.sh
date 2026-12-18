@@ -92,6 +92,13 @@ case "$target" in
     run bash --version
     run setsid --version
     run awk -W version
+    run tar --version
+    run unzip -v
+    # run_flow runs Maestro on the broker: its Java runtime and the program itself, which prints its version.
+    run java -version
+    # With its analytics off, as the broker runs it: a check must not report to Maestro's vendor either.
+    echo "+ maestro --version"
+    docker run --rm -e MAESTRO_CLI_NO_ANALYTICS=true -e MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true --entrypoint maestro "$image" --version
     ;;
   rag)
     start_extractor

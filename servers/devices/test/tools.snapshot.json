@@ -154,6 +154,61 @@
     }
   },
   {
+    "name": "install_app",
+    "title": "Install an uploaded app on your phone",
+    "description": "Install an app you uploaded (kind app) on the Android emulator or iOS simulator you lease, for a client that cannot reach the device itself. Android: the broker streams the .apk to the package manager through the device's own adb door and replaces an installed copy. iOS: the broker copies the zipped .app to the Mac, boots the simulator if it is shut down, and runs simctl install; the answer carries the app's bundle id. The device must be ready (not still booting) and not paused for a person. Run a flow against it with run_flow.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Your session id: the output of `show-session-id`. A lease is your tenant's and this session's; sim-run, apk-run and flow-run find your lease by it, so use the same one."
+        },
+        "lease": {
+          "description": "A lease id from acquire or status (ls-<number>). Omit it to use your session's one Android or iOS lease.",
+          "type": "string",
+          "pattern": "^ls-[1-9][0-9]{0,9}$"
+        },
+        "want": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios"
+          ],
+          "description": "Which of your leases when you hold both an Android and an iOS one; not needed with a lease id, or when you hold one."
+        },
+        "artifact": {
+          "type": "string",
+          "pattern": "^ar-[1-9][0-9]{0,9}$",
+          "description": "The artifact id upload_commit answered (ar-<number>)."
+        },
+        "grant_permissions": {
+          "default": false,
+          "description": "Android only: grant every permission the app asks for at install (adb install -g).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "artifact"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Install an uploaded app on your phone",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
     "name": "pause",
     "title": "Hand a device to a person",
     "description": "Pause a device lease you hold while a person takes the device over (signs in, types a code, looks at a screen): the lease holds without your calls for minutes (default 60, at most 4 h per call, never past 8 h after the grant), so you do not lose the device while you wait on them, and status shows it paused with your note. Stop driving it until you call resume. A pause that runs out ends the lease as a silent one does; pausing again moves its end. Build slots are not paused.",
@@ -427,6 +482,126 @@
     }
   },
   {
+    "name": "run_flow",
+    "title": "Run a Maestro flow on your phone",
+    "description": "Run a Maestro flow from a flow folder you uploaded (kind flow) on the Android emulator or iOS simulator you lease, and wait for it to end. Android: Maestro runs inside the broker against the device's own adb door. iOS: it runs on the Mac, in a folder of its own for the lease, against the simulator (booted first if it is shut down). The client needs no key, no adb and no Mac. Judged by what Maestro printed as well as by its exit code: Maestro has exited 0 for a flow it reported as FAILED, so the run fails on a non-zero exit, on a step printed as FAILED, on a run that found no flow, and when it times out. Answers passed or failed with the reasons, the end of the log, the full log and a screenshot of the final screen (taken even after a failure) as files in the server's outbox, linked in the result. path picks a flow file or a folder inside the archive (default: the whole folder); env passes values to the flow as Maestro's -e NAME=value, readable in a flow as ${NAME}. A run is bounded by timeout_seconds, only one runs per lease, and releasing the lease cancels it. The app must already be installed (install_app), or the flow's own launchApp must find it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Your session id: the output of `show-session-id`. A lease is your tenant's and this session's; sim-run, apk-run and flow-run find your lease by it, so use the same one."
+        },
+        "lease": {
+          "description": "A lease id from acquire or status (ls-<number>). Omit it to use your session's one Android or iOS lease.",
+          "type": "string",
+          "pattern": "^ls-[1-9][0-9]{0,9}$"
+        },
+        "want": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios"
+          ],
+          "description": "Which of your leases when you hold both an Android and an iOS one; not needed with a lease id, or when you hold one."
+        },
+        "artifact": {
+          "type": "string",
+          "pattern": "^ar-[1-9][0-9]{0,9}$",
+          "description": "The artifact id upload_commit answered (ar-<number>)."
+        },
+        "path": {
+          "default": ".",
+          "description": "A flow file, or a folder of flows, inside the archive, relative to its root (.maestro/login.yaml). . runs the whole folder.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "env": {
+          "default": {},
+          "description": "Values handed to the flow as Maestro's -e NAME=value (at most 40); names are letters, digits and _.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "timeout_seconds": {
+          "default": 600,
+          "description": "The longest the run may take; the broker's own cap (DEVICES_FLOW_MAX_SECONDS, 780 by default) applies.",
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "session",
+        "artifact"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Run a Maestro flow on your phone",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
+    "name": "screenshot",
+    "title": "Screenshot of your phone",
+    "description": "A PNG of the screen of the Android emulator or iOS simulator you lease, saved to the server's outbox and linked in the result (fetch it from there). Android: screencap through the device's adb door; iOS: simctl on the Mac, which boots the simulator if it is shut down. For a client that cannot reach the device itself. run_flow already returns a screenshot of the final screen.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Your session id: the output of `show-session-id`. A lease is your tenant's and this session's; sim-run, apk-run and flow-run find your lease by it, so use the same one."
+        },
+        "lease": {
+          "description": "A lease id from acquire or status (ls-<number>). Omit it to use your session's one Android or iOS lease.",
+          "type": "string",
+          "pattern": "^ls-[1-9][0-9]{0,9}$"
+        },
+        "want": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios"
+          ],
+          "description": "Which of your leases when you hold both an Android and an iOS one; not needed with a lease id, or when you hold one."
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Screenshot of your phone",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
     "name": "status",
     "title": "Devices and leases",
     "description": "Every host your devices are on, with its health and why it is degraded or down, every device with who holds it, the build slots, the queue and the last events: those of your tenant (your token's), never another's. Pass your session to also get the leases you hold, with the address and environment of each device.",
@@ -452,6 +627,172 @@
     },
     "_meta": {
       "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "upload_begin",
+    "title": "Start uploading a flow folder or an app to your lease",
+    "description": "For a client that reaches nothing but this broker (no ssh, no adb, no Mac of its own): start sending a file the broker will run or install on the phone you lease. kind flow is a folder of Maestro flows packed as .tar, .tar.gz, .tgz or .zip; kind app is an .apk for Android, or a zipped .app (.zip, or an .ipa) for an iOS simulator. Give the file's name, its size in bytes and its SHA-256 (sha256sum prints it); the answer says how big a chunk may be. Then send the file with upload_chunk, in order, and finish with upload_commit, which checks the SHA-256 and answers an artifact id. The upload belongs to the lease and goes with it (release, expiry); it is capped in size per file and per lease, and a lease has a few at a time. Archives with links, absolute paths or .. are refused.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Your session id: the output of `show-session-id`. A lease is your tenant's and this session's; sim-run, apk-run and flow-run find your lease by it, so use the same one."
+        },
+        "lease": {
+          "description": "A lease id from acquire or status (ls-<number>). Omit it to use your session's one Android or iOS lease.",
+          "type": "string",
+          "pattern": "^ls-[1-9][0-9]{0,9}$"
+        },
+        "want": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios"
+          ],
+          "description": "Which of your leases when you hold both an Android and an iOS one; not needed with a lease id, or when you hold one."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "flow",
+            "app"
+          ],
+          "description": "flow: a folder of Maestro flows, packed. app: what to install."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "The file's name as it is on your side, with its extension (flows.tar.gz, app-debug.apk, MyApp.zip): the extension says how it is packed."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "The file's length in bytes."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "The SHA-256 of the whole file, as 64 hex characters."
+        }
+      },
+      "required": [
+        "session",
+        "kind",
+        "name",
+        "size",
+        "sha256"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Start uploading a flow folder or an app to your lease",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
+    "name": "upload_chunk",
+    "title": "Send the next part of an upload",
+    "description": "Send bytes of the file you began with upload_begin: data is the chunk's bytes as standard base64, written by a script that read the file (never retyped), offset is where the chunk starts in the file, and each chunk must start where the last ended. A chunk at the wrong offset is refused and the answer says the offset to send; a chunk may be sent again after a failed call. Pass the chunk's own sha256 to have it checked on arrival. Answers how much is received; when it is all, call upload_commit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Your session id: the output of `show-session-id`. A lease is your tenant's and this session's; sim-run, apk-run and flow-run find your lease by it, so use the same one."
+        },
+        "upload": {
+          "type": "string",
+          "pattern": "^up-[1-9][0-9]{0,9}$",
+          "description": "The upload id upload_begin answered (up-<number>)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Where this chunk starts in the file, in bytes: 0 for the first, then the previous answer's next_offset."
+        },
+        "data": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 2796219,
+          "description": "The chunk's bytes as standard base64 with padding. At most the chunk_bytes upload_begin said."
+        },
+        "sha256": {
+          "description": "The SHA-256 of this chunk's bytes, checked on arrival.",
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        }
+      },
+      "required": [
+        "session",
+        "upload",
+        "offset",
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Send the next part of an upload",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
+    }
+  },
+  {
+    "name": "upload_commit",
+    "title": "Finish an upload",
+    "description": "Check that every byte arrived and that the file's SHA-256 is the one you declared, look inside the archive (a flow archive must hold a .yaml file, an iOS app a .app folder, an Android package its manifest, and none may hold links or paths that climb out), and answer an artifact id for install_app or run_flow. A file that does not match is dropped: begin it again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Your session id: the output of `show-session-id`. A lease is your tenant's and this session's; sim-run, apk-run and flow-run find your lease by it, so use the same one."
+        },
+        "upload": {
+          "type": "string",
+          "pattern": "^up-[1-9][0-9]{0,9}$",
+          "description": "The upload id upload_begin answered (up-<number>)."
+        }
+      },
+      "required": [
+        "session",
+        "upload"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Finish an upload",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "write"
     }
   },
   {

@@ -334,7 +334,7 @@ servers need nothing more; these start a program that is not in the image:
 | `printer` | `pdfinfo`, `pdftoppm` (Debian: `poppler-utils`); the image's `printer` build has them ([below](#the-printer-image)) | printing a PDF |
 | `rag` | `pdftotext` (`poppler-utils`), `ocrmypdf`, `tesseract` and the language packs you use, `pandoc`; the image's `rag` build has them, with English, Romanian and orientation data ([below](#the-rag-image)) | reading PDFs, scans, images and documents; it also needs a PostgreSQL with pgvector and its embedding endpoints |
 | `anaf-spv` | `java`, 8 or newer (`ANAF_SPV_JAVA`; the image's `anafspv` build has Java 21, [below](#the-anaf-spv-image)); and the command `ANAF_SPV_MAIL_MCP_COMMAND` names, if it is set | validating and filing declarations with ANAF's DUKIntegrator; reading a sign-in code through a mail server it starts over stdio |
-| `devices` | `ssh` (`openssh-client`); the program of a host's control command, for a host with no ssh target; the image's `devices` build has `ssh` and what a shell-script control command usually calls ([below](#the-devices-image)) | reaching the machines it leases devices on (it speaks adb's protocol itself, and needs no `adb` binary) |
+| `devices` | `ssh` and `scp` (`openssh-client`); the program of a host's control command, for a host with no ssh target; `maestro` with `java` 17 or newer, `tar` and `unzip`, for its `run_flow` tool; the image's `devices` build has all of these and what a shell-script control command usually calls ([below](#the-devices-image)) | reaching the machines it leases devices on (it speaks adb's protocol itself, and needs no `adb` binary), and running a client's Maestro flows on them |
 | `google` | `gcloud` and a browser opener | its interactive `setup` command only, which runs on a person's computer, not in a container |
 
 `bitwarden` runs the Bitwarden command-line client, which is one of its npm
@@ -444,7 +444,7 @@ docker run --rm --name devices \
 What it adds, over the plain image, installed without Debian's recommended
 packages so that nothing else comes along:
 
-- **`openssh-client`**, for a host with an ssh target. The server keeps the
+- **`openssh-client`**, for a host with an ssh target (its `scp` copies uploads to a Mac). The server keeps the
   host keys it has seen under its state directory, and ssh must get in without
   a prompt, so mount a key (owned by user `10001`, mode 0400) and an ssh
   configuration that names it.
@@ -454,6 +454,17 @@ packages so that nothing else comes along:
   keys from `~/.config/incus` (`/home/mcp/.config/incus`), or from the folder
   `INCUS_CONF` names: mount the client certificate and key there, and a
   `config.yml` that lists the remote. Nothing of them is in the image.
+- **Maestro and a Java runtime**, for the `run_flow` tool's Android runs:
+  `/opt/maestro` (on the `PATH` as `maestro`; `DEVICES_MAESTRO` names another),
+  a pinned release whose zip the build checks against its published SHA-256,
+  and `openjdk-21-jre-headless` to run it. The broker sets Maestro's analytics
+  off for every run. Maestro writes under `~/.maestro` and `/tmp`, so a
+  container with a read-only root needs both writable, and it reaches the
+  device only through the broker's own doors. Its `tar` and `unzip` unpack the
+  flow folders and apps a client uploads. The image grows by about half a
+  gigabyte for these. An iOS run uses the Mac's own Maestro instead
+  ([the README](../servers/devices/README.md#running-a-flow-for-a-client-that-reaches-only-the-broker)
+  says what the Mac needs).
 - **`bash`, `jq`, `awk` (mawk) and `setsid`** (from `util-linux`), which a
   control command uses to run, to read Incus's JSON and tables, and to leave a
   slow step running after the command has answered. `bash`, `awk` and `setsid`

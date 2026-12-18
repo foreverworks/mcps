@@ -131,8 +131,25 @@ RUN apt-get update \
 USER 10001:10001
 LABEL org.opencontainers.image.description="The MCP servers of foreverworks/mcps with a Java runtime and fonts added, for the anaf-spv server; MCP_SERVER chooses the one a container runs"
 
+# Maestro, the mobile UI test runner the devices broker runs a flow with (its run_flow tool), fetched in a
+# stage of its own so that the download tools never reach the image. The release is pinned by version and
+# by the SHA-256 of its zip, which must be checked by a person when the version moves: the project
+# publishes the sum beside the zip (checksums_sha256.txt on the release's page), and
+#   curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-<version>/maestro.zip | sha256sum
+# prints the one to write here. Renovate does not move it.
+FROM base AS maestro
+ARG MAESTRO_VERSION=2.14.0
+ARG MAESTRO_SHA256=8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL -o /tmp/maestro.zip "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-${MAESTRO_VERSION}/maestro.zip" \
+ && echo "${MAESTRO_SHA256}  /tmp/maestro.zip" | sha256sum --check --strict - \
+ && unzip -q /tmp/maestro.zip -d /opt \
+ && rm /tmp/maestro.zip
+
 FROM runtime AS devices
-# The devices broker reaches a host with `ssh` (openssh-client), and a host with
+# The devices broker reaches a host with `ssh` (openssh-client, whose `scp` copies files to a Mac), and a host with
 # no ssh target by running that host's control command on the broker's own
 # machine, which is a shell script: bash runs it, and it calls the Incus client
 # (incus-client is the `incus` command only, without the daemon), jq to read
@@ -143,12 +160,21 @@ FROM runtime AS devices
 # daemon, no desktop client and no virtual machine viewer comes with them.
 # The Incus client reads its remotes and keys from $HOME/.config/incus, or from
 # INCUS_CONF: nothing of them is baked in.
+#
+# Its run_flow tool runs Maestro on the broker for an Android device: Maestro is a Java program, so
+# openjdk-21-jre-headless is its runtime (no display libraries: Maestro drives the device over adb and
+# draws nothing), unzip and tar unpack the flow folders and apps a client uploads, and the release the
+# `maestro` stage fetched is put at /opt/maestro with `maestro` on the PATH. Maestro reports its usage
+# to its vendor unless told not to: the broker sets MAESTRO_CLI_NO_ANALYTICS for every run, and
+# nothing else of it reaches out. It writes under $HOME/.maestro and /tmp, so both must be writable.
 USER root
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-client bash incus-client jq mawk util-linux \
+ && apt-get install -y --no-install-recommends openssh-client bash incus-client jq mawk util-linux openjdk-21-jre-headless unzip tar \
  && rm -rf /var/lib/apt/lists/*
+COPY --from=maestro /opt/maestro /opt/maestro
+RUN ln -s /opt/maestro/bin/maestro /usr/local/bin/maestro
 USER 10001:10001
-LABEL org.opencontainers.image.description="The MCP servers of foreverworks/mcps with an ssh client, bash, the Incus client, jq, awk and setsid added, for the devices server; MCP_SERVER chooses the one a container runs"
+LABEL org.opencontainers.image.description="The MCP servers of foreverworks/mcps with an ssh client, bash, the Incus client, jq, awk and setsid, and Maestro with a Java runtime, added, for the devices server; MCP_SERVER chooses the one a container runs"
 
 FROM runtime AS rag
 # The rag server reads what it indexes with programs, not npm packages:

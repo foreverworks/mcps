@@ -3,9 +3,12 @@
  * through the host's control command, a phone1 simulator and one spawn slot on a Mac. No ssh, no adb,
  * no files. Every name, address and id here is invented.
  */
-import type { AndroidHostProbe, Deps, MacProbe, SimulatorSeen } from "../src/app/ports.js";
+import { createHash } from "node:crypto";
+
+import type { AndroidHostProbe, Deps, Finished, MacProbe, SimulatorSeen } from "../src/app/ports.js";
 import { makeBroker, type AcquireInput, type Broker } from "../src/app/broker.js";
 import { DEFAULT_TENANT, instancesOf, isNetworkSerial, type Catalog, type Device, type Tenant } from "../src/domain/catalog.js";
+import { DEFAULT_LIMITS, type DriveLimits } from "../src/domain/drive.js";
 import { fail, hostError } from "../src/domain/errors.js";
 import type { BrokerState } from "../src/domain/state.js";
 
@@ -262,7 +265,55 @@ export type World = {
   calls: string[];
   saved: BrokerState | undefined;
   clock: number;
+  /** The driving tools' world: files on the broker, what ran on the Mac, what Maestro and the device answered. */
+  drive: DriveWorld;
 };
+
+export type DriveWorld = {
+  limits: DriveLimits;
+  /** The broker's files, by `<lease>/<file>`. An uploaded archive is JSON `{ names, types? }` here, which the fake tar and unzip list. */
+  files: Map<string, Buffer>;
+  /** What the broker ran on its own machine, as one line each. */
+  processes: string[];
+  /** The arguments and environment of each Maestro run on the broker, and the folder it ran in. */
+  maestro: { argv: string[]; env: Record<string, string>; inherit: readonly string[] | undefined; cwd: string; files: string[] }[];
+  /** What Maestro does on the broker: its output and exit code, held until `gate` is released (or the run is cancelled). */
+  maestroResult: { code: number; output: string };
+  maestroGate: Promise<void> | undefined;
+  /** What ran on the Mac over ssh, one command each, and what was copied to and from it. */
+  remote: string[];
+  copies: string[];
+  /** What the Mac's Maestro does. */
+  macMaestro: { code: number; output: string };
+  macMaestroGate: Promise<void> | undefined;
+  /** A Mac command containing this text fails with that exit code and output. */
+  macFails: { when: string; code: number; output: string } | undefined;
+  /** What the broker installed or captured on an Android device, and what the package manager says. */
+  installs: string[];
+  installResult: string | "fail";
+  screenFails: boolean;
+  outbox: Map<string, Buffer>;
+};
+
+export const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+
+export const makeDriveWorld = (): DriveWorld => ({
+  limits: DEFAULT_LIMITS,
+  files: new Map(),
+  processes: [],
+  maestro: [],
+  maestroResult: { code: 0, output: "Running on 127.0.0.1\n  Launch app \"com.example.app\"... COMPLETED\n  Tap on \"Sign in\"... COMPLETED\n" },
+  maestroGate: undefined,
+  remote: [],
+  copies: [],
+  macMaestro: { code: 0, output: "  Launch app \"com.example.app\"... COMPLETED\n" },
+  macMaestroGate: undefined,
+  macFails: undefined,
+  installs: [],
+  installResult: "Success",
+  screenFails: false,
+  outbox: new Map(),
+});
 
 export const makeWorld = (instances: readonly string[] = EMULATORS): World => ({
   android: { memAvailableMiB: 40_000, load: 1 },
@@ -279,6 +330,7 @@ export const makeWorld = (instances: readonly string[] = EMULATORS): World => ({
   calls: [],
   saved: undefined,
   clock: 1_790_000_000_000,
+  drive: makeDriveWorld(),
 });
 
 /** Every emulator that is booting finishes its boot. */
@@ -293,8 +345,125 @@ const unitStates = (world: World): Record<string, string> =>
 /** The serial an instance runs on: its slot's, whichever of the slot's variants it is. */
 const serialIn = (catalog: Catalog, instance: string): string => catalog.devices.find((d) => instancesOf(d).includes(instance))?.adb?.serial ?? serialOf(instance);
 
+const done = (output = "", code = 0): Finished => ({ code, output, timedOut: false, cancelled: false, truncated: false });
+
+/** Waits for a gate, or for the run to be cancelled: what a long Maestro run does when its lease ends. */
+const until = (gate: Promise<void> | undefined, signal: AbortSignal | undefined): Promise<boolean> =>
+  gate === undefined
+    ? Promise.resolve(false)
+    : new Promise((resolve) => {
+        if (signal?.aborted === true) return resolve(true);
+        signal?.addEventListener("abort", () => resolve(true), { once: true });
+        void gate.then(() => resolve(false));
+      });
+
+const listing = (bytes: Buffer): { names: string[]; types: string[] } => {
+  const parsed = JSON.parse(bytes.toString("utf8")) as { names: string[]; types?: string[] };
+  return { names: parsed.names, types: parsed.types ?? parsed.names.map((n) => (n.endsWith("/") ? "d" : "-")) };
+};
+
+/** The driving tools' ports against the world's files and answers; the pieces are as small as their ports. */
+const driveFor = (world: World): Deps["drive"] => {
+  const d = world.drive;
+  const counters = { ar: 0, up: 0 };
+  let port = 40000;
+  const fileKey = (lease: string, file: string) => `${lease}/${file}`;
+  /** Folders a fake extraction made: `<lease>/<folder>` -> the names inside. */
+  const folders = new Map<string, string[]>();
+  const byPath = (path: string): Buffer | undefined => d.files.get(path.replace(/^\/files\//, ""));
+  return {
+    limits: d.limits,
+    maestro: "maestro",
+    freePort: async () => ++port,
+    nextId: (prefix) => `${prefix}-${++counters[prefix]}`,
+    files: {
+      folder: async (lease, sub) => `/files/${lease}${sub === undefined ? "" : `/${sub}`}`,
+      pathOf: (lease, file) => `/files/${fileKey(lease, file)}`,
+      write: async (lease, file, offset, bytes) => {
+        const had = offset === 0 ? Buffer.alloc(0) : (d.files.get(fileKey(lease, file)) ?? Buffer.alloc(0));
+        d.files.set(fileKey(lease, file), Buffer.concat([had.subarray(0, offset), Buffer.from(bytes)]));
+      },
+      digest: async (lease, file) => {
+        const bytes = d.files.get(fileKey(lease, file)) ?? Buffer.alloc(0);
+        return { size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+      },
+      rename: async (lease, from, to) => {
+        const bytes = d.files.get(fileKey(lease, from));
+        if (bytes !== undefined) d.files.set(fileKey(lease, to), bytes);
+        d.files.delete(fileKey(lease, from));
+      },
+      read: async (lease, file) => d.files.get(fileKey(lease, file)) ?? fail(hostError("files", `no ${file}`)),
+      exists: async (lease, rel) => {
+        const [folder = "", ...rest] = rel.split("/");
+        const names = folders.get(fileKey(lease, folder));
+        const path = rest.join("/");
+        return names !== undefined && (path === "." || path === "" || names.some((n) => n === path || n.startsWith(`${path}/`)));
+      },
+      remove: async (lease, sub) => {
+        for (const key of [...d.files.keys(), ...folders.keys()]) if (sub === undefined ? key.startsWith(`${lease}/`) : key === fileKey(lease, sub) || key.startsWith(`${fileKey(lease, sub)}/`)) (d.files.delete(key), folders.delete(key));
+        d.processes.push(`remove ${lease}${sub === undefined ? "" : `/${sub}`}`);
+      },
+      leases: async () => [...new Set([...d.files.keys()].map((k) => k.split("/")[0] ?? ""))],
+    },
+    outbox: {
+      save: async (name, bytes) => {
+        d.outbox.set(name, Buffer.from(bytes));
+        return { path: `/outbox/${name}`, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
+      },
+    },
+    android: {
+      install: async (reach, file, size, options) => {
+        const where = reach.kind === "door" ? `door ${reach.port}` : `adb ${reach.port}/${reach.serial}`;
+        d.installs.push(`${where} ${file} ${size}${options.grantPermissions ? " -g" : ""}`);
+        return d.installResult === "fail" ? fail(hostError(where, "Failure [INSTALL_FAILED_OLDER_SDK]")) : d.installResult;
+      },
+      screencap: async (reach) => (d.screenFails ? fail(hostError("screencap", "the device did not answer with a PNG")) : (d.installs.push(`screencap ${reach.kind === "door" ? reach.port : reach.serial}`), PNG_BYTES)),
+    },
+    mac: {
+      run: async (target, command, options) => {
+        d.remote.push(command);
+        if (d.macFails !== undefined && command.includes(d.macFails.when)) return done(d.macFails.output, d.macFails.code);
+        if (command.includes("maestro --device")) {
+          const cancelled = await until(d.macMaestroGate, options.signal);
+          return cancelled ? { ...done("partial output\n", 130), cancelled: true } : done(d.macMaestro.output, d.macMaestro.code);
+        }
+        if (command.includes("xcrun simctl install")) return done("com.example.app\n");
+        if (command.includes("test -e") && command.includes("missing.yaml")) return done("", 3);
+        void target;
+        return done();
+      },
+      copyTo: async (target, local, remote) => void d.copies.push(`to ${target}:${remote} <- ${local}`),
+      copyFrom: async (target, remote, local) => {
+        d.copies.push(`from ${target}:${remote} -> ${local}`);
+        d.files.set(local.replace(/^\/files\//, ""), PNG_BYTES);
+      },
+    },
+    process: async (argv, options) => {
+      d.processes.push(argv.join(" "));
+      const [cmd = "", a = "", path = ""] = argv;
+      if (cmd === "maestro") {
+        const cancelled = await until(d.maestroGate, options.signal);
+        d.maestro.push({ argv: [...argv], env: { ...options.env }, inherit: options.inherit, cwd: options.cwd ?? "", files: [...(folders.get(options.cwd?.replace(/^\/files\//, "") ?? "") ?? [])] });
+        return cancelled ? { ...done("partial output\n", 130), cancelled: true } : done(d.maestroResult.output, d.maestroResult.code);
+      }
+      if (cmd === "tar" && a === "-tf") return done(listing(byPath(path) ?? Buffer.from('{"names":[]}')).names.join("\n") + "\n");
+      if (cmd === "tar" && a === "-tvf") return done(listing(byPath(path) ?? Buffer.from('{"names":[]}')).names.map((n, i) => `${listing(byPath(path) ?? Buffer.from('{"names":[]}')).types[i]}rw-r--r-- 0/0 1 2026-12-18 10:00 ${n}`).join("\n") + "\n");
+      if (cmd === "unzip" && a === "-Z1") return done(listing(byPath(path) ?? Buffer.from('{"names":[]}')).names.join("\n") + "\n");
+      if (cmd === "unzip" && a === "-Z") return done(`Archive:  x\n${listing(byPath(path) ?? Buffer.from('{"names":[]}')).names.map((n, i) => `${listing(byPath(path) ?? Buffer.from('{"names":[]}')).types[i]}rw-r--r--  3.0 unx  1 b- stor 26-Dec-18 10:00 ${n}`).join("\n")}\n`);
+      if ((cmd === "tar" && a === "-xf") || (cmd === "unzip" && a === "-q")) {
+        const from = cmd === "tar" ? path : (argv[3] ?? "");
+        const into = cmd === "tar" ? (argv[4] ?? "") : (argv[5] ?? "");
+        folders.set(into.replace(/^\/files\//, ""), listing(byPath(from) ?? Buffer.from('{"names":[]}')).names);
+        return done();
+      }
+      return done("", 127);
+    },
+  };
+};
+
 export const depsFor = (world: World, catalog: Catalog = CATALOG): Deps => ({
   catalog,
+  drive: driveFor(world),
   hosts: {
     probeAndroid: async () =>
       world.android === "down" ? fail(hostError("builder@emu-1.example.com", "exit 255: timed out")) : { ...world.android, emulators: unitStates(world), results: { ...world.results } },
@@ -396,6 +565,12 @@ export const as = (broker: Broker, tenant: Tenant) => ({
   release: (i: Omit<Parameters<Broker["release"]>[0], "tenant">) => broker.release({ ...i, tenant }),
   report: (i: Omit<Parameters<Broker["report"]>[0], "tenant">) => broker.report({ ...i, tenant }),
   clear: (i: Omit<Parameters<Broker["clear"]>[0], "tenant">) => broker.clear({ ...i, tenant }),
+  uploadBegin: (i: Omit<Parameters<Broker["uploadBegin"]>[0], "tenant">) => broker.uploadBegin({ ...i, tenant }),
+  uploadChunk: (i: Omit<Parameters<Broker["uploadChunk"]>[0], "tenant">) => broker.uploadChunk({ ...i, tenant }),
+  uploadCommit: (i: Omit<Parameters<Broker["uploadCommit"]>[0], "tenant">) => broker.uploadCommit({ ...i, tenant }),
+  installApp: (i: Omit<Parameters<Broker["installApp"]>[0], "tenant">) => broker.installApp({ ...i, tenant }),
+  runFlow: (i: Omit<Parameters<Broker["runFlow"]>[0], "tenant">) => broker.runFlow({ ...i, tenant }),
+  screenshot: (i: Omit<Parameters<Broker["screenshot"]>[0], "tenant">) => broker.screenshot({ ...i, tenant }),
   status: (i: { readonly session?: string }) => broker.status({ ...i, tenant }),
   healthCheck: () => broker.healthCheck(tenant),
   tick: broker.tick,

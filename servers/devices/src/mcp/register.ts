@@ -5,6 +5,7 @@ import type { Broker } from "../app/broker.js";
 import { PLATFORMS, type Catalog, type Tenant } from "../domain/catalog.js";
 import type { Want } from "../domain/state.js";
 import { tenantOfClient } from "../domain/tenant.js";
+import { ARTIFACT_ID, DEFAULT_LIMITS, ENV_MAX, KINDS, UPLOAD_ID } from "../domain/drive.js";
 import { agree, profilesFor, sessionFor, wrappersAcquire, wrappersOf } from "./describe.js";
 import { handled } from "./envelope.js";
 
@@ -15,6 +16,12 @@ const purpose = z.string().trim().min(1).max(200).describe("What you are doing, 
 /** Lease and ticket ids are the broker's own (`ls-<n>`, `tk-<n>`): anything else is a typo, refused before it is looked up. */
 const leaseId = z.string().trim().regex(/^ls-[1-9][0-9]{0,9}$/, "a lease id from acquire or status: ls-<number>").describe("A lease id from acquire or status (ls-<number>).");
 const ticketId = z.string().trim().regex(/^tk-[1-9][0-9]{0,9}$/, "a ticket id from acquire: tk-<number>").describe("The ticket id from acquire (tk-<number>).");
+
+const driveWant = z.enum(["android", "ios"]).describe("Which of your leases when you hold both an Android and an iOS one; not needed with a lease id, or when you hold one.");
+
+const artifactId = z.string().trim().regex(ARTIFACT_ID, "an artifact id from upload_commit: ar-<number>").describe("The artifact id upload_commit answered (ar-<number>).");
+const uploadId = z.string().trim().regex(UPLOAD_ID, "an upload id from upload_begin: up-<number>").describe("The upload id upload_begin answered (up-<number>).");
+const sha256 = z.string().trim().regex(/^[0-9a-fA-F]{64}$/, "the 64 hex characters of a SHA-256");
 
 const toWant = (want: z.infer<typeof wantName>, profile?: string, maestro?: boolean, key?: string): Want => {
   if (want === "builder:ios") return { kind: "builder", platform: "ios" };
@@ -215,6 +222,116 @@ export const registerAll = (server: McpServer, broker: Broker, catalog: Catalog,
         ...(a.note === undefined ? {} : { note: a.note }),
       }),
     ),
+  );
+
+  const lease = leaseId.optional().describe("A lease id from acquire or status (ls-<number>). Omit it to use your session's one Android or iOS lease.");
+
+  server.registerTool(
+    "upload_begin",
+    {
+      title: "Start uploading a flow folder or an app to your lease",
+      description:
+        "For a client that reaches nothing but this broker (no ssh, no adb, no Mac of its own): start sending a file the broker will run or install on the phone you lease. " +
+        "kind flow is a folder of Maestro flows packed as .tar, .tar.gz, .tgz or .zip; kind app is an .apk for Android, or a zipped .app (.zip, or an .ipa) for an iOS simulator. " +
+        "Give the file's name, its size in bytes and its SHA-256 (sha256sum prints it); the answer says how big a chunk may be. Then send the file with upload_chunk, in order, and finish with upload_commit, which checks the SHA-256 and answers an artifact id. " +
+        "The upload belongs to the lease and goes with it (release, expiry); it is capped in size per file and per lease, and a lease has a few at a time. Archives with links, absolute paths or .. are refused.",
+      inputSchema: {
+        session,
+        lease,
+        want: driveWant.optional(),
+        kind: z.enum(KINDS as unknown as [string, ...string[]]).describe("flow: a folder of Maestro flows, packed. app: what to install."),
+        name: z.string().trim().min(1).max(100).describe("The file's name as it is on your side, with its extension (flows.tar.gz, app-debug.apk, MyApp.zip): the extension says how it is packed."),
+        size: z.number().int().min(1).describe("The file's length in bytes."),
+        sha256: sha256.describe("The SHA-256 of the whole file, as 64 hex characters."),
+      },
+    },
+    handled((a) => broker.uploadBegin({ tenant: tenantOf(), session: a.session, kind: a.kind as "flow" | "app", name: a.name, size: a.size, sha256: a.sha256, ...(a.lease === undefined ? {} : { lease: a.lease }), ...(a.want === undefined ? {} : { want: a.want }) })),
+  );
+
+  server.registerTool(
+    "upload_chunk",
+    {
+      title: "Send the next part of an upload",
+      description:
+        "Send bytes of the file you began with upload_begin: data is the chunk's bytes as standard base64, written by a script that read the file (never retyped), offset is where the chunk starts in the file, and each chunk must start where the last ended. " +
+        "A chunk at the wrong offset is refused and the answer says the offset to send; a chunk may be sent again after a failed call. Pass the chunk's own sha256 to have it checked on arrival. Answers how much is received; when it is all, call upload_commit.",
+      inputSchema: {
+        session,
+        upload: uploadId,
+        offset: z.number().int().min(0).describe("Where this chunk starts in the file, in bytes: 0 for the first, then the previous answer's next_offset."),
+        data: z.string().min(4).max(Math.ceil((DEFAULT_LIMITS.chunkMaxBytes * 2 * 4) / 3) + 16).describe("The chunk's bytes as standard base64 with padding. At most the chunk_bytes upload_begin said."),
+        sha256: sha256.optional().describe("The SHA-256 of this chunk's bytes, checked on arrival."),
+      },
+    },
+    handled((a) => broker.uploadChunk({ tenant: tenantOf(), session: a.session, upload: a.upload, offset: a.offset, data: a.data, ...(a.sha256 === undefined ? {} : { sha256: a.sha256 }) })),
+  );
+
+  server.registerTool(
+    "upload_commit",
+    {
+      title: "Finish an upload",
+      description:
+        "Check that every byte arrived and that the file's SHA-256 is the one you declared, look inside the archive (a flow archive must hold a .yaml file, an iOS app a .app folder, an Android package its manifest, and none may hold links or paths that climb out), and answer an artifact id for install_app or run_flow. " +
+        "A file that does not match is dropped: begin it again.",
+      inputSchema: { session, upload: uploadId },
+    },
+    handled((a) => broker.uploadCommit({ tenant: tenantOf(), session: a.session, upload: a.upload })),
+  );
+
+  server.registerTool(
+    "install_app",
+    {
+      title: "Install an uploaded app on your phone",
+      description:
+        "Install an app you uploaded (kind app) on the Android emulator or iOS simulator you lease, for a client that cannot reach the device itself. " +
+        "Android: the broker streams the .apk to the package manager through the device's own adb door and replaces an installed copy. iOS: the broker copies the zipped .app to the Mac, boots the simulator if it is shut down, and runs simctl install; the answer carries the app's bundle id. " +
+        "The device must be ready (not still booting) and not paused for a person. Run a flow against it with run_flow.",
+      inputSchema: {
+        session,
+        lease,
+        want: driveWant.optional(),
+        artifact: artifactId,
+        grant_permissions: z.boolean().default(false).describe("Android only: grant every permission the app asks for at install (adb install -g)."),
+      },
+    },
+    handled((a) => broker.installApp({ tenant: tenantOf(), session: a.session, artifact: a.artifact, grantPermissions: a.grant_permissions, ...(a.lease === undefined ? {} : { lease: a.lease }), ...(a.want === undefined ? {} : { want: a.want }) })),
+  );
+
+  server.registerTool(
+    "run_flow",
+    {
+      title: "Run a Maestro flow on your phone",
+      description:
+        "Run a Maestro flow from a flow folder you uploaded (kind flow) on the Android emulator or iOS simulator you lease, and wait for it to end. " +
+        "Android: Maestro runs inside the broker against the device's own adb door. iOS: it runs on the Mac, in a folder of its own for the lease, against the simulator (booted first if it is shut down). The client needs no key, no adb and no Mac. " +
+        "Judged by what Maestro printed as well as by its exit code: Maestro has exited 0 for a flow it reported as FAILED, so the run fails on a non-zero exit, on a step printed as FAILED, on a run that found no flow, and when it times out. " +
+        "Answers passed or failed with the reasons, the end of the log, the full log and a screenshot of the final screen (taken even after a failure) as files in the server's outbox, linked in the result. " +
+        "path picks a flow file or a folder inside the archive (default: the whole folder); env passes values to the flow as Maestro's -e NAME=value, readable in a flow as ${NAME}. A run is bounded by timeout_seconds, only one runs per lease, and releasing the lease cancels it. The app must already be installed (install_app), or the flow's own launchApp must find it.",
+      inputSchema: {
+        session,
+        lease,
+        want: driveWant.optional(),
+        artifact: artifactId,
+        path: z.string().trim().min(1).max(200).default(".").describe("A flow file, or a folder of flows, inside the archive, relative to its root (.maestro/login.yaml). . runs the whole folder."),
+        env: z.record(z.string(), z.string().max(2000)).default({}).describe(`Values handed to the flow as Maestro's -e NAME=value (at most ${ENV_MAX}); names are letters, digits and _.`),
+        timeout_seconds: z.number().int().min(10).default(600).describe("The longest the run may take; the broker's own cap (DEVICES_FLOW_MAX_SECONDS, 780 by default) applies."),
+      },
+    },
+    handled((a) =>
+      broker.runFlow({ tenant: tenantOf(), session: a.session, artifact: a.artifact, path: a.path, env: a.env, timeoutSeconds: a.timeout_seconds, ...(a.lease === undefined ? {} : { lease: a.lease }), ...(a.want === undefined ? {} : { want: a.want }) }),
+    ),
+  );
+
+  server.registerTool(
+    "screenshot",
+    {
+      title: "Screenshot of your phone",
+      description:
+        "A PNG of the screen of the Android emulator or iOS simulator you lease, saved to the server's outbox and linked in the result (fetch it from there). Android: screencap through the device's adb door; iOS: simctl on the Mac, which boots the simulator if it is shut down. " +
+        "For a client that cannot reach the device itself. run_flow already returns a screenshot of the final screen.",
+      inputSchema: { session, lease, want: driveWant.optional() },
+    },
+    handled((a) => broker.screenshot({ tenant: tenantOf(), session: a.session, ...(a.lease === undefined ? {} : { lease: a.lease }), ...(a.want === undefined ? {} : { want: a.want }) })),
   );
 
   server.registerTool(

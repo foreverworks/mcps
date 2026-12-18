@@ -3,7 +3,9 @@
  * them; nothing in app/ or domain/ imports from infra/.
  */
 import type { Catalog, Host, SimulatorSpec } from "../domain/catalog.js";
+import type { DriveLimits, Reach } from "../domain/drive.js";
 import type { BrokerState } from "../domain/state.js";
+import type { SavedFile } from "@foreverworks/mcp-kit";
 
 /** An Android build-and-emulator host (Linux), read over ssh, or through its control command's `probe` where it has no ssh target. */
 export type AndroidHostProbe = {
@@ -94,6 +96,81 @@ export type StorePort = {
   readonly save: (state: BrokerState) => Promise<void>;
 };
 
+/** What a program the broker started did: its exit code and everything it printed (both streams, in order). */
+export type Finished = {
+  readonly code: number;
+  readonly output: string;
+  readonly timedOut: boolean;
+  readonly cancelled: boolean;
+  /** The start of the output was dropped to keep the end. */
+  readonly truncated: boolean;
+};
+
+export type ProcessOptions = {
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+  readonly cwd?: string;
+  /** Added to the program's environment. */
+  readonly env?: Readonly<Record<string, string>>;
+  /** The program gets only these of the broker's own variables (and `env`), not all of them. */
+  readonly inherit?: readonly string[];
+};
+
+/** A program on the broker's own machine, as an argv with no shell, that can be cancelled. Never throws for a non-zero exit. */
+export type ProcessPort = (argv: readonly string[], options: ProcessOptions) => Promise<Finished>;
+
+/** An Android device driven through the adb the broker speaks itself (no adb binary): the two things a flow needs besides Maestro. */
+export type AndroidDrivePort = {
+  /** `cmd package install` of the file, streamed to the device; the package manager's words (`Success`). Fails on any other answer. */
+  readonly install: (reach: Reach, file: string, size: number, options: { readonly grantPermissions: boolean; readonly timeoutMs: number }) => Promise<string>;
+  /** The screen as PNG bytes. */
+  readonly screencap: (reach: Reach, timeoutMs: number) => Promise<Buffer>;
+};
+
+/** An iOS host driven over ssh and scp, as the broker's own user; paths are relative to the account's home. */
+export type MacDrivePort = {
+  readonly run: (target: string, command: string, options: { readonly timeoutMs: number; readonly signal?: AbortSignal }) => Promise<Finished>;
+  readonly copyTo: (target: string, local: string, remote: string, timeoutMs: number) => Promise<void>;
+  readonly copyFrom: (target: string, remote: string, local: string, timeoutMs: number) => Promise<void>;
+};
+
+/** The files of uploads and runs, one folder per lease under the broker's artifact directory. */
+export type ArtifactFilesPort = {
+  /** Makes the lease's folder (and `sub` in it) and answers the path. */
+  readonly folder: (lease: string, sub?: string) => Promise<string>;
+  readonly pathOf: (lease: string, file: string) => string;
+  /** Writes `bytes` at `offset` of a file of the lease, creating it at offset 0. */
+  readonly write: (lease: string, file: string, offset: number, bytes: Uint8Array) => Promise<void>;
+  readonly digest: (lease: string, file: string) => Promise<{ readonly size: number; readonly sha256: string }>;
+  readonly rename: (lease: string, from: string, to: string) => Promise<void>;
+  readonly read: (lease: string, file: string) => Promise<Buffer>;
+  /** Whether `rel` (a path with no `..`) exists below the lease's folder. */
+  readonly exists: (lease: string, rel: string) => Promise<boolean>;
+  /** Removes a file or folder of the lease, or the lease's whole folder; absent is fine. */
+  readonly remove: (lease: string, sub?: string) => Promise<void>;
+  /** The leases that have a folder. */
+  readonly leases: () => Promise<readonly string[]>;
+};
+
+/** Where screenshots and logs go for the caller to fetch: the server's outbox. */
+export type OutboxPort = { readonly save: (name: string, bytes: Uint8Array) => Promise<SavedFile> };
+
+/** Everything the driving tools use, apart from the lease rules. */
+export type DrivePorts = {
+  readonly limits: DriveLimits;
+  readonly android: AndroidDrivePort;
+  readonly mac: MacDrivePort;
+  readonly files: ArtifactFilesPort;
+  readonly outbox: OutboxPort;
+  readonly process: ProcessPort;
+  /** Maestro's command on the broker's machine (a path, or a name on its PATH). */
+  readonly maestro: string;
+  /** A TCP port nothing listens on, for a Maestro run's driver. */
+  readonly freePort: () => Promise<number>;
+  /** Names the next artifact or upload: `<prefix>-<n>`. */
+  readonly nextId: (prefix: "ar" | "up") => string;
+};
+
 export type Deps = {
   readonly catalog: Catalog;
   /** Why the catalog is empty, when it is on purpose: said in every unavailable answer and in status. */
@@ -104,6 +181,7 @@ export type Deps = {
   readonly adb: AdbPort;
   readonly door: DoorPort;
   readonly store: StorePort;
+  readonly drive: DrivePorts;
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly log: (line: string) => void;

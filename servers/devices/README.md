@@ -6,8 +6,12 @@ Linux servers, and build slots. An agent gets a lease
 with the address its tools use (adb, simctl, ssh), a place in a fair queue, or
 the reason nothing can serve it (a Mac asleep, a host short of memory). The
 broker starts an emulator when its host has room and stops or resets every
-device after its lease, but drives none. Its `write` tools change who holds a
-device; nothing moves money, and nothing asks for a confirmation.
+device after its lease. It leaves driving to the holder, unless the holder
+cannot reach the device at all (an agent in a cloud sandbox that has no ssh, no
+adb and no Mac): then the broker runs the holder's Maestro flows itself, on
+the phone the holder leases ([below](#running-a-flow-for-a-client-that-reaches-only-the-broker)).
+Its `write` tools change who holds a device and what runs on it; nothing moves
+money, and nothing asks for a confirmation.
 
 **You need** your own device hosts (Linux machines with the Android emulator,
 Macs with Xcode), reachable over ssh from the broker without a prompt, or an
@@ -28,6 +32,8 @@ host. There is no account and no key.
 - "The simulator won't boot: quarantine it so nobody else gets it."
 - "Give me a fresh Debian server for my key, so I can run my playbook against
   it twice and then throw it away."
+- "Install this build on the emulator, run the login flow and show me the last
+  screen." (From a sandbox that can only talk to the broker.)
 
 ## Install
 
@@ -74,6 +80,16 @@ and two brokers would each lease a device the other holds.
 | `DEVICES_CATALOG_FILE` | yes | The catalog (below). Unset, the broker starts with nothing configured and answers every request that it has no devices. Set to a file that cannot be read or does not validate, it still starts, and every tool answers why as a `config` error. |
 | `DEVICES_STATE_DIR` | no | Where `state.json` (leases, queue, quarantines) and ssh's `known_hosts` go; created on first use. Default in [docs/configuration.md](../../docs/configuration.md#conventions). |
 | `DEVICES_BOX` | no | The name `status` gives this broker when the catalog has no `box`. Default: the hostname. |
+| `DEVICES_ARTIFACT_DIR` | no | Where uploaded flows and apps, and the folders a flow runs in, are kept while their lease lasts (one folder per lease). Default: `artifacts` in the state directory. Folders no live lease owns are deleted, so give it a directory nothing else uses. |
+| `DEVICES_OUTBOX_DIR` | no | Where `run_flow` and `screenshot` put the logs and PNGs they hand back. Default: `outbox` in the state directory. To let a client fetch them over HTTP, give the server's file endpoint (`MCP_HTTP_FILES_OUTBOX`) the same directory ([docs/configuration.md](../../docs/configuration.md)). |
+| `DEVICES_MAESTRO` | no | The Maestro command for Android runs on the broker's machine. Default: `maestro` on the `PATH` (the image has it). |
+| `DEVICES_UPLOAD_MAX_MB` | no | The largest single upload, 1 to 8192 (default 512). |
+| `DEVICES_LEASE_UPLOAD_MAX_MB` | no | Everything one lease may hold at once, uploads in flight counted at their declared size, 1 to 16384 (default 1024). |
+| `DEVICES_CHUNK_MAX_KB` | no | The most one `upload_chunk` carries before base64, 16 to 2048 (default 1024). Base64 adds a third, and the HTTP body limit (`MCP_HTTP_MAX_BODY`, 4 MiB by default) must stay above that. |
+| `DEVICES_FLOW_MAX_SECONDS` | no | The longest one flow may run, 10 to 7200 (default 780). A run is one tool call, which the server ends at `MCP_HTTP_TIMEOUT_MS` (15 minutes by default): raise both together, never this one alone. |
+| `DEVICES_FLOW_MAX_RUNS` | no | Flows the broker runs at once, 1 to 64 (default 4). Each is a Java process of a few hundred megabytes. |
+
+A limit that is not a whole number in its range is a `config` failure on every tool, naming the variable.
 
 ### Reaching the hosts
 
@@ -330,9 +346,21 @@ stop or reset one.
 | `release` | write | Ends a lease: `clean` (left as it is), `dirty` (reset) or `broken` (quarantined with your note). |
 | `report` | write | Quarantines a wedged device with a note; it does not end your lease. |
 | `clear` | write | Returns a quarantined device to service, with a note of what was checked. |
+| `upload_begin` | write | Starts sending a flow folder (`kind` flow, packed as `.tar`, `.tar.gz`, `.tgz` or `.zip`) or an app (`kind` app: an `.apk`, or a zipped `.app` as `.zip` or `.ipa`) to the Android or iOS lease you hold: its `name`, `size` and `sha256`. Answers an upload id and how big a chunk may be. |
+| `upload_chunk` | write | Sends the next bytes of an upload as base64, at `offset` (each chunk starts where the last ended; a wrong offset is refused with the one expected). Answers how much has arrived. |
+| `upload_commit` | write | Checks the size and SHA-256, looks inside the archive, and answers an artifact id. |
+| `install_app` | write | Installs an uploaded app on the leased device: an Android package through the device's adb door, a simulator build by copying it to the Mac and running `simctl install` (the answer has the bundle id). |
+| `run_flow` | write | Runs a Maestro flow from an uploaded flow folder on the leased device and waits: passed or failed with the reasons, the end of the log, and the whole log and a screenshot of the final screen as files in the outbox. |
+| `screenshot` | write | A PNG of the leased device's screen, saved to the outbox. |
 
 Some tool descriptions are written from the catalog (its wrappers,
 `session_hint` and profiles); none names a host.
+
+The last six tools are for a client that reaches nothing but the broker, and
+[have a section of their own](#running-a-flow-for-a-client-that-reaches-only-the-broker).
+They take the same `session` as every tool, and name a lease by `lease` (an id),
+or by `want` (`android` or `ios`) when the session holds both, or by neither when
+it holds one.
 
 ### Sessions
 
@@ -362,6 +390,70 @@ A granted device lease carries `address`, whose `env` its holder exports:
 | Android | `DEVICE_ID`, `ANDROID_SERIAL`, `ANDROID_ADB_SERVER_PORT` (adb reads the last two itself) |
 | iOS | `DEVICE_ID`, `IOS_SIM_MAC` (the host's ssh target), `IOS_SIM_DEVICE` (the simulator's UDID, or its name before the broker has seen it), and for a phone with a paired watch `IOS_SIM_WATCH` (the watch's UDID, or its name) |
 | macOS, Windows, Batocera, server | `DEVICE_ID`, `DEVICE_SSH` (an ssh destination), and `DEVICE_SSH_PORT`, `DEVICE_SSH_FALLBACK_PORT` (a second port to try when that one does not answer), `DEVICE_SSH_JUMP` and `DEVICE_SCREENSHOT` where the catalog sets them: `ssh ${DEVICE_SSH_JUMP:+-J "$DEVICE_SSH_JUMP"} -p "${DEVICE_SSH_PORT:-22}" "$DEVICE_SSH"`, and for a screenshot `ssh ... "$DEVICE_SSH" "$DEVICE_SCREENSHOT" > screen.png` |
+
+### Running a flow for a client that reaches only the broker
+
+Most clients drive a leased device themselves: they get an address from `acquire`
+and run Maestro, adb or `simctl` with it. An agent in a cloud sandbox can't: it has
+the broker's MCP port and nothing else, no ssh to a Mac, no adb door to a
+host. For that client the broker runs the flow, on the phone the client leased,
+and the client never holds a key or an address.
+
+```text
+acquire        { "want": "android", "session": "...", "purpose": "login flow", "until_booted": 120 }
+upload_begin   { "session": "...", "kind": "app",  "name": "app-debug.apk", "size": 48211093, "sha256": "<sha256sum>" }
+upload_chunk   { "session": "...", "upload": "up-1", "offset": 0,       "data": "<base64 of the first MiB>" }
+upload_chunk   { "session": "...", "upload": "up-1", "offset": 1048576, "data": "..." }     # ... to the end
+upload_commit  { "session": "...", "upload": "up-1" }                                        # -> artifact ar-1
+upload_begin   { "session": "...", "kind": "flow", "name": "flows.tar.gz", ... }              # tar czf flows.tar.gz .maestro
+upload_commit  { ... }                                                                        # -> artifact ar-2
+install_app    { "session": "...", "artifact": "ar-1" }
+run_flow       { "session": "...", "artifact": "ar-2", "path": ".maestro/login.yaml", "env": { "USER_NAME": "ana" } }
+release        { "session": "...", "state": "dirty" }
+```
+
+- **Send the file with a script, never by retyping it.** A chunk is standard
+  base64 of bytes a script read (`base64 -w0` of a `dd` slice), 1 MiB at most by default;
+  one wrong character would otherwise be a corrupted app. The broker checks each
+  chunk's own `sha256` when you send one, the whole file's against the one you declared at
+  `commit`, and drops the upload when they differ. A chunk can be sent again after a failed call.
+- **What a flow archive holds.** The folder as it is on your side, packed so that
+  `path` is inside it: `tar czf flows.tar.gz .maestro` makes `.maestro/login.yaml`. `path` defaults to `.`, the
+  whole folder. Names, links and sizes are checked before anything is written: an archive with a
+  symbolic or hard link, an absolute path, a `..`, or no `.yaml` file is refused at `commit`, naming what is wrong.
+- **What an app is.** Android: the `.apk`, replaced if installed (`grant_permissions` adds `-g`).
+  iOS: the simulator build's `.app` folder zipped (`zip -r MyApp.zip MyApp.app`), or an `.ipa`
+  built for a simulator. A zipped `.app` that holds a link is refused.
+- **Where it runs.** Android: Maestro inside the broker, against the device's adb door (the
+  same one the broker boots and clears the device through), on a driver port of its own, so two leases
+  run at once. A device reached only through a shared adb server (`emulator-5554` on a
+  forwarded server) can be installed on and photographed but not run: Maestro needs the device's adbd itself.
+  iOS: the broker copies the archive to the Mac over its ssh, unpacks it in `~/.devices-broker/<lease>/run-<n>`, boots
+  the simulator if it is shut down, and runs the Mac's own `maestro --device <udid> test`, so the Mac needs Maestro on the
+  `PATH` of a non-interactive shell (`~/.zshenv`), `tar`, `unzip` and `plutil` (all stock macOS), and the broker's ssh
+  account must be allowed to write in its home.
+- **Pass or fail.** The answer is `passed` or `failed`. A run fails on a non-zero exit, on a step
+  Maestro printed as `... FAILED` (it has exited 0 after one), on `Flow path does not exist` or no flow
+  found (it exits 0 after those too), on a timeout, and on a cancel; on iOS also when it printed no completed
+  step, since the driver can fail to start and still exit 0. `reasons` says which.
+- **The log and the last screen.** `log_tail` is the last 8 KB of the log, with colour codes removed.
+  `log_file` is the whole log and `screenshot_file` the screen as the run ended (taken after a failure too,
+  skipped if the run was cancelled), both in the server's outbox and linked in the result: fetch them from
+  there, as from any server that hands a file back ([docs/configuration.md](../../docs/configuration.md#files-to-and-from-another-machine)).
+  `screenshot` takes the screen at any time.
+- **Time, env and cancel.** `timeout_seconds` (10 to the broker's cap) bounds the run; `env` entries reach
+  the flow as Maestro's `-e NAME=value`, readable as `${NAME}`. One run per lease at a time, a few across the
+  broker. Releasing the lease, its expiry, or cancelling the call stops Maestro (on the Mac too) and says `cancelled`.
+  A run counts as your activity: it keeps the lease from going idle.
+- **Everything goes with the lease.** Uploads, artifacts, unpacked folders and the Mac's copy of them are
+  deleted when the lease ends, by release or expiry; the broker also sweeps folders no live lease owns, and cleans
+  each Mac's `~/.devices-broker` of dead leases once an hour. Artifacts do not survive a restart of the broker: upload again.
+  An upload nobody touches for 30 minutes lapses. A lease holds at most 8 artifacts and 2 open uploads.
+- **Not yours, not found.** Another tenant's lease, session and upload answer as things that do not exist. Nothing is run
+  or installed on a device the caller does not hold, a device that is still booting, or one paused for a person.
+- **What it does not do.** It does not build the app, and it does not run a flow from a git checkout:
+  send the build. Maestro runs on the broker's machine with the broker's own account, so a flow is code you
+  trust the lease holder to run, like any test suite.
 
 ### Servers
 
@@ -393,6 +485,18 @@ ssh -i lease_key -p "$DEVICE_SSH_PORT" "$DEVICE_SSH"
   try `DEVICE_SSH_PORT` first, and this one when nothing answers there.
 
 ## Troubleshooting
+
+**`run_flow` answers `failed` and the log is empty or ends at the start.** Read `reasons` first. On
+iOS, "completed no step" usually means Maestro's driver did not start on the Mac in time: take a `screenshot`, then run
+the flow again (the first run after a boot is the slow one). On Android, a log that stops at "Running on" means the device's door
+answered but its adbd is not ready: `status` shows whether the lease is still `booting`.
+
+**`input` says a device cannot be reached by the broker, or "needs the device's adbd itself".** The device is a guest's slot,
+whose adb is the guest's own, or an emulator behind a shared adb server. Drive those from where the lease is held;
+`install_app` and `screenshot` work on the second kind.
+
+**`upload_chunk` says which offset to send.** Your chunk did not start where the last ended (a lost answer, a retry that
+overlapped): send the chunk at the offset it names, and carry on from there.
 
 **`acquire` answers `unavailable`.** Not a failure: the `reason` names every
 cause, such as a host down (asleep, off, locked after a reboot), a Mac on
@@ -440,8 +544,8 @@ by hand.
   (`acquire` or `renew`; a `wait` counts once granted), or when its time runs
   out, and is then treated as `dirty`. A queued grant never claimed goes back
   clean.
-- **A pause is a promise.** The broker drives nothing, so the holder keeps
-  it: a paused lease's view says `do not drive it until resume`. The 8-hour
+- **A pause is a promise.** The holder drives the device, so the holder keeps
+  it (the broker's own runs refuse a paused lease): a paused lease's view says `do not drive it until resume`. The 8-hour
   cap frees a forgotten pause.
 - **The queue is fair and forgets the dead:** interactive before background,
   then by arrival. A ticket not polled for 2 minutes is dropped; a grant not
@@ -505,6 +609,10 @@ by hand.
   adb's device protocol straight to the slot's adbd (`infra/door.ts`). A
   door's device must not ask for adb authentication (`ro.adb.secure=0`), so
   the tunnel's own (mutual TLS, say) is the boundary.
+- **Driving without a client-side address.** `install_app`, `run_flow` and `screenshot` reach a device as the
+  broker already does: an Android device through its door (adb's device protocol, `exec:` services, so a
+  PNG and an APK pass as raw bytes; no `adb` binary and no adb server of its own), an iOS simulator over ssh to its Mac.
+  Maestro on the broker is a child process in its own process group, killed whole at its deadline or when its lease ends.
 - **State** is one JSON file, written whole after each change, one change at
   a time, so concurrent calls cannot lose an update and leases survive a
   restart (work a restart cut short is forgotten). The clock ticks every 15
@@ -521,7 +629,9 @@ by hand.
   network: an adb server listening beyond loopback hands its devices to
   anyone.
 - **The catalog is read at start**; a change needs a restart.
-- **A build slot is only a slot**: the broker counts it, the holder builds.
+- **A build slot is only a slot**: the broker counts it, the holder builds. It does not build for you either.
+- **Flows run for Android and iOS leases only**, on devices the broker reaches itself (a door, or a network
+  serial it can dial; an iOS host it has ssh to). Desktops, Batocera boxes and servers are driven by their holder.
 - **Session ids are not authenticated within a tenant** ([Sessions](#sessions)).
 
 ## Other servers for mobile devices
@@ -553,7 +663,8 @@ None of them does all of this in one place: Android emulators on Linux, iOS
 simulators on Macs and build slots in one queue; a device started only on a
 healthy host with room, and the reason said when nothing can serve; every
 device stopped or cleaned after its lease, a wedged one quarantined; each
-client's token deciding which devices it sees. This one drives nothing: a
-lease gives the address a driver such as Maestro uses. For iOS simulators
+client's token deciding which devices it sees. This one leaves driving to the holder: a
+lease gives the address a driver such as Maestro uses, and for a holder that can reach
+only the broker, the broker runs the flow on its lease. For iOS simulators
 alone, `manzanas` is faster to a ready device, with its warm pool, and also
 drives it.

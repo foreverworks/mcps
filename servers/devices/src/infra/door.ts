@@ -16,16 +16,16 @@ import { parsePackages } from "./adb.js";
  * OPEN a `shell:` stream, acknowledge every WRTE with an OKAY, and read until CLSE.
  */
 
-const A_CNXN = 0x4e584e43;
-const A_OPEN = 0x4e45504f;
-const A_OKAY = 0x59414b4f;
-const A_CLSE = 0x45534c43;
-const A_WRTE = 0x45545257;
-const A_AUTH = 0x48545541;
+export const A_CNXN = 0x4e584e43;
+export const A_OPEN = 0x4e45504f;
+export const A_OKAY = 0x59414b4f;
+export const A_CLSE = 0x45534c43;
+export const A_WRTE = 0x45545257;
+export const A_AUTH = 0x48545541;
 /** Version 0x01000001: checksums may be zero (adb's A_VERSION_SKIP_CHECKSUM). */
-const VERSION = 0x01000001;
-const MAX_PAYLOAD = 256 * 1024;
-const LOCAL_ID = 1;
+export const VERSION = 0x01000001;
+export const MAX_PAYLOAD = 256 * 1024;
+export const LOCAL_ID = 1;
 
 const sum = (data: Buffer): number => data.reduce((a, b) => (a + b) >>> 0, 0);
 

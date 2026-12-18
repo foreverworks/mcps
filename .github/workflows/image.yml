@@ -8,8 +8,9 @@ name: image
 # tagged `<full commit>-printer`, after pdftoppm and pdfinfo have been run in it,
 # `anafspv` (the image plus a Java runtime, which the anaf-spv server runs),
 # tagged `<full commit>-anafspv`, after `java -version` has been run in it, and
-# `devices` (the image plus an ssh client, bash, the Incus client, jq, awk and
-# setsid, which the devices server and its hosts' control commands run), tagged
+# `devices` (the image plus an ssh client, bash, the Incus client, jq, awk,
+# setsid, tar, unzip, a Java runtime and Maestro, which the devices server and
+# its hosts' control commands run), tagged
 # `<full commit>-devices`, after each of them has been run in it, and `rag` (the
 # image plus poppler, ocrmypdf, tesseract and pandoc, which the rag server runs),
 # tagged `<full commit>-rag`, after each of them has been run in it.

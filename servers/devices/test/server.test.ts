@@ -9,7 +9,9 @@ import { emptyCatalog, type Catalog } from "../src/domain/catalog.js";
 import { instructionsFor } from "../src/mcp/describe.js";
 import { POLICY } from "../src/mcp/policy.js";
 import { registerAll } from "../src/mcp/register.js";
-import { CATALOG, depsFor, GEAR, makeWorld, POOL, POOL_SLOTS, VARIANTS } from "./fakes.js";
+import { createHash } from "node:crypto";
+
+import { bootAll, CATALOG, depsFor, GEAR, makeWorld, POOL, POOL_SLOTS, VARIANTS } from "./fakes.js";
 
 const connected = async (pool = false, catalog: Catalog = pool ? POOL : CATALOG, catalogProblem?: string) => {
   const world = pool ? makeWorld(POOL_SLOTS) : makeWorld();
@@ -85,7 +87,7 @@ describe("devices over MCP", () => {
 
   it("answers every tool with a config failure when its catalog could not be read, and still lists them", async () => {
     const { call, client } = await connected(false, emptyCatalog("broker-1"), "the catalog /etc/devices.json cannot be read: ENOENT");
-    expect((await client.listTools()).tools).toHaveLength(10);
+    expect((await client.listTools()).tools).toHaveLength(16);
     for (const [name, args] of [["health", {}], ["status", {}], ["acquire", { want: "ios", session: "s", purpose: "p" }]] as const) {
       const r = await call(name, args);
       expect(r).toMatchObject({ isError: true, error: { kind: "config", message: expect.stringMatching(/cannot be read/) } });
@@ -139,5 +141,28 @@ describe("devices over MCP", () => {
     )) as { isError?: boolean; content: { text: string }[] };
     expect(claimed.isError).toBe(true);
     expect(claimed.content[0]?.text).toMatch(/tenant/);
+  });
+
+  it("drives a leased phone through its tools: upload, install, run a flow, screenshot, and gives the files back by their links", async () => {
+    const { callAs, world } = await connected(true);
+    const lease = await callAs("agent", "acquire", { want: "android", session: "s-1", purpose: "flows" });
+    bootAll(world);
+    await callAs("agent", "acquire", { want: "android", session: "s-1", purpose: "flows" });
+    const upload = async (kind: string, name: string, names: string[]): Promise<string> => {
+      const bytes = Buffer.from(JSON.stringify({ names }));
+      const begun = await callAs("agent", "upload_begin", { session: "s-1", kind, name, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+      expect(begun).toMatchObject({ isError: false, status: "open", lease: lease.lease });
+      await callAs("agent", "upload_chunk", { session: "s-1", upload: begun.upload, offset: 0, data: bytes.toString("base64") });
+      return (await callAs("agent", "upload_commit", { session: "s-1", upload: begun.upload })).artifact;
+    };
+    const apk = await upload("app", "app.apk", ["AndroidManifest.xml"]);
+    const flows = await upload("flow", "flows.tar.gz", [".maestro/login.yaml"]);
+    expect(await callAs("agent", "install_app", { session: "s-1", artifact: apk })).toMatchObject({ isError: false, status: "installed" });
+    expect(await callAs("agent", "run_flow", { session: "s-1", artifact: flows, path: ".maestro/login.yaml", env: { USER_NAME: "ana" } })).toMatchObject({ isError: false, status: "passed", log_file: expect.stringMatching(/-run-1\.log$/) });
+    expect(await callAs("agent", "screenshot", { session: "s-1" })).toMatchObject({ isError: false, status: "taken" });
+    // Nobody else's lease: another tenant's token reaches none of it.
+    expect(await callAs("guest-acme", "run_flow", { session: "s-1", artifact: flows })).toMatchObject({ isError: true, error: { kind: "input" } });
+    // A flow's arguments are checked before anything runs.
+    expect(await callAs("agent", "run_flow", { session: "s-1", artifact: flows, env: { "no-dash": "x" } })).toMatchObject({ isError: true, error: { message: expect.stringMatching(/env name/) } });
   });
 });

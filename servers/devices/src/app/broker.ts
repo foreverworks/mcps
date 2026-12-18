@@ -6,6 +6,7 @@
 import { pause, reportProgress } from "@foreverworks/mcp-kit";
 
 import { DEFAULT_TENANT, deviceOf, formOf, hostOf, instancesOf, isNetworkSerial, isStartedSlot, publicKey, takesKey, type Device, type Platform, type Tenant } from "../domain/catalog.js";
+import { androidAccess, isDriven } from "../domain/drive.js";
 import { configError, fail, inputError } from "../domain/errors.js";
 import { answersWant, place, unknownHealth, type HostHealth } from "../domain/place.js";
 import {
@@ -41,6 +42,7 @@ import {
   withoutStaleWork,
 } from "../domain/state.js";
 import { deviceState, instancesRunning, leaseView, nextStep, runningPerProbe, startFailure, statusView, ticketView, visibleTo } from "../domain/view.js";
+import { makeDrive, type Held, type Pick, type Ready } from "./drive.js";
 import { probeHost } from "./health.js";
 import type { Deps } from "./ports.js";
 
@@ -259,7 +261,11 @@ export const makeBroker = (deps: Deps) => {
   };
 
   const settle = (ended: readonly Ended[]): void => {
-    for (const e of ended) void afterLease(e).catch((thrown: unknown) => deps.log(`devices: after-lease ${e.lease.resource}: ${String(thrown)}`));
+    for (const e of ended) {
+      void afterLease(e).catch((thrown: unknown) => deps.log(`devices: after-lease ${e.lease.resource}: ${String(thrown)}`));
+      // What was uploaded for the lease goes with it, and a flow still running on it is cancelled.
+      void drive.ended(e.lease).catch((thrown: unknown) => deps.log(`devices: ending ${e.lease.id}'s uploads: ${String(thrown)}`));
+    }
   };
 
   // ---- emulators the broker starts for a lease -------------------------------------------------
@@ -772,6 +778,57 @@ export const makeBroker = (deps: Deps) => {
     return { status: "cleared" as const, device: device.id, was: was.note };
   };
 
+  // ---- driving a leased phone ----------------------------------------------------------------
+
+  /**
+   * The caller's lease on a phone the broker drives: the one `lease` names, else the one on `want`, else the only one it holds.
+   * Its idle clock restarts, since driving is the holder's activity. With `ready`, also that the device can be driven now.
+   */
+  const driven = async (caller: Caller, pick: Pick, ready: boolean): Promise<Held | Ready> => {
+    configured();
+    const now = deps.now();
+    const out = await transact((s0) => {
+      const { state: s, ended } = housekeep(s0, now);
+      const mine = s.leases.filter((l) => isCallers(l, caller.tenant, caller.session) && l.kind === "device" && isDriven(l.platform));
+      let found: Lease | undefined;
+      if (pick.lease !== undefined) {
+        found = s.leases.find((l) => l.id === pick.lease && l.tenant === caller.tenant);
+        if (found === undefined) return fail(inputError(`no lease ${pick.lease}: it ended (status shows why)`));
+        if (found.session !== caller.session) return fail(inputError(`lease ${found.id} belongs to another session`));
+        if (found.kind !== "device" || !isDriven(found.platform)) return fail(inputError(`lease ${found.id} is not on an Android or iOS phone, the devices the broker drives`));
+      } else {
+        const wanted = mine.filter((l) => pick.want === undefined || l.platform === pick.want);
+        if (wanted.length === 0) return fail(inputError(`session ${caller.session.slice(0, 13)} holds no ${pick.want ?? "Android or iOS"} lease: acquire one first`));
+        if (wanted.length > 1) return fail(inputError(`session ${caller.session.slice(0, 13)} holds ${wanted.map((l) => `${l.id} (${l.platform})`).join(" and ")}: name one with lease or want`));
+        found = wanted[0];
+      }
+      if (found === undefined) return fail(inputError("no lease"));
+      const lease = touch(found, now);
+      return { state: replaceLease(s, lease), value: { ended, lease } };
+    });
+    settle(out.ended);
+    const { lease } = out;
+    const s = await current();
+    const device = deviceOf(catalog, lease.resource);
+    const host = device === undefined ? undefined : hostOf(catalog, device.host);
+    if (device === undefined || host === undefined || !isDriven(lease.platform)) return fail(inputError(`lease ${lease.id} is on a device the catalog no longer has`));
+    const held: Held = { lease, device, host, platform: lease.platform };
+    if (!ready) return held;
+    if (deviceState(s, device) === "booting") return fail(inputError(`${device.id} is still booting: acquire again with until_booted, or wait a few seconds and ask again`));
+    if (lease.paused !== undefined) return fail(inputError(`lease ${lease.id} is paused for a person (${lease.paused.note}): resume it before driving the device`));
+    if (lease.platform === "android") {
+      const access = androidAccess(device);
+      return access === undefined
+        ? fail(inputError(`the broker cannot reach ${device.id}: its adb is the holder's own (a guest's slot), so drive it from where you hold it`))
+        : { ...held, platform: "android", access };
+    }
+    const udid = udidOf(s, device);
+    if (host.ssh === undefined || udid === undefined) return fail(inputError(`the broker does not know ${device.id}'s simulator yet: status shows it once its Mac has been probed; ask again in a minute`));
+    return { ...held, platform: "ios", ssh: host.ssh, udid };
+  };
+
+  const drive = makeDrive(deps, { holding: (c, p) => driven(c, p, false) as Promise<Held>, driving: (c, p) => driven(c, p, true) as Promise<Ready> });
+
   const status = async (input: { readonly tenant: Tenant; readonly session?: string }) => {
     configured();
     if (catalog.hosts.length === 0) return { broker: catalog.box, note: deps.catalogNote ?? `the catalog on ${catalog.box} is empty` };
@@ -807,6 +864,7 @@ export const makeBroker = (deps: Deps) => {
     const s = await current();
     for (const l of s.leases) await checkReady(l).catch((thrown: unknown) => deps.log(`devices: readiness of ${l.resource}: ${String(thrown)}`));
     await reconcile().catch((thrown: unknown) => deps.log(`devices: reconcile failed: ${String(thrown)}`));
+    await drive.sweep(new Set(s.leases.map((l) => l.id))).catch((thrown: unknown) => deps.log(`devices: sweeping uploads failed: ${String(thrown)}`));
     for (const d of catalog.devices) {
       const m = s.marks[d.id];
       const host = hostOf(catalog, d.host);
@@ -848,5 +906,23 @@ export const makeBroker = (deps: Deps) => {
 
   const healthNow = (): Readonly<Record<string, HostHealth>> => ({ ...Object.fromEntries(catalog.hosts.map((h) => [h.id, unknownHealth(0)])), ...health });
 
-  return { acquire, wait, renew, pause: pauseForPerson, resume: resumeFromPerson, release, report, clear, status, tick, healthCheck, health: healthNow, state: current };
+  return {
+    uploadBegin: drive.uploadBegin,
+    uploadChunk: drive.uploadChunk,
+    uploadCommit: drive.uploadCommit,
+    installApp: drive.installApp,
+    runFlow: drive.runFlow,
+    screenshot: drive.screenshot,
+    acquire,
+    wait,
+    renew,
+    pause: pauseForPerson, resume: resumeFromPerson, release,
+    report,
+    clear,
+    status,
+    tick,
+    healthCheck,
+    health: healthNow,
+    state: current,
+  };
 };
