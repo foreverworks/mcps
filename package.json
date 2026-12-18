@@ -43,7 +43,7 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
-    "workerd": "1.20261214.1"
+    "workerd": "1.20261216.1"
   },
   "//": [
     "overrides: each one raises a transitive dependency whose parent pins a vulnerable version, and no release of the parent allows the fixed one (as of 2026-10).",
