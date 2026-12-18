@@ -26,16 +26,23 @@ describe("the app-stores server", () => {
     expect(Object.values(POLICY).some((p) => p.access === "money")).toBe(false);
   });
 
-  it("has a person confirm each public reply, naming the store, the review and the start of the text", () => {
-    const long = "word ".repeat(60);
-    for (const [name, store] of [["reply_app_store_review", "App Store"], ["reply_play_review", "Google Play"]] as const) {
-      const rule = POLICY[name];
-      if (rule === undefined || !needsPerson(rule)) throw new Error(`${name} is not confirmed`);
-      expect(rule.access).toBe("write");
-      expect(rule.summary({ review: "r1", text: "Thanks,\nwe fixed it." })).toBe(`publish a public reply to ${store} review r1: "Thanks, we fixed it."`);
-      const line = rule.summary({ review: "r1", text: long });
-      expect(line.length).toBeLessThanOrEqual(300);
-      expect(line).toContain("…");
+  it("has a person confirm each public reply, naming the store, the review, the package and any replacement", () => {
+    const rule = (name: string) => {
+      const r = POLICY[name];
+      if (r === undefined || !needsPerson(r)) throw new Error(`${name} is not confirmed`);
+      expect(r.access).toBe("write");
+      return r;
+    };
+    expect(rule("reply_app_store_review").summary({ review: "r1", text: "Thanks,\nwe fixed it." })).toBe('publish a public reply to App Store review r1: "Thanks, we fixed it."');
+    expect(rule("reply_play_review").summary({ review: "r1", package: "com.example.app", replace: true, text: "Thanks" })).toBe(
+      'publish a public reply to Google Play review r1 (package com.example.app), replacing the existing reply: "Thanks"',
+    );
+    expect(rule("reply_play_review").summary({ review: "r1", text: "Thanks" })).toContain("(package the server's own)");
+    for (const name of ["reply_app_store_review", "reply_play_review"]) {
+      const line = rule(name).summary({ review: "r1", package: "com.example.app", replace: true, text: "word ".repeat(120) });
+      expect(`app-stores: ${line}`.length).toBeLessThanOrEqual(300);
+      expect(line).toMatch(/…"$/);
+      expect(line.length).toBeGreaterThan(200);
     }
   });
 

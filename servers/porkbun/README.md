@@ -430,7 +430,7 @@ as it is now (the server reads it with `list_dns_records`, by its id) and, for a
 update, the type it would become are both on the list; a record it cannot find,
 or a lookup that fails, is asked. A Cloudflare edit or delete is always asked,
 and so is a dry run of anything that would be asked. Money is never affected, and
-a type that is not a record type Porkbun takes stops the server at start. With
+a type that is not a record type Porkbun takes stops the server at start. Free types are a deliberate trade-off: an `A` or `CNAME` record can be mail-relevant (the address record behind an MX target, a DKIM key published as a CNAME), so list only the types you accept being changed without a question. With
 `PORKBUN_CONFIRM_WRITES` off, the list has no effect.
 
 ### The monthly caps, checked first

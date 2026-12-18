@@ -35,23 +35,22 @@ describe("the confirmed writes", () => {
     }
   });
 
-  it("every line is one line of at most 300 characters, with the long lists counted", () => {
+  it("every line is one line that fits the guard's 300 characters, whatever the recipients", () => {
     const many = Array.from({ length: 40 }, (_, i) => `p${i}@example.com`);
     const lines = [
       line("send_message", { account: "work", to: many, cc: many, bcc: many, subject: "x".repeat(500) }),
-      line("reply", { account: "work", message_id: "m1", to: many, send: true }),
+      line("reply", { account: "work", message_id: "m1", to: many, bcc: many, send: true }),
       line("forward", { account: "work", message_id: "m1", to: many, subject: "Fwd", send: true }),
     ];
     for (const l of lines) {
       expect(l).not.toMatch(/\n/);
-      expect(l.length).toBeLessThanOrEqual(300);
-      expect(l).toContain("and 37 more");
+      expect(`google: ${l}`.length).toBeLessThanOrEqual(300);
     }
   });
 });
 
 describe("the lines a person reads", () => {
-  it("names the account, the recipients and the subject of a new mail", () => {
+  it("names the account, every recipient and the subject of a new mail", () => {
     expect(line("send_message", { account: "work", to: ["Ana <ana@example.com>"], cc: ["b@example.org, c@example.org"], bcc: ["d@example.net"], subject: "Offer", from: "me@example.com" })).toBe(
       'send an email from account work (as me@example.com) to ana@example.com; cc b@example.org, c@example.org; bcc d@example.net, with subject "Offer"',
     );
@@ -62,14 +61,57 @@ describe("the lines a person reads", () => {
     expect(line("send_message", { account: "work", to: ["not an address"] })).toContain("will be refused");
   });
 
+  it("counts the files a mail carries, and for a forward says whether the original's travel", () => {
+    expect(line("send_message", { account: "work", to: ["a@example.com"], subject: "S", attachments: [{ path: "a.pdf" }, { path: "b.pdf" }] })).toBe(
+      'send an email from account work to a@example.com, with 2 attached files, with subject "S"',
+    );
+    expect(line("reply", { account: "work", message_id: "m1", to: ["a@example.com"], attachments: [{ path: "a.pdf" }] })).toBe(
+      "send a reply to message m1 from account work to a@example.com, with 1 attached file",
+    );
+    expect(line("forward", { account: "work", message_id: "m1", to: ["x@example.com"], include_attachments: true })).toBe(
+      "send message m1 forwarded from account work to x@example.com, carrying the original's attachments",
+    );
+    expect(line("forward", { account: "work", message_id: "m1", to: ["x@example.com"], include_attachments: false, attachments: [{ path: "n.txt" }] })).toBe(
+      "send message m1 forwarded from account work to x@example.com, without the original's attachments, with 1 attached file",
+    );
+  });
+
   it("names the draft and its account", () => {
     expect(line("send_draft", { account: "home", draft_id: "r123" })).toBe("send draft r123 from account home, to the recipients it holds");
   });
 
-  it("says who a reply goes to when no recipient is given", () => {
-    expect(line("reply", { account: "work", message_id: "m1", send: true })).toBe("send a reply from account work to the sender of message m1");
-    expect(line("reply", { account: "work", message_id: "m1", reply_all: true, send: true })).toContain("everyone on the original");
-    expect(line("forward", { account: "work", message_id: "m1", to: ["x@example.com"], send: true })).toBe("send message m1 forwarded from account work to x@example.com");
+  it("says who a reply really goes to: the computed recipients, everyone on the original with reply all, and the caller's additions", () => {
+    expect(line("reply", { account: "work", message_id: "m1", send: true })).toBe("send a reply to message m1 from account work to the original's reply recipients");
+    expect(line("reply", { account: "work", message_id: "m1", reply_all: true, cc: ["c@example.com"], send: true })).toBe(
+      "send a reply to message m1 from account work to the original's reply recipients; also to everyone else on the original's To and Cc (reply all); cc c@example.com",
+    );
+    expect(line("reply", { account: "work", message_id: "m1", reply_all: true, to: ["x@example.com"], bcc: ["y@example.com"], subject: "Re: Offer", send: true })).toBe(
+      'send a reply to message m1 from account work to x@example.com; also to everyone else on the original\'s To and Cc (reply all); bcc y@example.com, with subject "Re: Offer"',
+    );
+    expect(line("reply", { account: "work", message_id: "m1", to: ["x@example.com"], send: true })).toBe("send a reply to message m1 from account work to x@example.com");
+  });
+
+  it("lists every address, then clips the subject to what is left, marked", () => {
+    const addresses = Array.from({ length: 8 }, (_, i) => `person${i}@example.com`);
+    const l = line("send_message", { account: "work", to: addresses, subject: "A very long subject ".repeat(10) });
+    for (const address of addresses) expect(l).toContain(address);
+    expect(l).toMatch(/with subject ".*…"$/);
+    expect(`google: ${l}`.length).toBeLessThanOrEqual(300);
+  });
+
+  it("when the addresses cannot all fit, counts them by field, lists what fits and says how many bcc it left out", () => {
+    const long = (tag: string, i: number) => `${tag}${i}-${"x".repeat(90)}@example.com`;
+    const l = line("send_message", {
+      account: "work",
+      to: [long("to", 1), long("to", 2), long("to", 3)],
+      bcc: [long("bcc", 1)],
+      subject: "Offer",
+    });
+    expect(l).toContain("to 3, bcc 1 addresses (too many to list in full): ");
+    expect(l).toContain(long("to", 1));
+    expect(l).toMatch(/, and \d+ more not shown, including 1 bcc/);
+    expect(l).toContain('with subject "Offer"');
+    expect(`google: ${l}`.length).toBeLessThanOrEqual(300);
   });
 
   it("names the file, the grantee and the role of a share", () => {
