@@ -13,6 +13,7 @@ import { parseRef, type SourceKind } from "../src/domain/sources/kind.js";
 import { LEGISLATIE } from "../src/domain/sources/legislatie.js";
 import { rekey } from "../src/domain/sources/migration.js";
 import { NOTES } from "../src/domain/sources/notes.js";
+import { ANAF } from "../src/domain/sources/anaf.js";
 import { ONRC } from "../src/domain/sources/onrc.js";
 import { preferRecent, recencyOf } from "../src/domain/sources/recency.js";
 import { URL_KIND } from "../src/domain/sources/url.js";
@@ -46,6 +47,14 @@ describe("references", () => {
     [LEGISLATIE, "legislatie:12345", false],
     [ONRC, "onrc:srl/infiintare", true],
     [ONRC, "onrc:sa/infiintare", false],
+    [ANAF, "anaf:formulare/d300/structura", true],
+    [ANAF, "anaf:efactura/api-upload", true],
+    [ANAF, "anaf:saft/nomenclatoare/nc8_2022_taric3-rev-2026", true],
+    [ANAF, "anaf:impozite/d300", false],
+    [ANAF, "anaf:formulare", false],
+    [ANAF, "anaf:formulare/D300", false],
+    [ANAF, "anaf:formulare/d300/structura/v2", false],
+    [ANAF, "anaf:formulare/d300//structura", false],
     [URL_KIND, "url:https://example.org/a", true],
     [URL_KIND, "url:http://example.org/a", false],
     [URL_KIND, "url:https://EXAMPLE.org/a", false],
@@ -58,7 +67,7 @@ describe("references", () => {
   });
 
   it("gives back the reference of the parts it reads, for every kind", () => {
-    const refs = ["file:/srv/docs/a.md", "notes:shared/memory/a.md", "github-issue:example/project#12", "legislatie:12345/art-2", "onrc:srl/infiintare", "url:https://example.org/a"];
+    const refs = ["file:/srv/docs/a.md", "notes:shared/memory/a.md", "github-issue:example/project#12", "legislatie:12345/art-2", "onrc:srl/infiintare", "anaf:formulare/d300/structura", "url:https://example.org/a"];
     for (const [i, kind] of SOURCE_KINDS.entries()) {
       const ref = refs[i] as string;
       const parsed = parseRef(kind, ref);
@@ -93,6 +102,18 @@ describe("describing a document", () => {
     expect(refusal(GITHUB_ISSUE, { ...base, meta: { ...ISSUE_META, labels: "bug" } })).toMatch(/labels/u);
     // A field given as null is a field left out.
     expect(described(GITHUB_ISSUE, { ...base, meta: { ...ISSUE_META, status: null } }).meta).not.toHaveProperty("status");
+  });
+
+  it("describes a tax authority file by its reference, takes its version from the observed day and links its page", () => {
+    const meta = { collection: "formulare", document: "d300/structura", observed: "2026-12-18", kind: "structura", url: "https://example.org/d300.pdf" };
+    const file = described(ANAF, { ref: "anaf:formulare/d300/structura", meta });
+    expect(file).toMatchObject({ key: "anaf:formulare/d300/structura", version: "2026-12-18" });
+    expect(ANAF.original({ collection: "formulare", document: "d300/structura" }, meta)).toEqual({ url: "https://example.org/d300.pdf" });
+    expect(refusal(ANAF, { ref: "anaf:formulare/d300/structura", meta: { ...meta, document: "d300/schema" } })).toMatch(/disagrees with the reference: document is/u);
+    expect(refusal(ANAF, { ref: "anaf:formulare/d300/structura", meta: { ...meta, collection: "saft" } })).toMatch(/disagrees/u);
+    expect(refusal(ANAF, { ref: "anaf:formulare/d300/structura", meta: { ...meta, observed: "2026-12-19" }, version: "2026-12-18" })).toMatch(/observed/u);
+    const { observed: _, ...unobserved } = meta;
+    expect(refusal(ANAF, { ref: "anaf:formulare/d300/structura", meta: unobserved })).toMatch(/observed/u);
   });
 
   it("checks a day is a day of the calendar", () => {

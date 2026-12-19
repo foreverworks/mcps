@@ -428,6 +428,7 @@ is refused with the reason. The list is closed, in this server's code:
 | `github-issue` | `github-issue:<owner>/<repo>#<number>` | its `updated` time | **`repo`**, **`number`**, **`state`** (`open`, `closed`), **`created`**, **`updated`**, `labels`, `status` |
 | `legislatie` | `legislatie:<act>/<unit>` | its `consolidated` day, one version per interval | **`act`**, **`unit`**, `title`, **`consolidated`**, **`url`** |
 | `onrc` | `onrc:<entity>/<operation>` | its `observed` day | **`entity`** (`srl`, `pfa`, `ii`), **`operation`**, **`observed`**, `url` |
+| `anaf` | `anaf:<collection>/<document>` (`collection` is `formulare`, `saft`, `efactura`, `etransport` or `servicii-web`; `document` is one or two lowercase names joined by `/`) | its `observed` day | **`collection`**, **`document`**, **`observed`**, `kind`, `url` |
 | `url` | `url:<https URL>` | the sha256 of what was read | `title`, `published` |
 
 `list_collections` shows each collection's kind with its fields and their

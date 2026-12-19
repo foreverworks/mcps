@@ -1,3 +1,4 @@
+import { ANAF } from "./anaf.js";
 import { FILE } from "./file.js";
 import { GITHUB_ISSUE } from "./githubIssue.js";
 import type { SourceKind } from "./kind.js";
@@ -7,7 +8,7 @@ import { ONRC } from "./onrc.js";
 import { URL_KIND } from "./url.js";
 
 /** Every source kind this server knows: the closed list a collection's `source_kind` is one of. */
-export const SOURCE_KINDS: readonly SourceKind[] = [FILE, NOTES, GITHUB_ISSUE, LEGISLATIE, ONRC, URL_KIND];
+export const SOURCE_KINDS: readonly SourceKind[] = [FILE, NOTES, GITHUB_ISSUE, LEGISLATIE, ONRC, ANAF, URL_KIND];
 
 export const SOURCE_KIND_NAMES = SOURCE_KINDS.map((k) => k.name) as [string, ...string[]];
 
