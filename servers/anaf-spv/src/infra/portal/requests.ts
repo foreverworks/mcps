@@ -55,6 +55,10 @@ export const detailValues = (type: string, fields: RequestFields, monthCode: (mo
   ...(fields.secondaryOffice === undefined ? {} : { [`${DETAILS}.cuiSediuSecundar`]: fields.secondaryOffice }),
 });
 
+/** SPV's words for a refused step 2, saying so when they ask for the supporting archive this server does not send. Pure. */
+export const withArchiveNote = (said: string): string =>
+  /arhiv/i.test(said.normalize("NFD").replace(/\p{Diacritic}/gu, "")) ? `${said} (this type needs a supporting archive, which this server does not send)` : said;
+
 export const makeRequests = (flowx: Flowx) => {
   const begin = async (): Promise<{ readonly proc: Proc; readonly view: NodeView }> => {
     const flow = await flowx.open(FLOW);
@@ -80,7 +84,7 @@ export const makeRequests = (flowx: Flowx) => {
     const monthCode = (month: number): string => months.find((m) => Number.parseInt(m.code, 10) === month)?.code ?? fail(drift(`SPV's list of months has no ${month}`));
     p = await flowx.execute(details.proc, actionNamed(details.view.actions, "SPV's request form, step 2", "saveData", { actiune: "continua" }), detailValues(type, fields, monthCode));
     const summary = await flowx.arrive(p, isSummary, "the request's summary");
-    if (summary.kind === "refused") return { kind: "refused", message: summary.messages.join("; ") };
+    if (summary.kind === "refused") return { kind: "refused", message: withArchiveNote(summary.messages.join("; ")) };
     const send = actionNamed(summary.view.actions, "SPV's request form, step 3", "saveData", { actiune: "continua" });
     return afterSend("the request", async () => {
       const sent = await flowx.execute(summary.proc, send, {}, { sends: true });

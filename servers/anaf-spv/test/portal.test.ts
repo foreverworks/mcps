@@ -11,7 +11,7 @@ import { filedIn, metadataIn } from "../src/infra/portal/declarations.js";
 import { actionNamed, actionsIn, bodyFor, progressIn, validationIn } from "../src/infra/portal/flowx.js";
 import { tokensFrom } from "../src/infra/portal/keycloak.js";
 import { dataUrl, pageIn, rowIn, servedFileName } from "../src/infra/portal/messages.js";
-import { detailValues, requestFormIn, requestIdIn } from "../src/infra/portal/requests.js";
+import { detailValues, requestFormIn, requestIdIn, withArchiveNote } from "../src/infra/portal/requests.js";
 import { settingsIn } from "../src/infra/portal/settings.js";
 import { absorb, codeFieldOf, codeFormIn, cookieHeader, formsIn, passwordFormIn, refusalIn } from "../src/infra/portal/signin.js";
 import { errorOf } from "./helpers.js";
@@ -159,6 +159,11 @@ describe("a request", () => {
       "solicitare.detaliiSolicitare.lunaInceput": "02",
       "solicitare.detaliiSolicitare.lunaSfarsit": "11",
     });
+  });
+
+  it("says so when SPV asks for a supporting archive", () => {
+    expect(withArchiveNote("Arhiva justificativă este obligatorie")).toContain("which this server does not send");
+    expect(withArchiveNote("Nu exista date pentru perioada selectata.")).toBe("Nu exista date pentru perioada selectata.");
   });
 
   it("finds the request's id where SPV puts it", () => {
