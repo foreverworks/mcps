@@ -730,21 +730,21 @@ describe("the contact form", () => {
     expect(sent).toMatchObject({
       ok: true,
       sent: true,
-      registration_number: "50000000001",
+      registration_number: "5000001",
       registered_on: "2026-10-12",
       shown: { cif: CNP },
       shown_matches: { cif: true, text: true },
       message: { cif: CNP, category: { value: "3" } },
     });
-    expect(sent.next).toContain("50000000001");
+    expect(sent.next).toContain("5000001");
     expect(w.spv.state.contacts).toHaveLength(1);
     expect(w.spv.state.contacts[0]).toEqual({ cif: CNP, category: "3", subcategory: undefined, text: TEXT, file: undefined });
 
     const again = await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false });
-    expect(again.error).toMatchObject({ kind: "input", message: expect.stringContaining("registered on 2026-10-12 as 50000000001") });
-    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT })).sent_before).toMatchObject({ outcome: "registered", registration_number: "50000000001" });
+    expect(again.error).toMatchObject({ kind: "input", message: expect.stringContaining("registered on 2026-10-12 as 5000001") });
+    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT })).sent_before).toMatchObject({ outcome: "registered", registration_number: "5000001" });
     expect(w.spv.state.contacts).toHaveLength(1);
-    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false, again: true })).registration_number).toBe("50000000002");
+    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false, again: true })).registration_number).toBe("5000002");
     await w.close();
   });
 
@@ -759,7 +759,7 @@ describe("the contact form", () => {
     expect(silent.error).toMatchObject({ kind: "api", message: expect.stringMatching(/no registration number.*SPV may have taken it: look before sending it again/) });
     w.spv.state.contactSilently = false;
     expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false })).error).toMatchObject({ kind: "input", message: expect.stringContaining("its answer never came") });
-    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false, again: true })).registration_number).toBe("50000000003");
+    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false, again: true })).registration_number).toBe("5000003");
     await w.close();
   });
 });
@@ -793,7 +793,7 @@ describe("after a send", () => {
     const w = await world();
     w.spv.state.late = late;
     expect(await w.call("request_document", { type: "obligatii de plata" })).toMatchObject({ ok: true, request_id: "192000001" });
-    expect(await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false })).toMatchObject({ ok: true, registration_number: "50000000001" });
+    expect(await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false })).toMatchObject({ ok: true, registration_number: "5000001" });
     expect(w.spv.state.requests).toHaveLength(1);
     expect(w.spv.state.contacts).toHaveLength(1);
     await w.close();

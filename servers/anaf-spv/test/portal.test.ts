@@ -190,6 +190,16 @@ describe("a contact message", () => {
     expect(registrationIn({ nrInregistrare: "50000000002" }, shown, "13.10.2026")?.registeredOn).toBe("13.10.2026");
     expect(registrationIn({ trimis: true }, shown, "13.10.2026")).toBeUndefined();
   });
+
+  it("takes the new portal's idFormular as the number once it is set, never before", () => {
+    const shown = { cif: "2990101999999", text: "Buna ziua" };
+    const linkuri = { linkFormular: "https://spv.example/formular", linkPaginaPrincipala: "https://spv.example/" };
+    expect(registrationIn({ idFormular: 5000123, inrolare: {}, linkuri }, shown, "25.12.2026")).toEqual({ registrationNumber: "5000123", registeredOn: "25.12.2026", shownCif: shown.cif, shownText: shown.text });
+    expect(registrationIn({ idFormular: "5000124", linkuri }, shown, "25.12.2026")?.registrationNumber).toBe("5000124");
+    expect(registrationIn({ idFormular: null, inrolare: {}, linkuri }, shown, "25.12.2026")).toBeUndefined();
+    expect(registrationIn({ idFormular: 0, linkuri }, shown, "25.12.2026")).toBeUndefined();
+    expect(registrationIn({ nrInregistrare: "50000000002", idFormular: 5000125 }, shown, "25.12.2026")?.registrationNumber).toBe("50000000002");
+  });
 });
 
 describe("a filing", () => {

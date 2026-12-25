@@ -442,7 +442,8 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
           refuse(p, uuid, state.contactRefusal);
           return;
         }
-        confirm(p, uuid, "c5", state.contactSilently ? { trimis: true } : { confirmare: { numarInregistrare: String(50000000000 + state.contacts.length), dataInregistrare: "12.10.2026" } });
+        // The new portal's page after the send: the form's id, no named number and no date.
+        confirm(p, uuid, "c5", state.contactSilently ? { trimis: true } : { idFormular: 5000000 + state.contacts.length, inrolare: {}, linkuri: { linkFormular: "", linkPaginaPrincipala: "" } });
         return;
       }
       default:

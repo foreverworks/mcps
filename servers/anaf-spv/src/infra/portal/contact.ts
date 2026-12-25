@@ -69,9 +69,20 @@ const shownDay = (value: string | undefined): string | undefined => {
   return iso === null ? undefined : `${iso[3]}.${iso[2]}.${iso[1]}`;
 };
 
+/**
+ * The form's own id once SPV has registered the message: on the new portal the
+ * page after the send carries `idFormular` (an integer in the flow's data
+ * model, the only identifier it has) beside `inrolare` and `linkuri`, and no
+ * named registration number. Before the send it is empty. Pure.
+ */
+const formIdIn = (data: unknown): string | undefined => {
+  const id = text(field(data, "idFormular"))?.trim();
+  return id !== undefined && /^\d+$/.test(id) && Number(id) > 0 ? id : undefined;
+};
+
 /** The registration after the send, or undefined when the data carries no number. Pure. */
 export const registrationIn = (data: unknown, summary: { readonly cif: string | undefined; readonly text: string | undefined }, sentOn: string): ContactRegistered | undefined => {
-  const number = findKey(data, NUMBER_KEYS);
+  const number = findKey(data, NUMBER_KEYS) ?? formIdIn(data);
   if (number === undefined) return undefined;
   return { registrationNumber: number, registeredOn: shownDay(findKey(data, DATE_KEYS)) ?? sentOn, shownCif: summary.cif, shownText: summary.text };
 };
