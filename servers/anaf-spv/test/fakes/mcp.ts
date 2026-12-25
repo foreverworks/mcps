@@ -8,6 +8,7 @@ import { InMemoryTransport, McpServer, type Transport } from "@foreverworks/mcp-
 import { z } from "zod";
 
 import type { Source, TransportFor } from "../../src/composition.js";
+import { CODE_SENDER } from "../../src/domain/codes.js";
 import { PASSWORD, USERNAME } from "./spv.js";
 
 export type Mail = { readonly id: string; readonly at: number; readonly body: string };
@@ -20,7 +21,13 @@ export const makeMailbox = (now: () => number) => {
   return {
     mails,
     alerts,
-    deliverCode: (code: string) => mails.push({ id: `m${++n}`, at: now(), body: `Cod de siguranta: ${code}, expira dupa 300 secunde.` }),
+    /** A code as the new portal mails it: the digits on a line of their own, under the phrase. */
+    deliverCode: (code: string) =>
+      mails.push({
+        id: `m${++n}`,
+        at: now(),
+        body: `\r\n\r\nBună ziua,\r\nAți solicitat un cod de autentificare pentru Spațiul Privat Virtual (SPV) al ANAF. Introduceți codul de mai jos pentru a continua.\r\n${code}\r\nCodul este valabil 300 secunde și poate fi utilizat o singură dată.\r\n`,
+      }),
     deliver: (body: string) => mails.push({ id: `m${++n}`, at: now(), body }),
     /** An alert as SPV sends it, one line per document posted. */
     deliverAlert: (at: number, lines: readonly string[]) =>
@@ -75,7 +82,7 @@ export const textMailServer = (box: Mailbox, calls: string[], options: { readonl
     { inputSchema: { query: z.string(), folder: options.requiresFolder ? z.string() : z.string().optional(), maxResults: z.number().optional() } },
     async (args) => {
       calls.push(`${tool} ${JSON.stringify(args)}`);
-      const lines = [...box.mails].reverse().map((m) => `ID: ${m.id}\nFrom: Autentificare.SpatiuPrivat@anaf.ro\nSubject: Cod de siguranta\n${m.body}`);
+      const lines = [...box.mails].reverse().map((m) => `ID: ${m.id}\nFrom: ${CODE_SENDER}\nSubject:  Cod de siguranță \n${m.body}`);
       return text(lines.length === 0 ? "No messages found." : lines.join("\n\n"));
     },
   );

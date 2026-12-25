@@ -10,7 +10,7 @@ const INSTRUCTIONS =
   "ANAF's Spațiul Privat Virtual (SPV) for one taxpayer account: the documents ANAF posts there, requests for new ones, and " +
   "declarations. The server signs in by itself. Start with health. list_messages, then download_message or sync_messages; " +
   "request_document, then await_reply; validate_declaration before submit_declaration, the one money tool, which files it. Only " +
-  "when a tool answers needs_login: pass the code in the newest \"Cod de siguranta\" e-mail to complete_login.";
+  "when a tool answers needs_login: pass the code in the newest \"Cod de siguranță\" e-mail to complete_login.";
 
 /**
  * MCP server for ANAF's SPV, on its own pages with a session it signs in to

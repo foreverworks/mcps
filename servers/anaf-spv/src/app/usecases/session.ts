@@ -1,4 +1,4 @@
-import { CODE_LIFETIME_MS, typedCode } from "../../domain/codes.js";
+import { CODE_LIFETIME_MS, CODE_SENDER, CODE_SUBJECT, typedCode } from "../../domain/codes.js";
 import { isoAt } from "../../domain/dates.js";
 import { type AppError, asAppError, fail, inputError } from "../../domain/errors.js";
 import { isPendingLive, pendingExpiresAtMs, sameSignIn, type Session, sessionView, type Tokens } from "../../domain/session.js";
@@ -116,14 +116,14 @@ export const login = async (deps: Deps, args: { readonly force: boolean; readonl
       reason: error.reason,
       message: error.message,
       expires_at: error.expires_at,
-      next: "read the newest \"Cod de siguranta\" mail from Autentificare.SpatiuPrivat@anaf.ro and pass its digits to complete_login before expires_at",
+      next: `read the newest "${CODE_SUBJECT}" mail from ${CODE_SENDER} and pass its digits to complete_login before expires_at`,
     };
   }
 };
 
 /** Finish a sign-in that is waiting for its code, with the code a person or an agent read from the mailbox. */
 export const completeLogin = async (deps: Deps, args: { readonly code: string }) => {
-  const code = typedCode(args.code) ?? fail(inputError("code must be the digits from the mail (\"Cod de siguranta: 123456\" -> 123456)"));
+  const code = typedCode(args.code) ?? fail(inputError("code must be the digits from the mail (the 6 digits under \"Introduceți codul de mai jos\", e.g. 123456)"));
   return deps.exclusive(async () => {
     const pending = await deps.store.readPending();
     if (pending === undefined) return fail(inputError("no sign-in is waiting for a code; call login first"));

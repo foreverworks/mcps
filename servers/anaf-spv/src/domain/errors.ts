@@ -1,4 +1,5 @@
 import { makeErrorKit } from "@foreverworks/mcp-kit";
+import { CODE_SENDER, CODE_SUBJECT } from "./codes.js";
 
 /**
  * The ways this server fails, as plain tagged data (packages/mcp-kit,
@@ -66,7 +67,7 @@ export const remedyFor = (error: AppError): string => {
         case "awaiting_code":
         case "code_not_received":
           return (
-            "SPV e-mailed a security code (sender Autentificare.SpatiuPrivat@anaf.ro, subject \"Cod de siguranta\"); read the newest one from that mailbox " +
+            `SPV e-mailed a security code (sender ${CODE_SENDER}, subject "${CODE_SUBJECT}"); read the newest one from that mailbox ` +
             `and pass its digits to complete_login${error.expires_at ? ` before ${error.expires_at}` : " within five minutes"}`
           );
         case "pending_expired":

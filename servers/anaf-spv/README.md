@@ -119,7 +119,7 @@ A mail MCP server, read by a driver chosen at each sign-in
 | `ANAF_SPV_MAIL_MCP_COMMAND` | instead of the URL | A mail MCP server to spawn over stdio, as for the vault. |
 | `ANAF_SPV_MAIL_DRIVER` | no | `auto` (the default with a mail server), `google`, `text`, or `manual` (the default without one). |
 | `ANAF_SPV_MAIL_ACCOUNT` | no | Which mailbox, for a server that holds several (the google driver's `account`; `{{account}}` in a template). |
-| `ANAF_SPV_MAIL_QUERY` | no | The search, in Gmail's syntax by default: `from:Autentificare.SpatiuPrivat@anaf.ro subject:"Cod de siguranta" newer_than:1d`. |
+| `ANAF_SPV_MAIL_QUERY` | no | The search, in Gmail's syntax by default: `from:Autentificare.SpatiuPrivat@anaf.ro newer_than:1d` (Gmail does not match the subject "Cod de siguranță" when typed without its diacritics, so the query names only the sender). <!-- push-guard: allow: ANAF's public sender address --> |
 | `ANAF_SPV_MAIL_SEARCH_TOOL` | no | The `text` driver's search tool. Default: the server's tool that looks like a mail search. |
 | `ANAF_SPV_MAIL_SEARCH_ARGS` | no | Its arguments, a JSON template with `{{query}}` and `{{account}}`, for a tool that needs more than a query. |
 | `ANAF_SPV_CODE_WAIT_SEC` | no | How long a sign-in waits for the code to reach the mailbox. Default 90, at most 280 (SPV honours a code for 300). |
@@ -151,7 +151,7 @@ vault and mail servers' hosts. The variables every server shares are in
    password. A person registers one on anaf.ro, online with an identity
    document or at an ANAF office.
 2. Find the mailbox SPV sends codes to (the address in SPV's "Editare
-   profil"): it holds "Cod de siguranta" mails from
+   profil"): it holds "Cod de siguranță" mails from
    `Autentificare.SpatiuPrivat@anaf.ro`.
 3. Have the account holder put the user name and password in a vault item, or
    the password in a file only the server's user can read, rather than dictate

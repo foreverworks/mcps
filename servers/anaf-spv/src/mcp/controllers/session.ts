@@ -53,7 +53,7 @@ export const registerSession: Registrar = (server, deps, handled) => {
       title: "Complete sign-in",
       description:
         "Finish a sign-in that waits for its code (login answered awaiting_code, or a tool failed with needs_login): pass the digits of the newest " +
-        "\"Cod de siguranta\" mail. SPV honours a code for five minutes; only the newest code works.",
+        "\"Cod de siguranță\" mail. SPV honours a code for five minutes; only the newest code works.",
       inputSchema: { code: z.string().trim().min(4).max(20).describe("The security code from the mail, e.g. 246810.") },
     },
     handled((args) => completeLogin(deps, { code: args.code })),

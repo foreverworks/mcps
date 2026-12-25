@@ -80,7 +80,7 @@ describe("signing in by itself", () => {
     expect(w.spv.state.codePosts).toBe(1);
     const searches = w.calls.filter((c) => c.startsWith("search_emails"));
     expect(searches.length).toBeGreaterThanOrEqual(2);
-    expect(searches[0]).toContain('"query":"from:Autentificare.SpatiuPrivat@anaf.ro subject:\\"Cod de siguranta\\" newer_than:1d"');
+    expect(searches[0]).toContain('"query":"from:Autentificare.SpatiuPrivat@anaf.ro newer_than:1d"'); // push-guard: allow: ANAF's public sender address
     await w.close();
   });
 

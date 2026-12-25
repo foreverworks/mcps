@@ -78,6 +78,16 @@ describe("security codes", () => {
     expect(codesIn("Your code is 123456")).toEqual([]);
   });
 
+  it("finds the code in the new portal's mail, as a body, a snippet, escaped JSON and HTML", () => {
+    const body =
+      "\r\n\r\nBună ziua,\r\nAți solicitat un cod de autentificare pentru Spațiul Privat Virtual (SPV) al ANAF. Introduceți codul de mai jos pentru a continua.\r\n864209\r\nCodul este valabil 300 secunde și poate fi utilizat o singură dată.\r\n";
+    expect(codesIn(body)).toEqual(["864209"]);
+    expect(codesIn("Introduceți codul de mai jos pentru a continua. 531790 Codul este valabil 300 secunde")).toEqual(["531790"]);
+    expect(codesIn(JSON.stringify({ subject: " Cod de siguranță ", body }))).toEqual(["864209"]);
+    expect(codesIn("<p>Introduceti codul de mai jos pentru a continua.</p>\n<p><b>402718</b></p>")).toEqual(["402718"]);
+    expect(codesIn("Subject:  Cod de siguranță \nBună ziua, Ați solicitat un cod de autentificare 300 secunde")).toEqual([]);
+  });
+
   it("takes the first code that was not there before", () => {
     expect(firstNewCode(["135791", "246810"], new Set(["246810"]))).toBe("135791");
     expect(firstNewCode(["246810"], new Set(["246810"]))).toBeUndefined();

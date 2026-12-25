@@ -49,7 +49,7 @@
   {
     "name": "complete_login",
     "title": "Complete sign-in",
-    "description": "Finish a sign-in that waits for its code (login answered awaiting_code, or a tool failed with needs_login): pass the digits of the newest \"Cod de siguranta\" mail. SPV honours a code for five minutes; only the newest code works.",
+    "description": "Finish a sign-in that waits for its code (login answered awaiting_code, or a tool failed with needs_login): pass the digits of the newest \"Cod de siguranță\" mail. SPV honours a code for five minutes; only the newest code works.",
     "inputSchema": {
       "type": "object",
       "properties": {

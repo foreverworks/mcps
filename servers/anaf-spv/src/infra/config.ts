@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { envPath, readSecret, stateDirOf, type UpstreamEndpoint } from "@foreverworks/mcp-kit";
 
-import { CODE_SENDER, CODE_SUBJECT } from "../domain/codes.js";
+import { CODE_SENDER } from "../domain/codes.js";
 import { configError, fail } from "../domain/errors.js";
 import type { MailDriver } from "./mail/source.js";
 
@@ -120,7 +120,7 @@ export type AppConfig = {
 const DRIVERS: readonly MailDriver[] = ["auto", "google", "text", "manual"];
 
 /** Gmail's query syntax, which most mail MCP servers take (they are Gmail's API underneath). */
-export const DEFAULT_QUERY = `from:${CODE_SENDER} subject:"${CODE_SUBJECT}" newer_than:1d`;
+export const DEFAULT_QUERY = `from:${CODE_SENDER} newer_than:1d`;
 
 const positive = (raw: string | undefined, fallback: number): number => {
   const n = Number(raw ?? "");

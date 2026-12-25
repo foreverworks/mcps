@@ -30,7 +30,7 @@ one, every sign-in waits for someone to type the code.
 | Need | How to check | If missing |
 |---|---|---|
 | An SPV account for a person ("persoană fizică") that signs in with a **user name and password** | Ask the user how they sign in at spv.anaf.ro. A qualified-certificate login is a different door and is not supported. | They register on anaf.ro, online with an identity document or at an ANAF office. |
-| The **mailbox** SPV sends codes to | Search it for mail from `Autentificare.SpatiuPrivat@anaf.ro` with the subject "Cod de siguranta". Old codes prove it is the right one. Do not read the codes out. | Ask the user which address is registered in SPV ("Editare profil"). |
+| The **mailbox** SPV sends codes to | Search it for mail from `Autentificare.SpatiuPrivat@anaf.ro` with the subject "Cod de siguranță". Old codes prove it is the right one. Do not read the codes out. | Ask the user which address is registered in SPV ("Editare profil"). <!-- push-guard: allow: ANAF's public sender address --> |
 | Node.js 22.19 or newer | `node --version` | Install it. |
 | Java 8 or newer, only to validate declarations | `java -version` | Install it, or skip it: everything else works without it. |
 
@@ -94,14 +94,14 @@ stdio. Then:
 | This repository's `google` server | `ANAF_SPV_MAIL_ACCOUNT=<mailbox label>`, a label from its `list_accounts`. | `auto` picks `google`. |
 | Any Gmail server whose search tool takes a Gmail query as its only required argument | Nothing more. | `auto` picks `text` and guesses the tool. |
 | A server whose search tool needs more arguments (a folder, a user id, a limit) | `ANAF_SPV_MAIL_SEARCH_TOOL=<tool>`, and `ANAF_SPV_MAIL_SEARCH_ARGS` with every required argument and `{{query}}` where the query goes. | `text` |
-| A server that does not speak Gmail's query syntax (IMAP, Outlook) | Also `ANAF_SPV_MAIL_QUERY` in its syntax, such as `Cod de siguranta` or `FROM "Autentificare.SpatiuPrivat@anaf.ro"`. | `text` |
+| A server that does not speak Gmail's query syntax (IMAP, Outlook) | Also `ANAF_SPV_MAIL_QUERY` in its syntax, such as `FROM "Autentificare.SpatiuPrivat@anaf.ro"`. | `text` <!-- push-guard: allow: ANAF's public sender address --> |
 | No mail server | Nothing. Every sign-in stops at `awaiting_code`; a person reads the mail and calls `complete_login`. | `manual` |
 
 To find the search tool and its template, pick the search tool from the mail
 server's `tools/list` and try it with
-`from:Autentificare.SpatiuPrivat@anaf.ro subject:"Cod de siguranta"` (or the
-same in its syntax). Its answer must show the mails' text or snippet, where
-`Cod de siguranta: NNNNNN` appears. If it shows only ids, the `text` driver
+`from:Autentificare.SpatiuPrivat@anaf.ro` <!-- push-guard: allow: ANAF's public sender address --> (or the same in its syntax). Its
+answer must show the mails' text or snippet, where "Introduceți codul de mai
+jos pentru a continua." is followed by the digits. If it shows only ids, the `text` driver
 cannot use that server: use `manual`, or a server whose search shows snippets.
 
 Two examples (the tool names are illustrative; read the real ones from
