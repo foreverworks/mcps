@@ -1,5 +1,21 @@
 # @foreverworks/mcp-anaf-spv
 
+## 0.2.0
+
+### Minor Changes
+
+- The server now works against SPV's new portal, spv.anaf.ro, which replaced pfinternet.anaf.ro and formularespv-pf.anaf.ro. The tools keep their names and arguments.
+
+  - **Signing in** goes through SPV's Keycloak and ANAF's sign-in pages on auth.anaf.ro, with the same user name, password and e-mailed code. The session is SPV's tokens: the server refreshes them as they lapse, one refresh at a time per state directory, and signs in again once SPV ends the session. A session stored by 0.1 is not read: the first call after the upgrade signs in again. SPV ends a session left idle for 15 minutes, so an `ANAF_SPV_KEEPALIVE_MIN` must be under 15.
+  - **Configuration.** `ANAF_SPV_PORTAL_URL` (default `https://spv.anaf.ro`) replaces `ANAF_SPV_PORTAL` and `ANAF_SPV_FORMS_PORTAL`. Under `MCP_EGRESS_ALLOW`, allow `spv.anaf.ro`, `api-spv.anaf.ro` and `auth.anaf.ro` in place of `pfinternet.anaf.ro` and `formularespv-pf.anaf.ro`.
+  - **Messages.** A message's `key` is now SPV's own id for it, so keys from 0.1 no longer resolve: list again. `sync_messages` carries a `synced.json` written by 0.1 over by content, so nothing already saved is saved again.
+  - **Requests** use SPV's "Solicitări informații" form and its field rules, checked before anything is sent: a year from 2011 (later for some types) to the current one, a month no later than the current one, June or December for a D208, the filing's index for a Duplicat Recipisa (digits, at most 15; `INTERNT-<index>-<year>` is read as its index), a month range for a Neconcordante D394, and a secondary office's CUI (`pui`) only for a company's Fisa Rol types. `list_document_types` no longer answers `month_set_by_spv`; each type's `note` names its ranges, and the identities include a company the login represents.
+  - **Filing a D212** runs on SPV's own session through "Depunere declarații": no second sign-in and no second code. A PDF in which SPV reads no declaration is refused before anything is filed. `validate_declaration` answers `filed_through: "spv"` for a D212.
+  - **The contact form** is SPV's new one, with the same categories and 1,500 characters. An answer that carries no registration number is now `drift`, and the message counts as possibly sent (send it again with `again: true`); a message SPV refuses in its own words is still `refused`.
+  - **Errors.** A host that does not answer is named (`spv.anaf.ro did not answer (ECONNREFUSED)`), a failure after something was sent says that SPV may have taken it, and a `drift` names the keys SPV's answer carried.
+
+  Not covered: "Solicitări eliberare documente" (certificates), and request types that need a supporting archive, which SPV refuses without one.
+
 ## 0.1.5
 
 ### Patch Changes

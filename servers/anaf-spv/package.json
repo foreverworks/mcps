@@ -1,7 +1,7 @@
 {
   "name": "@foreverworks/mcp-anaf-spv",
-  "version": "0.1.5",
-  "description": "MCP server for ANAF's Spațiul Privat Virtual (pfinternet.anaf.ro): download what ANAF posts to a taxpayer, request new documents, validate declarations and file a D212; it signs in by itself",
+  "version": "0.2.0",
+  "description": "MCP server for ANAF's Spațiul Privat Virtual (spv.anaf.ro): download what ANAF posts to a taxpayer, request new documents, validate declarations and file a D212; it signs in by itself",
   "mcpName": "com.foreverworks/anaf-spv",
   "mcp": {
     "title": "ANAF SPV",
