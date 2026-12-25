@@ -154,7 +154,7 @@ env = { ANAF_SPV_VAULT_MCP_URL = "...", ANAF_SPV_VAULT_ITEM = "...", ANAF_SPV_MA
 client and a user of its own, as [docs/deploying.md](../../../docs/deploying.md)
 describes, with a state directory only that user can read
 (`ANAF_SPV_STATE_DIR`). Under `MCP_EGRESS_ALLOW`, allow `spv.anaf.ro`,
-`api-spv.anaf.ro`, `auth.anaf.ro`, `static.anaf.ro`, `stare.anaf.ro` and the
+`api-spv.anaf.ro`, `auth-spv.anaf.ro`, `auth.anaf.ro`, `static.anaf.ro`, `stare.anaf.ro` and the
 vault and mail servers' hosts (`127.0.0.1` for local ones). One service holds one
 session for every client, so the user gets fewer code e-mails.
 

@@ -141,7 +141,7 @@ by path only, from the server's file roots (`MCP_FILE_ROOTS`). Files come out
 into the outbox at mode 0640, whole or not at all, and never over a file holding
 other bytes (that one gets the next numbered name); a `save_dir` must be a
 folder inside it. Under `MCP_EGRESS_ALLOW`, allow `spv.anaf.ro`,
-`api-spv.anaf.ro`, `auth.anaf.ro`, `static.anaf.ro`, `stare.anaf.ro` and the
+`api-spv.anaf.ro`, `auth-spv.anaf.ro`, `auth.anaf.ro`, `static.anaf.ro`, `stare.anaf.ro` and the
 vault and mail servers' hosts. The variables every server shares are in
 [docs/configuration.md](../../docs/configuration.md).
 
