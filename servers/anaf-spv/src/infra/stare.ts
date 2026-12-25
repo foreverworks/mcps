@@ -3,7 +3,7 @@ import type { HttpRequest } from "@foreverworks/mcp-kit";
 import type { StareAnswer, StarePort, StareRow } from "../app/ports.js";
 import { drift, fail } from "../domain/errors.js";
 import { folded } from "../domain/messages.js";
-import { visibleText } from "./portal/html.js";
+import { visibleText } from "./html.js";
 
 /**
  * ANAF's public status service for filed declarations, StareD112

@@ -1,19 +1,21 @@
 import { CODE_LIFETIME_MS, typedCode } from "../../domain/codes.js";
 import { isoAt } from "../../domain/dates.js";
 import { type AppError, asAppError, fail, inputError } from "../../domain/errors.js";
-import { type Cookies, isPendingLive, pendingExpiresAtMs, sameCookies, type Session, sessionView } from "../../domain/session.js";
-import type { CodeWatch, Deps, Site } from "../ports.js";
+import { isPendingLive, pendingExpiresAtMs, sameSignIn, type Session, sessionView, type Tokens } from "../../domain/session.js";
+import type { CodeWatch, Deps } from "../ports.js";
 
 /**
  * Signing in, which this server does by itself:
  *
  *   1. start watching the mailbox (so the code that comes next is told from
  *      the ones already there),
- *   2. read the credential and send it; SPV e-mails a code,
- *   3. wait for the new code and send it; the cookies are the session.
+ *   2. begin an authorization at SPV's Keycloak, read the credential and
+ *      send it on ANAF's sign-in page; ANAF e-mails a code,
+ *   3. wait for the new code and send it; the tokens SPV hands back are the
+ *      session.
  *
  * If no mail source can read the code, or it does not come in time, the
- * F5 session that asked for it is kept as a pending login and the caller is
+ * sign-in that asked for it is kept as a pending login and the caller is
  * told to pass the code to complete_login within SPV's five minutes.
  */
 
@@ -24,44 +26,35 @@ const needsCode = (reason: "awaiting_code" | "code_not_received", message: strin
   expires_at: isoAt(expiresAtMs),
 });
 
-/** SPV itself (pfinternet): the site every tool but the filing ones works on. */
-const spv = (deps: Deps): Site => ({ name: "SPV", login: deps.login, store: deps.store });
-
-const established = async (deps: Deps, site: Site, cookies: Cookies, username: string): Promise<Session> => {
+const established = async (deps: Deps, tokens: Tokens, username: string): Promise<Session> => {
   const now = deps.now();
-  const session: Session = { cookies, username, signedInAtMs: now, lastOkAtMs: now };
-  await site.store.write(session);
-  await site.store.clearPending();
+  const session: Session = { id: crypto.randomUUID(), tokens, username, signedInAtMs: now, lastOkAtMs: now };
+  await deps.store.write(session);
+  await deps.store.clearPending();
   return session;
 };
 
 /**
  * Sign in now. `replacing`: the session the caller saw die (`null` when none
- * was stored). If what is stored by the time the lock is held is another
- * session, another caller signed in meanwhile and it is taken as it is: two
- * callers that both met a dead session make SPV send one code, not two.
+ * was stored). If what is stored by the time the lock is held comes from
+ * another sign-in, another caller signed in meanwhile and it is taken as it
+ * is: two callers that both met a dead session make SPV send one code, not two.
  */
-export const signIn = (deps: Deps, options: { readonly replacing?: Cookies | null; readonly byHand?: boolean } = {}): Promise<Session> => signInAt(deps, spv(deps), options);
-
-/**
- * Sign in to `site` with the same credential and code source. The lock is
- * the same for every site: they e-mail their codes from one address.
- */
-const signInAt = (deps: Deps, site: Site, options: { readonly replacing?: Cookies | null; readonly byHand?: boolean } = {}): Promise<Session> =>
+export const signIn = (deps: Deps, options: { readonly replacing?: Session | null; readonly byHand?: boolean } = {}): Promise<Session> =>
   deps.exclusive(async () => {
     const { replacing, byHand = false } = options;
     if (replacing !== undefined) {
-      const current = await site.store.read();
-      if (current !== undefined && (replacing === null || !sameCookies(current.cookies, replacing))) return current;
+      const current = await deps.store.read();
+      if (current !== undefined && (replacing === null || !sameSignIn(current, replacing))) return current;
     }
     const credentials = await deps.credentials.read();
     const watch: CodeWatch | undefined = byHand ? undefined : await deps.codes.watch();
     try {
-      const outcome = await site.login.submitPassword(await site.login.begin(), credentials);
-      if (outcome.kind === "refused") return fail({ kind: "login_refused", step: "password", message: `${site.name}: ${outcome.message}` });
-      if (outcome.kind === "signed_in") return await established(deps, site, outcome.cookies, credentials.username);
-      const pending = { cookies: outcome.cookies, username: credentials.username, startedAtMs: deps.now() };
-      await site.store.writePending(pending);
+      const outcome = await deps.login.submitPassword(await deps.login.begin(), credentials);
+      if (outcome.kind === "refused") return fail({ kind: "login_refused", step: "password", message: outcome.message });
+      if (outcome.kind === "signed_in") return await established(deps, outcome.tokens, credentials.username);
+      const pending = { signIn: outcome.signIn, username: credentials.username, startedAtMs: deps.now() };
+      await deps.store.writePending(pending);
       const expiresAtMs = pendingExpiresAtMs(pending);
       if (watch === undefined) {
         const why = byHand ? "code_by_hand was asked" : deps.codes.info.driver === "manual" ? deps.codes.info.why : "no mail source is configured";
@@ -71,32 +64,29 @@ const signInAt = (deps: Deps, site: Site, options: { readonly replacing?: Cookie
       if (code === undefined) {
         return fail(needsCode("code_not_received", `no new security code showed up in the mailbox within ${Math.round(deps.codeWaitMs / 1000)} s`, expiresAtMs));
       }
-      const done = await site.login.submitCode(outcome.cookies, code);
+      const done = await deps.login.submitCode(outcome.signIn, code);
       if (done.kind === "refused") {
-        await site.store.clearPending();
-        return fail({ kind: "login_refused", step: "code", message: `${site.name}: ${done.message}` });
+        await deps.store.clearPending();
+        return fail({ kind: "login_refused", step: "code", message: done.message });
       }
-      return await established(deps, site, done.cookies, credentials.username);
+      return await established(deps, done.tokens, credentials.username);
     } finally {
       await watch?.close();
     }
   });
 
 /**
- * Run a page operation on the stored session; if SPV has ended it, sign in
- * once and run it again. A second expiry is not retried: it is reported.
+ * Run an operation on the stored session; if SPV has ended it, sign in once
+ * and run it again. A second expiry is not retried: it is reported.
  */
-export const withSession = <T>(deps: Deps, op: () => Promise<T>): Promise<T> => withSessionAt(deps, spv(deps), op);
-
-/** withSession on another site (formularespv-pf). A sign-in there that waits for a code by hand is reported, not completed: call again. */
-export const withSessionAt = async <T>(deps: Deps, site: Site, op: () => Promise<T>): Promise<T> => {
-  const before = await site.store.read();
+export const withSession = async <T>(deps: Deps, op: () => Promise<T>): Promise<T> => {
+  const before = await deps.store.read();
   try {
     return await op();
   } catch (thrown) {
     if (asAppError(thrown)?.kind !== "session_expired") throw thrown;
   }
-  await signInAt(deps, site, { replacing: before?.cookies ?? null });
+  await signIn(deps, { replacing: before ?? null });
   return op();
 };
 
@@ -141,12 +131,12 @@ export const completeLogin = async (deps: Deps, args: { readonly code: string })
       await deps.store.clearPending();
       return fail({ kind: "needs_login", reason: "pending_expired", message: `the code was due by ${isoAt(pendingExpiresAtMs(pending))}; SPV no longer accepts it` });
     }
-    const done = await deps.login.submitCode(pending.cookies, code);
+    const done = await deps.login.submitCode(pending.signIn, code);
     if (done.kind === "refused") {
       await deps.store.clearPending();
       return fail({ kind: "login_refused", step: "code", message: done.message });
     }
-    const session = await established(deps, spv(deps), done.cookies, pending.username);
+    const session = await established(deps, done.tokens, pending.username);
     return { ok: true as const, signed_in: true as const, session: sessionView(session, deps.now()) };
   });
 };
@@ -155,7 +145,7 @@ export const completeLogin = async (deps: Deps, args: { readonly code: string })
 export const logout = async (deps: Deps) =>
   deps.exclusive(async () => {
     const stored = await deps.store.read();
-    if (stored !== undefined) await deps.login.end(stored.cookies).catch(() => undefined);
+    if (stored !== undefined) await deps.login.end(stored.tokens).catch(() => undefined);
     await deps.store.clear();
     await deps.store.clearPending();
     return { ok: true as const, signed_in: false as const, forgot: stored !== undefined };

@@ -77,10 +77,10 @@ export const declarationStatus = async (
       checked_at: isoAt(deps.now()),
       next:
         byDepunere !== undefined && byDepunere.filed?.uploadIndex === undefined
-          ? `${ref.index} is formularespv-pf's index de depunere; ANAF's status service knows a filing by its index de încărcare, printed on SPV's RECIPISA ` +
+          ? `${ref.index} is SPV's index de depunere; ANAF's status service knows a filing by its index de încărcare, printed on SPV's RECIPISA ` +
             `(list_messages type RECIPISA: the number in INTERNT-<index>-<year>); call again with that`
           : "ANAF's status service lists a tax id's last 200 filings of the last three months. For an older one, request_document type " +
-            `"Duplicat Recipisa" with registration_number INTERNT-${index}-${year}, then await_reply (it answers for filings years old, ` +
+            `"Duplicat Recipisa" with registration_number ${index} (the filing's index; INTERNT-${index}-${year} is read the same), then await_reply (it answers for filings years old, ` +
             "but may not yet know one filed the same day). A number just filed may need a few minutes",
     };
   }

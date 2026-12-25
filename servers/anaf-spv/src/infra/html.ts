@@ -1,6 +1,6 @@
 /**
- * Just enough HTML reading for SPV's pages, which are server-rendered JSF and
- * an F5 sign-in form: attribute values, a select's options, visible text.
+ * Just enough HTML reading for ANAF's server-rendered pages (the sign-in
+ * forms, the status service): attribute values, a select's options, visible text.
  * Regular expressions over known markup, because a DOM parser would be a
  * dependency for six patterns. Pure.
  */

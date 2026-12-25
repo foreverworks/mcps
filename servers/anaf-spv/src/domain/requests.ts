@@ -1,65 +1,117 @@
+import { dateAt } from "./dates.js";
 import { fail, inputError } from "./errors.js";
 import { folded } from "./messages.js";
 
 /**
- * Which fields a document request ("Solicitări") takes, per type. Pure.
+ * Which fields a document request ("Solicitări informații") takes, per
+ * type. Pure.
  *
- * The rules are SPV's own form script (`verificare5.js`):
- * selecting a type enables, disables or fixes the year, the month, the
- * registration number and the PUI. A disabled field is not sent at all (the
- * portal fills it, e.g. month 12 for a duplicate of the annual return), a
- * read-only one is sent empty. Which types an identity may request is the
- * portal's live list (list_document_types), never this table: a type missing
- * here is sent with whatever the caller gave, and SPV decides.
+ * The rules are the request form's own (its step 2, on spv.anaf.ro): which
+ * fields it shows for a type, which it requires, and the checks its
+ * validators run. Which types an identity may request is the portal's live
+ * list (list_document_types), never this table.
  */
 export type RequestField = "year" | "month" | "registration_number" | "pui" | "month_range";
+
+/** The types the form asks no reporting year for. */
+const NO_YEAR = [
+  "C168",
+  "D112Contrib",
+  "DATE IDENTIFICARE",
+  "Duplicat Recipisa",
+  "Fisa Rol Completa",
+  "Fisa Rol Simplificata",
+  "Istoric Spatiu Virtual",
+  "Istoric bilant",
+  "Istoric declaratii PF",
+  "Nota obligatiilor de plata",
+  "Obligatii de plata",
+  "Reprezentanti SPV",
+  "Rezumat Fisa Rol cu XLS atasat",
+  "Situatie Sintetica",
+  "VECTOR FISCAL",
+  "Venituri Formular Banca",
+];
+
+/** The types the form asks no reporting month for. */
+const NO_MONTH = [
+  "Bilant anual",
+  "Bilant semestrial",
+  "C168",
+  "D101",
+  "D106",
+  "D112Contrib",
+  "D120",
+  "D130",
+  "D205",
+  "D392",
+  "D393",
+  "DATE IDENTIFICARE",
+  "Duplicat Recipisa",
+  "Duplicat declaratie unica",
+  "Fisa Rol Completa",
+  "Fisa Rol Simplificata",
+  "Istoric Spatiu Virtual",
+  "Istoric bilant",
+  "Istoric declaratii",
+  "Istoric declaratii PF",
+  "Neconcordante D394",
+  "Nota obligatiilor de plata",
+  "Obligatii de plata",
+  "Reprezentanti SPV",
+  "Rezumat Fisa Rol cu XLS atasat",
+  "Situatie Sintetica",
+  "VECTOR FISCAL",
+  "Venituri Formular Banca",
+];
+
+/** The first reporting year the form takes, where it is not 2011. */
+const FIRST_YEAR: Readonly<Record<string, number>> = {
+  "Bilant semestrial": 2012,
+  D106: 2013,
+  D180: 2014,
+  D205: 2012,
+  D208: 2012,
+  D311: 2012,
+  "Duplicat declaratie unica": 2018,
+  "Neconcordante D394": 2016,
+};
+const DEFAULT_FIRST_YEAR = 2011;
+
+const REGISTRATION_TYPES = ["Duplicat Recipisa"];
+const RANGE_TYPES = ["Neconcordante D394"];
+/** The types a company may narrow to a secondary office (the form's `cuiSediuSecundar`, this server's `pui`). */
+const SECONDARY_OFFICE_TYPES = ["Fisa Rol Completa", "Fisa Rol Simplificata", "Rezumat Fisa Rol cu XLS atasat"];
+
+const among = (names: readonly string[], type: string): boolean => names.some((n) => folded(n) === folded(type));
+
+const firstYearOf = (type: string): number => Object.entries(FIRST_YEAR).find(([name]) => folded(name) === folded(type))?.[1] ?? DEFAULT_FIRST_YEAR;
 
 export type TypeRule = {
   /** Fields the request must carry. */
   readonly requires: readonly RequestField[];
   /** Fields it may carry. */
   readonly accepts: readonly RequestField[];
-  /** A month the portal sets itself (12 for annual documents, 6 for the half-year balance sheet). */
-  readonly fixedMonth?: number;
   readonly note?: string;
 };
 
-const NOTHING: TypeRule = { requires: [], accepts: [] };
-const ANNUAL: TypeRule = { requires: ["year"], accepts: ["year"], fixedMonth: 12 };
-
-const RULES: ReadonlyArray<readonly [readonly string[], TypeRule]> = [
-  [
-    [
-      "Obligatii de plata",
-      "Nota obligatiilor de plata",
-      "Istoric declaratii PF",
-      "Istoric Spatiu Virtual",
-      "Venituri Formular Banca",
-      "D112Contrib",
-      "C168",
-      "Istoric bilant",
-      "DATE IDENTIFICARE",
-      "VECTOR FISCAL",
-      "Situatie Sintetica",
-      "Reprezentanti SPV",
-      "Registru intrari-iesiri",
-      "InterogariBanci",
-      "Detalii neconcordante D112 REVISAL",
-    ],
-    NOTHING,
-  ],
-  [["Duplicat declaratie unica"], { ...ANNUAL, note: "year is the REPORTING year: 2025 returns the return filed in 2025, about 2024's income" }],
-  [["Bilant anual", "Istoric declaratii", "D205", "D101", "D120", "D130", "D392", "D393", "D106"], ANNUAL],
-  [["Bilant semestrial"], { requires: ["year"], accepts: ["year"], fixedMonth: 6 }],
-  [["Duplicat Recipisa"], { requires: ["registration_number"], accepts: ["registration_number"], note: "registration_number is the filing's number, e.g. INTERNT-123456789-2026" }],
-  [["Fisa Rol Simplificata", "Fisa Rol Completa", "Rezumat Fisa Rol cu XLS atasat"], { requires: [], accepts: ["pui"] }],
-  [["Neconcordante D394"], { requires: ["year"], accepts: ["year", "month_range"] }],
-];
-
-/** Any other type: the form leaves the year and the month open, and SPV says what it needs. */
-const OPEN: TypeRule = { requires: [], accepts: ["year", "month"] };
-
-export const ruleFor = (type: string): TypeRule => RULES.find(([names]) => names.some((n) => folded(n) === folded(type)))?.[1] ?? OPEN;
+/** What `type` takes, for an identity that is a company (`company`) or a person. */
+export const ruleFor = (type: string, company: boolean): TypeRule => {
+  const year = !among(NO_YEAR, type);
+  const month = !among(NO_MONTH, type);
+  const registration = among(REGISTRATION_TYPES, type);
+  const range = among(RANGE_TYPES, type);
+  const office = company && among(SECONDARY_OFFICE_TYPES, type);
+  const requires: RequestField[] = [...(year ? (["year"] as const) : []), ...(month ? (["month"] as const) : []), ...(registration ? (["registration_number"] as const) : []), ...(range ? (["month_range"] as const) : [])];
+  const notes = [
+    ...(year ? [`year from ${firstYearOf(type)} to the current one`] : []),
+    ...(folded(type) === "duplicat declaratie unica" ? ["year is the REPORTING year: 2025 returns the return filed in 2025, about 2024's income"] : []),
+    ...(folded(type) === "d208" ? ["month 6 or 12"] : []),
+    ...(registration ? ["registration_number is the filing's index, digits only (INTERNT-<index>-<year> is read as its index)"] : []),
+    ...(office ? ["pui is a secondary office's CUI (2 to 10 digits), to narrow the record to it"] : []),
+  ];
+  return { requires, accepts: [...requires, ...(office ? (["pui"] as const) : [])], ...(notes.length > 0 ? { note: notes.join("; ") } : {}) };
+};
 
 export type RequestArgs = {
   readonly year?: number | undefined;
@@ -70,15 +122,23 @@ export type RequestArgs = {
   readonly monthTo?: number | undefined;
 };
 
-/** What the form will be sent with: every field as text, empty where the type takes nothing. */
+/** What the form will be sent with: only the fields the type shows. */
 export type RequestFields = {
-  readonly year: string;
-  /** `undefined`: the field is disabled for this type and must not be sent. */
-  readonly month: string | undefined;
-  readonly registrationNumber: string;
-  readonly pui: string;
-  readonly monthFrom: string | undefined;
-  readonly monthTo: string | undefined;
+  readonly year?: number;
+  readonly month?: number;
+  readonly registrationNumber?: string;
+  /** A secondary office's CUI (the form's `cuiSediuSecundar`). */
+  readonly secondaryOffice?: string;
+  readonly monthFrom?: number;
+  readonly monthTo?: number;
+};
+
+/** The calendar month a request is made in (Bucharest): the form refuses a period after it. */
+export type Today = { readonly year: number; readonly month: number };
+
+export const todayAt = (epochMs: number): Today => {
+  const [year = "0", month = "0"] = dateAt(epochMs).split("-");
+  return { year: Number(year), month: Number(month) };
 };
 
 const given = (args: RequestArgs): readonly RequestField[] => [
@@ -89,37 +149,62 @@ const given = (args: RequestArgs): readonly RequestField[] => [
   ...(args.monthFrom !== undefined || args.monthTo !== undefined ? (["month_range"] as const) : []),
 ];
 
+/** A filing's index as the form takes it: digits, or the INTERNT-<index>-<year> its registration number prints. */
+const registrationOf = (text: string): string => {
+  const t = text.trim();
+  const index = /^INTERNT-(\d+)-\d{4}$/i.exec(t)?.[1] ?? t;
+  if (!/^\d+$/.test(index)) fail(inputError(`registration_number must be digits (the filing's index) or INTERNT-<index>-<year>, not "${text}"`));
+  if (index.length > 15) fail(inputError(`registration_number has ${index.length} digits; SPV's form takes at most 15`));
+  return index;
+};
+
 /**
- * The fields to send for `type`, or an input failure naming what is missing
- * or not taken. Nothing is sent to SPV until this has passed.
+ * The fields to send for `type`, or an input failure naming what is missing,
+ * not taken or out of the form's range. Nothing is sent to SPV until this
+ * has passed.
  */
-export const fieldsFor = (type: string, args: RequestArgs): RequestFields => {
-  const rule = ruleFor(type);
+export const fieldsFor = (type: string, args: RequestArgs, context: { readonly today: Today; readonly company: boolean }): RequestFields => {
+  const rule = ruleFor(type, context.company);
   const missing = rule.requires.filter((f) => !given(args).includes(f));
   if (missing.length > 0) fail(inputError(`"${type}" needs ${missing.join(", ")}${rule.note ? ` (${rule.note})` : ""}`));
   const extra = given(args).filter((f) => !rule.accepts.includes(f));
-  if (extra.length > 0) fail(inputError(`"${type}" takes ${rule.accepts.length > 0 ? `only ${rule.accepts.join(", ")}` : "no fields"}; drop ${extra.join(", ")}`));
-  const range = rule.accepts.includes("month_range");
+  if (extra.length > 0) {
+    const pui = extra.includes("pui") && among(SECONDARY_OFFICE_TYPES, type) ? " (pui only narrows a company's record)" : "";
+    fail(inputError(`"${type}" takes ${rule.accepts.length > 0 ? `only ${rule.accepts.join(", ")}` : "no fields"}; drop ${extra.join(", ")}${pui}`));
+  }
+  const { today } = context;
+  const year = args.year;
+  if (year !== undefined) {
+    const first = firstYearOf(type);
+    if (year < first || year > today.year) fail(inputError(`"${type}" takes a year from ${first} to ${today.year}, not ${year}`));
+  }
+  const month = args.month;
+  if (month !== undefined) {
+    const halfYears = folded(type) === "d208" || (folded(type) === "d394" && year === 2011);
+    if (halfYears && month !== 6 && month !== 12) fail(inputError(`"${type}"${folded(type) === "d394" ? " for 2011" : ""} takes month 6 or 12, not ${month}`));
+    if (year === today.year && month > today.month) fail(inputError(`${String(month).padStart(2, "0")}.${year} has not ended; the form takes a month up to ${String(today.month).padStart(2, "0")}.${today.year}`));
+  }
+  const { monthFrom, monthTo } = args;
+  if (monthFrom !== undefined || monthTo !== undefined) {
+    if (monthFrom === undefined || monthTo === undefined) return fail(inputError(`"${type}" needs both month_from and month_to`));
+    if (monthFrom > monthTo) fail(inputError(`month_from ${monthFrom} is after month_to ${monthTo}`));
+  }
+  const office = args.pui?.trim();
+  if (office !== undefined && !/^\d{2,10}$/.test(office)) fail(inputError(`pui must be a secondary office's CUI, 2 to 10 digits, not "${args.pui}"`));
   return {
-    year: args.year === undefined ? "" : String(args.year),
-    month: rule.fixedMonth !== undefined || range || !rule.accepts.includes("month") ? undefined : args.month === undefined ? "" : String(args.month),
-    registrationNumber: args.registrationNumber?.trim() ?? "",
-    pui: args.pui?.trim() ?? "",
-    monthFrom: range ? String(args.monthFrom ?? 1) : undefined,
-    monthTo: range ? String(args.monthTo ?? 12) : undefined,
+    ...(year === undefined ? {} : { year }),
+    ...(month === undefined ? {} : { month }),
+    ...(args.registrationNumber === undefined ? {} : { registrationNumber: registrationOf(args.registrationNumber) }),
+    ...(office === undefined ? {} : { secondaryOffice: office }),
+    ...(args.monthFrom === undefined ? {} : { monthFrom: args.monthFrom }),
+    ...(args.monthTo === undefined ? {} : { monthTo: args.monthTo }),
   };
 };
 
 /** A type as list_document_types shows it. */
-export const typeView = (type: string) => {
-  const rule = ruleFor(type);
-  return {
-    type,
-    requires: rule.requires,
-    accepts: rule.accepts,
-    ...(rule.fixedMonth === undefined ? {} : { month_set_by_spv: rule.fixedMonth }),
-    ...(rule.note === undefined ? {} : { note: rule.note }),
-  };
+export const typeView = (type: string, company: boolean) => {
+  const rule = ruleFor(type, company);
+  return { type, requires: rule.requires, accepts: rule.accepts, ...(rule.note === undefined ? {} : { note: rule.note }) };
 };
 
 /**

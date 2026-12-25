@@ -6,8 +6,8 @@ import { folded } from "./messages.js";
  *
  * ANAF knows a filed declaration by its index de încărcare: the number its
  * receipt (RECIPISA) prints as "Index încărcare: N" and inside its
- * registration number, INTERNT-N-<year>. formularespv-pf's "index de
- * depunere" is another number (an index de depunere has eight digits, an
+ * registration number, INTERNT-N-<year>. SPV's "index de depunere", the
+ * number a filing gets when it is sent, is another number (an index de depunere has eight digits, an
  * index de încărcare ten), which the status service does not know.
  */
 export type FilingRef = {

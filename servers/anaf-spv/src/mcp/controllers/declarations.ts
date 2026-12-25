@@ -66,8 +66,8 @@ export const registerDeclarations: Registrar = (server, deps, handled) => {
     {
       title: "File a declaration",
       description:
-        "File a D212 with ANAF at formularespv-pf, in the account holder's name: the PDF validate_declaration made, and only that (its SHA-256, " +
-        "size and embedded XML are checked against what was validated). Signs in to formularespv-pf by itself (its own session; SPV e-mails a code), " +
+        "File a D212 with ANAF through SPV's Depunere declarații, in the account holder's name: the PDF validate_declaration made, and only that (its SHA-256, " +
+        "size and embedded XML are checked against what was validated). Uses SPV's session (signing in by itself if needed), " +
         "uploads, and answers the index de depunere; then waits for SPV's RECIPISA and downloads it with the DECLARATIE. A filed declaration is a fiscal " +
         "document: it cannot be withdrawn, only rectified. Requires confirm: true; the same bytes are filed once unless refile. A D100, D300 or D112 " +
         "PDF is checked and refused as unsupported before anything is sent: ANAF takes those only through e-guvernare.ro, signed with a qualified certificate.",

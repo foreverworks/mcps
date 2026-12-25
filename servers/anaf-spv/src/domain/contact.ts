@@ -1,8 +1,7 @@
 import { fail, inputError } from "./errors.js";
 
 /**
- * SPV's contact form ("Formular de contact", the envelope pictogram), as
- * the live form shows it: what it offers, and the rules a message must meet
+ * SPV's contact form ("Formular de contact"), as the live form shows it: what it offers, and the rules a message must meet
  * before anything is sent. Pure.
  *
  * The form preselects its FIRST identity, which for an account that also
@@ -15,19 +14,19 @@ export type Choice = { readonly value: string; readonly label: string };
 
 /** The form as the page renders it. */
 export type ContactForm = {
-  /** The tax ids the account may write as (`cif_ales`), with their labels ("<cif> -- <name>"). */
+  /** The tax ids the account may write as, with their labels. */
   readonly identities: readonly Choice[];
   /** The identity the page has selected before anyone chooses. */
   readonly preselected: string | undefined;
-  /** The categories (`categSolicit`), without the "choose" placeholder. */
+  /** The categories (`ASIST_PUBLIC.CODCATEG`), in the form's order. */
   readonly categories: readonly Choice[];
   /**
-   * The subcategories (`subcategSolicit`), one group per category that takes
-   * them: named by the category where the page marks it (`data-xxx`), else
-   * `undefined` and in the page's order.
+   * The subcategories (`ASIST_PUBLIC.CODSUBCATEG`), one group per category
+   * that takes them, named by the category; `undefined` for a group the form
+   * does not tie to one, which then goes by its place in SUBCATEGORY_CATEGORIES.
    */
   readonly subcategoryGroups: readonly { readonly category: string | undefined; readonly choices: readonly Choice[] }[];
-  /** The text's limit (`textintrebare`'s maxlength). */
+  /** The text's limit (the question field's own pattern, 1 to 1500 characters). */
   readonly textMax: number;
 };
 

@@ -1,7 +1,7 @@
 /**
  * The pieces of a filing that need no SPV: the declaration's facts, the
  * validator's verdict, ANAF's ZIPs, the XML inside the PDF, the kit built
- * from ANAF's static files, and formularespv-pf's page. Invented data only.
+ * from ANAF's static files, and SPV's answers to a filing. Invented data only.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ import { elementsOf } from "../src/domain/declarations/xml.js";
 import { makeKits } from "../src/infra/duk/kit.js";
 import { unzip } from "../src/infra/duk/zip.js";
 import { embeddedFiles } from "../src/infra/pdf.js";
-import { filingIndexIn, uploadPageIn } from "../src/infra/portal/forms.js";
+import { filedIn, metadataIn } from "../src/infra/portal/declarations.js";
 import { d212, pdfWith } from "./fakes/duk.js";
 import { errorOf } from "./helpers.js";
 
@@ -160,23 +160,16 @@ describe("a DUKIntegrator kit", () => {
   });
 });
 
-describe("formularespv-pf's page", () => {
-  const BASE = new URL("https://formularespv-pf.anaf.ro/SNMD/d212/d212.xhtml");
-  const PAGE = `<p>Dacă depunerea se face cu succes, pe ecran se va afişa textul: "Fişierul transmis de dumneavoastră a fost preluat şi a primit indexul de depunere XXXXXXX."</p>
-<form id="form2" name="form2" method="post" action="/SNMD/d212/d212.xhtml" enctype="multipart/form-data"><input id="form2:j_1" name="form2:j_1" type="file" />
-<input name="form2:j_2" type="submit" value="Transmitere formular" /><input type="hidden" name="form2_SUBMIT" value="1" /><input type="hidden" name="javax.faces.ViewState" value="vs" /></form>`;
+describe("SPV's filing answers", () => {
+  it("files only a PDF SPV read a declaration in", () => {
+    expect(metadataIn({ fileConfig: { disabled: false }, metadate: { hZipLength: 10, hXmlLength: 20 } })).toEqual({ kind: "readable", zip: 10, xml: 20 });
+    expect(metadataIn({ fileConfig: { disabled: true }, metadate: { hZipLength: 10, hXmlLength: 20 } })).toEqual({ kind: "unreadable" });
+    expect(metadataIn({ fileConfig: { disabled: false }, metadate: { hZipLength: 0, hXmlLength: 0 } })).toEqual({ kind: "unreadable" });
+  });
 
-  it("reads the file input, the button and the hidden fields, and the index only as digits", () => {
-    expect(uploadPageIn(PAGE, BASE)).toEqual({
-      action: "/SNMD/d212/d212.xhtml",
-      fileField: "form2:j_1",
-      submit: ["form2:j_2", "Transmitere formular"],
-      hidden: [
-        ["form2_SUBMIT", "1"],
-        ["javax.faces.ViewState", "vs"],
-      ],
-    });
-    expect(filingIndexIn(PAGE)).toBeUndefined();
-    expect(filingIndexIn(`${PAGE}<p>Fisierul transmis de dumneavoastra a fost preluat si a primit indexul de depunere: 16000001. Veti primi un mesaj</p>`)).toBe("16000001");
+  it("reads the index de depunere, or SPV's words for a refusal", () => {
+    expect(filedIn({ numarDepunere: "16000001" })).toEqual({ kind: "accepted", index: "16000001" });
+    expect(filedIn({ validareDate: { mesaj: "Declaratia a mai fost depusa" } })).toEqual({ kind: "refused", message: "Declaratia a mai fost depusa" });
+    expect(filedIn({ altceva: 1 })).toBeUndefined();
   });
 });

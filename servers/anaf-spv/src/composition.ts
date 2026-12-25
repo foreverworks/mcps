@@ -5,18 +5,22 @@ import { connectUpstream, type HttpFailure, inputFilesFrom, makeHttp, readSecret
 import type { Deps, DukPort } from "./app/ports.js";
 import { ATTACHMENT_MAX_BYTES } from "./domain/contact.js";
 import { asAppError, configError, fail, upstreamError } from "./domain/errors.js";
-import { type Cookies, sameCookies } from "./domain/session.js";
-import { makeBrowser } from "./infra/browser.js";
+import { sameSignIn, type Session } from "./domain/session.js";
 import { type AppConfig, configFrom, type UpstreamSetting } from "./infra/config.js";
 import { makeFiles, sha256 } from "./infra/files.js";
 import { makeAlertSource } from "./infra/mail/alerts.js";
 import { type MailConfig, makeCodeSource } from "./infra/mail/source.js";
 import { makeKits } from "./infra/duk/kit.js";
 import { makeDuk } from "./infra/duk/run.js";
-import { makeForms } from "./infra/portal/forms.js";
+import { makeFlowx } from "./infra/portal/flowx.js";
+import { keycloakFailure, makeKeycloak, oidcReason } from "./infra/portal/keycloak.js";
+import { answering, failureOf } from "./infra/portal/net.js";
+import { makePortal } from "./infra/portal/portal.js";
+import { makeSettings } from "./infra/portal/settings.js";
+import { makeLogin } from "./infra/portal/signin.js";
+import { makeTokenKeeper } from "./infra/portal/tokens.js";
 import { makeStare } from "./infra/stare.js";
-import { makeLogin, makePortal } from "./infra/portal/portal.js";
-import { makeContactLedger, makeCuiOnly, makeDeclarationLedger, makeExclusive, makeFormsLock, makeLedger, makePortalLock, makeSessionStore } from "./infra/store.js";
+import { makeContactLedger, makeCuiOnly, makeDeclarationLedger, makeExclusive, makeLedger, makePortalLock, makeSessionStore } from "./infra/store.js";
 import { makeCredentialSource, type VaultConfig } from "./infra/vault.js";
 
 /** The two MCP servers this one is a client of. */
@@ -41,6 +45,8 @@ export type BuildOptions = {
   readonly pollMs?: number;
   /** DUKIntegrator; tests pass a fake, so they need no Java. */
   readonly duk?: DukPort;
+  /** How long one step on SPV (a workflow's answer, a wizard's step, an upload) may take. */
+  readonly stepTimeoutMs?: number;
 };
 
 /** ANAF's static files (the DUKIntegrator kits): a 5xx or a dropped connection is tried again, anything else fails the kit's build. */
@@ -113,12 +119,27 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: BuildOp
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const pollMs = options.pollMs ?? 3_000;
-  const browser = makeBrowser(config.portal, options.fetch === undefined ? {} : { fetch: options.fetch });
   const store = makeSessionStore(config.stateDir);
   const mail = mailConfig(config, options.transportFor);
-  const portal = makePortal(browser, store, now, makePortalLock(config.stateDir));
-  const formsBrowser = makeBrowser(config.formsPortal, options.fetch === undefined ? {} : { fetch: options.fetch });
-  const formsStore = makeSessionStore(config.stateDir, "forms-");
+  const spvFetch = answering(options.fetch);
+  const portalHost = new URL(config.portal).host;
+  const plainHttp = makeHttp({ service: portalHost, isRetryable: (status) => status >= 500, fail: failureOf(portalHost), attempts: 3, timeoutMs: 30_000, fetch: spvFetch });
+  const settings = makeSettings(() => plainHttp<string>(`${config.portal}/spv/env-config.js`, { as: "text" }), now);
+  const keycloakHttp = makeHttp({ service: "SPV's sign-in", isRetryable: (status) => status >= 500, reasonOf: oidcReason, fail: keycloakFailure, attempts: 3, timeoutMs: 30_000, fetch: spvFetch });
+  const keycloak = makeKeycloak(keycloakHttp, settings, now);
+  const keeper = makeTokenKeeper(store, keycloak, now);
+  const apiHttp = makeHttp({
+    service: "SPV's API",
+    auth: { headers: async () => ({ authorization: `Bearer ${await keeper.bearer()}` }), renew: keeper.renew },
+    headers: { "flowx-platform": "web", accept: "application/json" },
+    isRetryable: (status) => status >= 500,
+    fail: failureOf("SPV's API"),
+    attempts: 3,
+    timeoutMs: 60_000,
+    fetch: spvFetch,
+  });
+  const flowx = makeFlowx({ http: apiHttp, fetch: spvFetch, settings, keeper, stepTimeoutMs: options.stepTimeoutMs ?? 60_000, pause: sleep });
+  const portal = makePortal(flowx, keeper, now, makePortalLock(config.stateDir));
   const staticHttp = makeHttp({
     service: "static.anaf.ro",
     isRetryable: (status) => status >= 500,
@@ -137,7 +158,7 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: BuildOp
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   });
   const deps: Deps = {
-    login: makeLogin(browser),
+    login: makeLogin(settings, keycloak, { fetch: spvFetch, now }),
     portal,
     store,
     credentials: makeCredentialSource(vaultConfig(env, config, options.transportFor)),
@@ -150,11 +171,6 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: BuildOp
     duk: options.duk ?? makeDuk({ java: config.java, workRoot: join(config.stateDir, "work"), kits: makeKits(config.dukDir, staticHttp, now) }),
     declarations: makeDeclarationLedger(config.stateDir),
     stare: makeStare(stareHttp, config.statusService),
-    forms: {
-      site: { name: "formularespv-pf", login: makeLogin(formsBrowser), store: formsStore },
-      pages: makeForms(formsBrowser, formsStore, now, makeFormsLock(config.stateDir)),
-      url: config.formsPortal,
-    },
     inputFiles: inputFilesFrom(env, { maxBytes: ATTACHMENT_MAX_BYTES }),
     exclusive: makeExclusive(config.stateDir),
     sha256,
@@ -169,20 +185,20 @@ export const buildDeps = (env: NodeJS.ProcessEnv = process.env, options: BuildOp
 };
 
 /**
- * With ANAF_SPV_KEEPALIVE_MIN, load one page every N minutes while a session
- * is stored, so SPV's idle timeout does not end it between tasks (each new
- * sign-in e-mails the user a code). A failure is ignored: the next call signs
- * in again.
+ * With ANAF_SPV_KEEPALIVE_MIN, make one call every N minutes while a session
+ * is stored, so SPV's idle timeout (its refresh token lives 15 minutes) does
+ * not end it between tasks (each new sign-in e-mails the user a code). A
+ * failure is ignored: the next call signs in again.
  */
 const keepalive = (deps: Deps, minutes: number): (() => void) => {
   if (minutes <= 0) return () => undefined;
-  // The cookies of a session the keepalive saw end: not probed again until a sign-in replaces them.
-  let dead: Cookies | undefined;
+  // A session the keepalive saw end: not probed again until a sign-in replaces it.
+  let dead: Session | undefined;
   const tick = async (): Promise<void> => {
     const stored = await deps.store.read();
-    if (stored === undefined || (dead !== undefined && sameCookies(stored.cookies, dead))) return;
+    if (stored === undefined || (dead !== undefined && sameSignIn(stored, dead))) return;
     await deps.portal.probe().catch((thrown: unknown) => {
-      if (asAppError(thrown)?.kind === "session_expired") dead = stored.cookies;
+      if (asAppError(thrown)?.kind === "session_expired") dead = stored;
     });
   };
   const timer = setInterval(() => void tick().catch(() => undefined), minutes * 60_000);

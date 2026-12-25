@@ -181,7 +181,7 @@
   {
     "name": "list_document_types",
     "title": "Document types",
-    "description": "What SPV lets this account request (\"Solicitări\"), read from the live form: the identities it may request for, and for one of them every document type with the fields it requires or accepts (year, month, registration_number, pui). Among a person's: Obligatii de plata (the statement of what is owed), Nota obligatiilor de plata, Istoric declaratii PF, Duplicat declaratie unica (year), Duplicat Recipisa (registration_number), Venituri Formular Banca, Interogari Banci, certificates. For a person's CNP, the types SPV makes only for a company (Notificare, and any it has refused that way before) are left out of types and listed under cui_only.",
+    "description": "What SPV lets this account request (\"Solicitări informații\"), read from the live form: the identities it may request for, and for one of them every document type with the fields it requires or accepts (year, month, registration_number, pui). Among a person's: Obligatii de plata (the statement of what is owed), Nota obligatiilor de plata, Istoric declaratii PF, Duplicat declaratie unica (year), Duplicat Recipisa (registration_number), Venituri Formular Banca, Interogari Banci, certificates. For a person's CNP, the types SPV makes only for a company (Notificare, and any it has refused that way before) are left out of types and listed under cui_only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -360,7 +360,7 @@
   {
     "name": "request_document",
     "title": "Request a document",
-    "description": "Ask SPV for a document, as its \"Solicitări\" form does. SPV registers the request (the answer carries its request_id) and posts the document as a RASPUNS SOLICITARE message a minute or two later: call await_reply with the id. The type must be one list_document_types offers this identity, with the fields it requires; a field the type does not take is refused before anything is sent. Free, and changes nothing at ANAF.",
+    "description": "Ask SPV for a document, as its \"Solicitări informații\" form does. SPV registers the request (the answer carries its request_id) and posts the document as a RASPUNS SOLICITARE message a minute or two later: call await_reply with the id. The type must be one list_document_types offers this identity, with the fields it requires, in the ranges the form takes; a field the type does not take is refused before anything is sent. Types that need a supporting archive are not supported. Free, and changes nothing at ANAF.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -387,12 +387,12 @@
           "maximum": 12
         },
         "registration_number": {
-          "description": "A filing's registration number, for Duplicat Recipisa (e.g. INTERNT-123456789-2026).",
+          "description": "A filing's index, digits only (at most 15), for Duplicat Recipisa; INTERNT-<index>-<year> is read as its index.",
           "type": "string",
           "minLength": 1
         },
         "pui": {
-          "description": "The PUI, for the Fisa Rol types.",
+          "description": "A secondary office's CUI (2 to 10 digits), to narrow a company's Fisa Rol types to it.",
           "type": "string",
           "minLength": 1
         },
@@ -526,7 +526,7 @@
   {
     "name": "submit_declaration",
     "title": "File a declaration",
-    "description": "File a D212 with ANAF at formularespv-pf, in the account holder's name: the PDF validate_declaration made, and only that (its SHA-256, size and embedded XML are checked against what was validated). Signs in to formularespv-pf by itself (its own session; SPV e-mails a code), uploads, and answers the index de depunere; then waits for SPV's RECIPISA and downloads it with the DECLARATIE. A filed declaration is a fiscal document: it cannot be withdrawn, only rectified. Requires confirm: true; the same bytes are filed once unless refile. A D100, D300 or D112 PDF is checked and refused as unsupported before anything is sent: ANAF takes those only through e-guvernare.ro, signed with a qualified certificate. Moves money or makes a legal document: the client asks the user to approve each call.",
+    "description": "File a D212 with ANAF through SPV's Depunere declarații, in the account holder's name: the PDF validate_declaration made, and only that (its SHA-256, size and embedded XML are checked against what was validated). Uses SPV's session (signing in by itself if needed), uploads, and answers the index de depunere; then waits for SPV's RECIPISA and downloads it with the DECLARATIE. A filed declaration is a fiscal document: it cannot be withdrawn, only rectified. Requires confirm: true; the same bytes are filed once unless refile. A D100, D300 or D112 PDF is checked and refused as unsupported before anything is sent: ANAF takes those only through e-guvernare.ro, signed with a qualified certificate. Moves money or makes a legal document: the client asks the user to approve each call.",
     "inputSchema": {
       "type": "object",
       "properties": {

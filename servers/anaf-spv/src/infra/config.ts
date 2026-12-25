@@ -85,9 +85,8 @@ const upstream = (env: NodeJS.ProcessEnv, names: { readonly url: string; readonl
 export type AppConfig = {
   readonly stateDir: string;
   readonly downloadsDir: string;
+  /** SPV's web app (spv.anaf.ro): its run-time settings name the API and the sign-in. */
   readonly portal: string;
-  /** formularespv-pf: where a person files declarations, a separate sign-in from the portal's. */
-  readonly formsPortal: string;
   /** ANAF's public status service for filings (StareD112). */
   readonly statusService: string;
   /** The Java runtime DUKIntegrator runs on. */
@@ -135,8 +134,7 @@ export const configFrom = (env: NodeJS.ProcessEnv): AppConfig => {
   return {
     stateDir,
     downloadsDir: envPath(env, "ANAF_SPV_DOWNLOADS_DIR") ?? join(stateDir, "downloads"),
-    portal: (trimmed(env["ANAF_SPV_PORTAL"]) ?? "https://pfinternet.anaf.ro").replace(/\/+$/, ""),
-    formsPortal: (trimmed(env["ANAF_SPV_FORMS_PORTAL"]) ?? "https://formularespv-pf.anaf.ro").replace(/\/+$/, ""),
+    portal: (trimmed(env["ANAF_SPV_PORTAL_URL"]) ?? "https://spv.anaf.ro").replace(/\/+$/, ""),
     statusService: (trimmed(env["ANAF_SPV_STATUS_SERVICE"]) ?? "https://stare.anaf.ro/StareD112").replace(/\/+$/, ""),
     java: trimmed(env["ANAF_SPV_JAVA"]) ?? "java",
     dukDir: envPath(env, "ANAF_SPV_DUK_DIR") ?? join(stateDir, "duk"),

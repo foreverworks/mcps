@@ -44,11 +44,17 @@ export const listMessages = async (deps: Deps, args: Selection & { readonly limi
   };
 };
 
-/** Download `m` from its listing and save it, unless SPV's name for the file says it is another message's. */
-export const download = async (deps: Deps, listed: Listing, m: Message, dir: string) => {
+/** Download `m` from its listing, unless SPV's name for the file says it is another message's. */
+const fetchOf = async (listed: Listing, m: Message): Promise<Downloaded> => {
   const downloaded = await listed.view.download(listed.messages.indexOf(m));
   const fits = servedNameFits(m, downloaded.fileName, listed.messages);
   if (!fits.ok) fail({ kind: "wrong_document", key: m.key, message: `${fits.reason}; not saved` });
+  return downloaded;
+};
+
+/** Download `m` from its listing and save it. */
+export const download = async (deps: Deps, listed: Listing, m: Message, dir: string) => {
+  const downloaded = await fetchOf(listed, m);
   const saved = await deps.files.save(dir, fileNameFor(m, downloaded.fileName), downloaded.bytes);
   return savedView(deps, m, downloaded, saved);
 };
@@ -68,6 +74,11 @@ export const downloadMessage = async (deps: Deps, args: { readonly key: string; 
  * Save every message the ledger has not seen, oldest first, so a run cut
  * short leaves the ledger true. SPV drops a row about two months after it
  * posted it (ten years for payments), so this is what keeps the documents.
+ *
+ * A ledger written before SPV's new portal keys its entries by a hash of
+ * the row, not by SPV's id: a message it does not know by id whose bytes it
+ * already holds is recorded under its id and counted as already saved, so an
+ * upgrade saves nothing twice.
  */
 export const syncMessages = async (deps: Deps, args: Selection & { readonly saveDir: string | undefined; readonly limit: number }) => {
   const dir = saveDirOf(deps, args.saveDir);
@@ -82,22 +93,33 @@ const syncOnce = async (deps: Deps, listed: Listing, args: Selection & { readonl
   const todo = wanted.filter((m) => ledger[m.key] === undefined).sort((a, b) => -newestFirst(a, b));
   const batch = todo.slice(0, args.limit);
   const saved: ReturnType<typeof savedView>[] = [];
+  let known = 0;
+  const bySha = new Map(Object.values(ledger).map((e) => [e.sha256, e] as const));
   // A client that asked hears each document saved; one that cancels stops between documents, each
   // already in the ledger, so the next sync carries on from there.
   reportProgress(0, batch.length, `${batch.length} of ${todo.length} new documents to save`);
   for (const m of batch) {
-    unlessCancelled(`${batch.length - saved.length} documents were not downloaded; sync_messages carries on from there`);
-    const one = await download(deps, listed, m, dir);
-    const entry: SyncedEntry = { path: one.path, sha256: one.sha256, savedAtMs: deps.now() };
-    await deps.ledger.record({ [m.key]: entry });
-    saved.push(one);
-    reportProgress(saved.length, batch.length, `${saved.length} of ${batch.length} documents saved`);
+    unlessCancelled(`${batch.length - saved.length - known} documents were not downloaded; sync_messages carries on from there`);
+    const downloaded = await fetchOf(listed, m);
+    const sha = deps.sha256(downloaded.bytes);
+    const before = bySha.get(sha);
+    if (before !== undefined) {
+      await deps.ledger.record({ [m.key]: { path: before.path, sha256: sha, savedAtMs: before.savedAtMs } });
+      known += 1;
+    } else {
+      const one = savedView(deps, m, downloaded, await deps.files.save(dir, fileNameFor(m, downloaded.fileName), downloaded.bytes));
+      const entry: SyncedEntry = { path: one.path, sha256: one.sha256, savedAtMs: deps.now() };
+      await deps.ledger.record({ [m.key]: entry });
+      bySha.set(sha, entry);
+      saved.push(one);
+    }
+    reportProgress(saved.length + known, batch.length, `${saved.length + known} of ${batch.length} documents saved`);
   }
   return {
     ok: true as const,
     listed: messages.length,
     matched: wanted.length,
-    already_saved: wanted.length - todo.length,
+    already_saved: wanted.length - todo.length + known,
     saved: saved.map((s) => ({ path: s.path, sha256: s.sha256, bytes: s.bytes, already_there: s.already_there, message: s.message })),
     ...(todo.length > batch.length ? { remaining: todo.length - batch.length, next: "call sync_messages again for the rest" } : {}),
   };

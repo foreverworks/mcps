@@ -1,19 +1,34 @@
 /**
- * A fake SPV, behind a fetch function: the F5 sign-in with an e-mailed code,
- * the PrimeFaces message table with its paging request and its downloads, and
- * the request form. It answers the way the real one does (the
- * markup is trimmed to what this server reads), with invented data only.
+ * A fake SPV (spv.anaf.ro), behind a fetch function: its run-time settings,
+ * its Keycloak (authorization with PKCE, tokens that lapse on the test's
+ * clock, refresh tokens that rotate), ANAF's sign-in pages with an e-mailed
+ * code, and the FlowX API the app runs on: the message list, the request and
+ * contact wizards, uploads and filing. It answers in the shapes the real one
+ * does, trimmed to what this server reads, with invented data only.
  */
+import { createHash } from "node:crypto";
 
-export const ORIGIN = "https://pfinternet.anaf.ro";
-export const FORMS_ORIGIN = "https://formularespv-pf.anaf.ro";
+export const PORTAL = "https://spv.anaf.ro";
+export const API = "https://api-spv.anaf.ro";
+export const AUTH = "https://auth.anaf.ro";
+const ISSUER = `${PORTAL}/auth/realms/spv-test`;
+const REDIRECT = `${PORTAL}/spv/`;
+const CLIENT = "spv-web-test";
+const WKS = "wks-test";
+const APP = "app-test";
+const BUILD = "build-test";
+
 export const CNP = "2990101999999";
 export const USERNAME = "ana.popescu";
 export const PASSWORD = "correct horse battery staple";
+export const COMPANY = "12345678";
 
 export type FakeRow = {
+  readonly id: string;
   readonly type: string;
   readonly requestId?: string;
+  readonly cif?: string;
+  /** dd.mm.yyyy, HH:MM, as the list shows it. */
   readonly posted: string;
   readonly archived: string;
   readonly details: string;
@@ -25,398 +40,640 @@ export const pdf = (text: string): Uint8Array => new TextEncoder().encode(`%PDF-
 
 export const ROWS: readonly FakeRow[] = [
   {
+    id: "7000003",
     type: "DECIZIE",
-    posted: "03.03.2026 10:00:00",
-    archived: "04.05.2026 10:00:00",
+    posted: "03.03.2026, 10:00",
+    archived: "04.05.2026, 10:00",
     details: `Decizii de calcul accesorii PF pentru CIF ${CNP}, prelucrata la 02-03-2026`,
     fileName: "SV00000000002.pdf",
     bytes: pdf("decizie accesorii"),
   },
   {
+    id: "7000002",
     type: "RASPUNS SOLICITARE",
     requestId: "190000001",
-    posted: "02.02.2026 09:00:00",
-    archived: "03.04.2026 09:00:00",
+    posted: "02.02.2026, 09:00",
+    archived: "03.04.2026, 09:00",
     details: `Obligatii de plata pentru CNP ${CNP}`,
     fileName: "190000001_Obligatii_de_plata.pdf",
     bytes: pdf("obligatii"),
   },
   {
+    id: "7000001",
     type: "PLATA",
     requestId: "44000001",
-    posted: "15.01.2021 08:00:00",
-    archived: "15.01.2031 08:00:00",
+    posted: "15.01.2021, 08:00",
+    archived: "15.01.2031, 08:00",
     details: `Plati pentru CNP ${CNP}`,
     fileName: "44000001_spv_plati.pdf",
     bytes: pdf("plata"),
   },
 ];
 
+let rowIds = 8_000_000;
+
 /** The answer to a request, as SPV posts it: a RASPUNS SOLICITARE row whose file is named after the request. */
 export const replyRow = (requestId: string, at: string): FakeRow => ({
+  id: String((rowIds += 1)),
   type: "RASPUNS SOLICITARE",
   requestId,
   posted: at,
-  archived: "01.01.2027 00:00:00",
+  archived: "01.01.2027, 00:00",
   details: `Obligatii de plata pentru CNP ${CNP}`,
   fileName: `${requestId}_Obligatii_de_plata.pdf`,
   bytes: pdf(`raspuns ${requestId}`),
 });
 
-const SIGN_IN_FORM = `<!DOCTYPE HTML><html><head><title>pfinternet.anaf.ro</title><script>function masterSubmit(f){return true;}</script></head>
-<body><noscript>Javascript nu este activat.</noscript>
-<form id="auth_form" name="e1" method="post" action="/my.policy" autocomplete="off">
-<table><tr><td>Autentificare username &#351;i parol&#259;</td></tr>
-%MESSAGE%
-<tr><td><input type=text name=username class="credentials_input_text" value="" id="input_1"></td></tr>
-<tr><td><input type=password name=password class="credentials_input_password" value="" id="input_2"></td></tr>
-<tr><td><input type=submit class="credentials_input_submit" value="Autentificare"></td></tr></table>
-<input type=hidden name="vhost" value="standard"></form></body></html>`;
-
-const CODE_FORM = `<!DOCTYPE HTML><html><head><title>pfinternet.anaf.ro</title></head><body>
-<form id="auth_form" name="e1" method="post" action="/my.policy" autocomplete="off">
-<table><tr><td>Va rugam introduceti codul de siguran&#355;&#259; recep&#355;ionat la adresa de e-mail declarat&#259;, de la adresa Autentificare.SpatiuPrivat@anaf.ro.
-Acest cod de siguran&#355;&#259; expir&#259; dup&#259; 300 secunde.</td></tr>
-<tr><td><input type=password name=password class="credentials_input_password" value="" id="input_2"></td></tr>
-<tr><td><input type=submit class="credentials_input_submit" value="Autentificare"></td></tr></table>
-<input type=hidden name="vhost" value="standard"></form></body></html>`;
-
-const signInPage = (message?: string) => SIGN_IN_FORM.replace("%MESSAGE%", message ? `<tr><td class="logon_error">${message}</td></tr>` : "");
-
-const LINK_ID = "j_id2059540600_7ac21901";
-
-const rowHtml = (r: FakeRow, i: number) =>
-  `<tr data-ri="${i}" class="ui-widget-content" role="row"><td role="gridcell"><span style="color:black;">${CNP}</span></td>` +
-  `<td role="gridcell"><span style="color:black;">${r.type}</span></td>` +
-  `<td role="gridcell"><span style="color:black;">${r.requestId ?? ""}</span></td>` +
-  `<td role="gridcell"><span style="color:black;">${r.posted}</span></td>` +
-  `<td role="gridcell"><a href="#" onclick="return myfaces.oam.submitForm('form','form:MesajeTable:${i}:${LINK_ID}');" class="btn btn-info">PDF</a></td>` +
-  `<td role="gridcell" style=" table-layout: fixed;"><span style="color:black;">${r.details}</span></td>` +
-  `<td role="gridcell"><span style="color:black;">${r.archived}</span></td></tr>`;
-
-const messagesPage = (rows: readonly FakeRow[], viewState: string) => `<!DOCTYPE html><html><head><title>Mesaje SNM</title>
-<script type="text/javascript" src="/SNMD/javax.faces.resource/oamSubmit.js.xhtml?ln=org.apache.myfaces"></script></head><body>
-<form id="form" name="form" method="post" action="/SNMD/index.xhtml" enctype="multipart/form-data">
-<table><thead><tr><th>CIF</th><th>Tip Document<select id="form:MesajeTable:tipDocument:filter" name="form:MesajeTable:tipDocument:filter"><option value="">--TOATE--</option><option value="DECIZIE">DECIZIE</option></select></th></tr></thead>
-<tbody id="form:MesajeTable_data">${rows.slice(0, 20).map(rowHtml).join("")}</tbody></table>
-<script id="form:MesajeTable_s" type="text/javascript">$(function(){PrimeFaces.cw('DataTable','myW',{id:'form:MesajeTable',paginator:{id:['form:MesajeTable_paginator_top'],rows:20,rowCount:${rows.length},page:0},filter:true});});</script>
-<input type="hidden" name="form_SUBMIT" value="1" /><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="${viewState}" /></form></body></html>`;
-
-const partial = (rows: readonly FakeRow[], first: number, count: number, viewState: string) =>
-  `<?xml version="1.0" encoding="utf-8"?><partial-response><changes><update id="form:MesajeTable"><![CDATA[${rows
-    .slice(first, first + count)
-    .map((r, i) => rowHtml(r, first + i))
-    .join("")}]]></update><update id="javax.faces.ViewState"><![CDATA[${viewState}]]></update></changes></partial-response>`;
-
-export const PERSON_TYPES = ["C168", "Duplicat Recipisa", "Duplicat declaratie unica", "Istoric declaratii PF", "Obligatii de plata", "Interogari Banci", "Notificare", "Situatie Sintetica"];
-
-const requestPage = (viewState: string, message?: string) => `<!DOCTYPE html><html><head><title>Adaugare solicitare</title><script src="verificare5.js"></script></head><body>
-<input type="hidden" id="PF" name="PF" value="${PERSON_TYPES.join(";")}" />
-<form id="form1" name="form1" method="post" action="/SNMD/solicitari.xhtml" enctype="application/x-www-form-urlencoded">
-<div>Adauga solicitare:</div>${message === undefined ? "" : `<div class="mesaj">${message}</div>`}
-<select id="form1:cui" name="form1:cui" size="1"><option value="${CNP}">${CNP}</option></select>
-<select id="form1:TipDocument" name="form1:TipDocument" size="1">${PERSON_TYPES.map((t) => `<option value="${t}">${t}</option>`).join("")}<option value="Bilant anual">Bilant anual</option></select>
-<input id="form1:pui" name="form1:pui" type="text" value="" />
-<select id="form1:LunaRaportare" name="form1:LunaRaportare" size="1"><option value=""></option><option value="12">12</option></select>
-<input id="form1:AnRaportare" name="form1:AnRaportare" type="text" value="" />
-<input id="form1:nrInreg" name="form1:nrInreg" type="text" value="" />
-<input id="form1:j_id1809650055_6bdd1248" name="form1:j_id1809650055_6bdd1248" type="submit" value="Trimite" class="buttonm" />
-<input type="hidden" name="form1_SUBMIT" value="1" /><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="${viewState}" /></form></body></html>`;
-
-export const COMPANY = "12345678";
+export const PERSON_TYPES = ["C168", "Duplicat Recipisa", "Duplicat declaratie unica", "Istoric declaratii PF", "Obligatii de plata", "Interogari Banci", "Notificare", "Situatie Sintetica", "Neconcordante D394"];
+const COMPANY_TYPES = ["Bilant anual", "Fisa Rol Completa", "Obligatii de plata", "D394"];
 
 const CATEGORIES = [
-  ["0", "-----Alegeți categoria din listă-----"],
-  ["3", "Asistență și îndrumare de specialitate în domeniul fiscal"],
-  ["6", "Solicitare înscriere în audiență"],
-  ["1", "Cereri,sesizări sau propuneri (petiții reglementate de OG nr.27/2002)"],
-  ["2", "Informații generale de interes public (conform Legii 544/2001)"],
-  ["5", "Asistență tehnică servicii informatice"],
-] as const;
+  { code: "3", content: "Asistență și îndrumare de specialitate în domeniul fiscal", order: 1 },
+  { code: "6", content: "Solicitare înscriere în audiență", order: 2 },
+  { code: "1", content: "Cereri,sesizări sau propuneri (petiții reglementate de OG nr.27/2002)", order: 3, child: "subcatPetitii" },
+  { code: "2", content: "Informații generale de interes public (conform Legii 544/2001)", order: 4, child: "subcatInfo" },
+  { code: "5", content: "Asistență tehnică servicii informatice", order: 5, child: "subcatTehnic" },
+];
 
-const SUBCATEGORIES = [
-  ["0", "---Alegeți subcategoria din listă---"],
-  ["1", "Cazuri de evaziune fiscală"],
-  ["30", "Cereri"],
-  ["4", "Altele"],
-  ["0", "---Alegeți subcategoria din listă---"],
-  ["5", "Acte normative, reglementări"],
-  ["9", "Altele"],
-  ["0", "---Alegeți subcategoria din listă---"],
-  ["51", "Spațiul privat virtual"],
-  ["58", "Alt domeniu"],
-] as const;
+const SUBCATEGORIES: Readonly<Record<string, readonly { readonly code: string; readonly content: string }[]>> = {
+  subcatPetitii: [
+    { code: "1", content: "Cazuri de evaziune fiscală" },
+    { code: "30", content: "Cereri" },
+    { code: "4", content: "Altele" },
+  ],
+  subcatInfo: [
+    { code: "5", content: "Acte normative, reglementări" },
+    { code: "9", content: "Altele" },
+  ],
+  subcatTehnic: [
+    { code: "51", content: "Spațiul privat virtual" },
+    { code: "58", content: "Alt domeniu" },
+  ],
+};
 
-const optionsHtml = (list: readonly (readonly [string, string])[], selected?: string) =>
-  list.map(([v, l]) => `<option value="${v}"${v === selected ? " selected" : ""}>${l}</option>`).join("");
-
-/**
- * The contact form as SPV serves it (its field inventory, the markup's empty
- * identity select and its script); GetCuiuri lists the company first, so the
- * page preselects it.
- */
-const contactPage = () => `<!DOCTYPE html><html><head><title>Formular de contact</title><script src="js/jquery-1.11.1.min.js"></script><script src="/asistspv/js/main.js"></script>
-<script type="text/javascript"> $(document).ready(function(){ $.ajaxSetup({ cache: false }); $.ajax({ async: false, url:'GetCuiuri', type:'GET', dataType: 'json',
- success: function(data) { var jsonData = $.parseJSON(JSON.stringify(data)); var $select = $('#standard'); $(jsonData).each(function (index, o) {
- var $option = $("<option/>").attr("value", o.cuicnp).text(o.cuicnp + ' -- ' + o.denumire); $select.append($option); }); }, error: function(e) { } }); });</script></head><body>
-<form name="asistForm" method="post" action="/asistspv/asistspatiuprivat.do" enctype="multipart/form-data">
-<h3>FORMULAR DE CONTACT</h3><p>(câmpurile marcate cu steluţă sunt obligatorii)</p>
-<p>Vă rugăm să alegeţi Codul fiscal/CNP-ul din listă: *</p>
-<select name="cif_ales" id="standard"></select>
-<p>Alegeți categoria solicitării:*</p><select name="categSolicit" id="categSolicit">${optionsHtml(CATEGORIES, "0")}</select>
-<select name="subcategSolicit" id="subcategSolicit">${optionsHtml(SUBCATEGORIES, "0")}</select>
-<p>Întrebare: *</p><textarea name="textintrebare" id="textarea" rows="10" cols="80" maxlength="1500"></textarea>
-<p>Puteţi introduce maximum: 1500 caractere.</p>
-<p>Dacă doriți să atașați un fișier:</p><input type="file" name="docum" id="docum">
-<p>Fişierul trebuie să aibă extensia .pdf, .tiff, .rtf, .zip, .jpeg, .jpg, .gif sau .png, să nu depăşească 10 MB şi să nu conţină diacritice în denumire.</p>
-<input type="hidden" name="org.apache.struts.taglib.html.TOKEN" value="tok-1">
-<button type="submit" name="submit" id="submit" value="submit">Trimite</button></form></body></html>`;
-
-const contactAnswer = (cif: string, number: string, text: string) => `<!DOCTYPE html><html><body><a href="/asistspv/">Înapoi</a>
-<p>Cererea/Sesizarea dvs. cu următoarele date:</p><table><tr><td>CNP/CUI:</td><td>${cif}</td></tr><tr><td>Nume:</td><td>POPESCU ANA</td></tr>
-<tr><td>Număr de înregistrare:</td><td>${number}</td></tr><tr><td>Data de înregistrare:</td><td>12.10.2026</td></tr>
-<tr><td>Text întrebare:</td><td>${text.replace(/\n/g, "<br>")}</td></tr></table><p>a fost trimisă cu succes!</p></body></html>`;
-
-/** formularespv-pf's D212 page (the field inventory), its instruction text included. */
-const uploadPage = (viewState: string, said?: string) => `<!DOCTYPE html><html><head><title>Depunere formulare</title></head><body>
-<a href="https://formularespv-pf.anaf.ro/exit">Deconectare</a>
-<p>Prin intermediul acestei pagini puteţi trimite formulare, doar în nume propriu.</p>
-<p>Dacă depunerea se face cu succes, pe ecran se va afişa textul: "Fişierul transmis de dumneavoastră a fost preluat şi a primit indexul de depunere XXXXXXX."</p>
-${said === undefined ? "" : `<p style="color:red">${said}</p>`}
-<form id="form2" name="form2" method="post" action="/SNMD/d212/d212.xhtml" enctype="multipart/form-data">
-<input id="form2:j_id217840501_cfbfb00" name="form2:j_id217840501_cfbfb00" type="file" />
-<input id="form2:j_id217840501_cfbfbf7" name="form2:j_id217840501_cfbfbf7" type="submit" value="Transmitere formular" />
-<input type="hidden" name="form2_SUBMIT" value="1" /><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="${viewState}" /></form>
-<a href="https://formularespv-pf.anaf.ro/declaratii/duf">Declaratia unica - 2026</a></body></html>`;
+const MONTHS = Array.from({ length: 12 }, (_, i) => ({ code: String(i + 1).padStart(2, "0"), content: `Luna ${i + 1}`, order: i + 1 }));
 
 /** What the fake's contact form received. */
 export type ContactPost = {
-  readonly fields: Readonly<Record<string, string>>;
+  readonly cif: string;
+  readonly category: string;
+  readonly subcategory: string | undefined;
+  readonly text: string;
   readonly file: { readonly name: string; readonly type: string; readonly bytes: Uint8Array } | undefined;
-};
-
-type Body = URLSearchParams | FormData | undefined;
-
-const field = (body: Body, name: string): string | undefined => {
-  if (body === undefined) return undefined;
-  const v = body.get(name);
-  return typeof v === "string" ? v : undefined;
 };
 
 export type FakeSpvOptions = {
   /** Called with each code SPV "e-mails". */
   readonly mail: (code: string) => void;
+  /** The clock tokens lapse by; the test's own. */
+  readonly now?: () => number;
   readonly rows?: FakeRow[];
   /** A request type SPV refuses, and in which words. */
   readonly refuse?: { readonly type: string; readonly message: string };
 };
 
+type Json = Record<string, unknown>;
+
+const json = (value: unknown, status = 200, headers: Record<string, string> = {}): Response => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
+const html = (body: string, headers: Record<string, string> = {}): Response => new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8", ...headers } });
+const redirect = (location: string, cookies: readonly string[] = []): Response => {
+  const headers = new Headers({ location });
+  for (const c of cookies) headers.append("set-cookie", c);
+  return new Response(null, { status: 302, headers });
+};
+const sse = (events: readonly { readonly event: string; readonly data: unknown }[]): Response =>
+  new Response(events.map((e) => `event: ${e.event}\ndata: ${typeof e.data === "string" ? e.data : JSON.stringify(e.data)}\n\n`).join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
+
+const action = (name: string, uuid: string, extra: Json = {}): Json => ({ name, actionName: name, type: "ACTION", uiActionFlowxUuid: uuid, keys: [], customBody: {}, context: "main", params: {}, ...extra });
+const wf = (name: string, uuid: string, rdi: string): Json => ({ name, type: "START_WORKFLOW", uiActionFlowxUuid: uuid, keys: null, customBody: {}, params: { workflow: { resDefId: rdi, startParams: "" } } });
+
+const comp = (componentIdentifier: string, key: string, label = ""): Json => ({ componentIdentifier, key, displayOptions: { flowxProps: { label } } });
+
+const passwordPage = (action: string, message?: string) => `<!DOCTYPE html><html><head><title>Autentificare</title></head><body>
+${message === undefined ? "" : `<div class="error-message">${message}</div>`}
+<form method="post" action="${action}"><input type="hidden" name="operation" value="verify">
+<label>Utilizator</label><input type="text" name="username" value=""><label>Parola</label><input type="password" name="password" value="">
+<input type="submit" value="Autentificare"></form></body></html>`;
+
+const codePage = (action: string, message?: string) => `<!DOCTYPE html><html><head><title>Cod de siguranta</title></head><body>
+${message === undefined ? "" : `<div class="error-message">${message}</div>`}
+<p>Introduceti codul de siguranta primit pe e-mail. Codul expira dupa 300 secunde.</p>
+<form method="post" action="${action}"><input type="hidden" name="operation" value="verify"><input type="hidden" name="otp.user.otp-hint" value="hint-1">
+<input type="text" name="otp.user.otp" value=""><input type="submit" value="Trimite"></form>
+<form method="post" action="${action}"><input type="hidden" name="operation" value="generate"><input type="submit" value="Retrimite codul"></form></body></html>`;
+
+type Proc = { kind: "request" | "contact"; node: string; token: number; events: { event: string; data: unknown }[]; data: Json; flow: string };
+
 /**
- * The fake. `state` is what a test inspects: how many passwords and codes
- * were posted, the sessions alive, the requests registered, the downloads.
+ * The fake. `state` is what a test inspects and sets: how many passwords and
+ * codes were posted, the requests registered, the downloads, the contact
+ * messages and filings received.
  */
-export const makeFakeSpv = (options: FakeSpvOptions) => {
+export const makeFakeSpv = (given: FakeSpvOptions) => {
+  const options = { now: Date.now, ...given };
   const rows = options.rows ?? [...ROWS];
   let counter = 0;
   const next = (prefix: string) => `${prefix}${++counter}`;
-  /** An F5 session; `rendered` is the list the session's message page last rendered, which a download's row index points into, as SPV's session-scoped table does. */
-  type F5 = { stage: "password" | "code" | "in"; code?: string; rendered?: readonly FakeRow[] };
-  const f5 = new Map<string, F5>();
+  const authorizations = new Map<string, { state: string; challenge: string; stage: "password" | "code" | "done"; code?: string; user?: string }>();
+  const codes = new Map<string, { challenge: string; user: string; used: boolean }>();
+  /** A sign-in's tokens: alive until SPV ends it. */
+  type Grant = { alive: boolean; access: string; accessUntil: number; refresh: string; refreshUntil: number };
+  const grants: Grant[] = [];
+  const workflows = new Map<string, { event: string; data: unknown }>();
+  const uploads = new Map<string, { event: string; data: unknown }>();
+  const temps = new Map<string, { name: string; type: string; bytes: Uint8Array }>();
+  const flowPages = new Map<string, number>();
+  const procs = new Map<string, Proc>();
+  const documents = new Map<string, FakeRow>();
   const state = {
     passwordPosts: 0,
     codePosts: 0,
+    /** Refreshes SPV honoured. */
+    refreshes: 0,
+    /** Refresh tokens used after they were replaced (a refresh that lost a race). */
+    staleRefreshes: 0,
     downloads: [] as string[],
-    requests: [] as Record<string, string>[],
+    /** The step 2 body of each registered request. */
+    requests: [] as Json[],
+    refusals: 0,
     replies: 0,
     /** The codes SPV sent, newest last. */
     codes: [] as string[],
-    /** GETs of the message list: listings and keepalive probes. */
+    /** Message list reads (a page each): listings and keepalive probes. */
     pageLoads: 0,
+    messageOpens: 0,
+    /** How many rows a page of the list shows. */
+    pageSize: 10,
+    /** Set by a test: documents are served as Document Plugin URLs (with the bearer) instead of data: URLs. */
+    pluginDownloads: false,
     /** Set by a test: the session ends just before the next download. */
     expireBeforeDownload: false,
     /** Set by a test: rows SPV posts right after it serves the next listing, ahead of the others. */
     arriving: [] as FakeRow[],
-    /** Set by a test: how long SPV takes to answer each request, so calls made together overlap. */
+    /** Set by a test: how long SPV takes to answer each call, so calls made together overlap. */
     latencyMs: 0,
-    /** Requests SPV refused. */
-    refusals: 0,
     /** What the contact form received, in order. */
     contacts: [] as ContactPost[],
-    /** Set by a test: the contact form answers a post with itself, without a word. */
+    /** Set by a test: the contact form answers the send without a registration number. */
     contactSilently: false,
-    /** What formularespv-pf received: the file posted and the fields beside it. */
-    uploads: [] as { readonly fields: Readonly<Record<string, string>>; readonly file: { readonly name: string; readonly bytes: Uint8Array } }[],
-    /** Set by a test: formularespv-pf refuses the next upload in these words. */
+    /** Set by a test: the contact form refuses the send with this message. */
+    contactRefusal: undefined as string | undefined,
+    /** The PDFs filed. */
+    uploads: [] as { file: { name: string; bytes: Uint8Array } }[],
+    /** Set by a test: the next filing is refused in these words. */
     uploadRefusal: undefined as string | undefined,
+    /** Set by a test: SPV reads no declaration in the next PDF. */
+    unreadablePdf: false,
+    /** Set by a test: no host answers (a refused connection). */
+    down: false,
   };
 
-  const redirect = (location: string, cookies: string[] = []) => {
-    const headers = new Headers({ location });
-    for (const c of cookies) headers.append("set-cookie", c);
-    return new Response(null, { status: 302, headers });
+  const pageRows = (page: number) => rows.slice((page - 1) * state.pageSize, page * state.pageSize);
+  const pageCount = () => Math.max(1, Math.ceil(rows.length / state.pageSize));
+  const rowJson = (r: FakeRow): Json => ({
+    id: r.id,
+    idSolicitare: r.requestId ?? "",
+    cif: r.cif ?? CNP,
+    tipDocument: r.type,
+    tipDocumentId: 1,
+    dataPrimirii: r.posted,
+    termenSPV: r.archived,
+    detalii: r.details,
+    read: false,
+    uploadedFile: null,
+  });
+  const listAnswer = (page: number): Json => ({
+    listaMesaje: pageRows(page).map(rowJson),
+    pageNumber: String(page),
+    isFirstPage: page === 1,
+    isLastPage: page >= pageCount(),
+    pages: Array.from({ length: pageCount() }, (_, i) => ({ number: i + 1, selected: i + 1 === page })),
+    validareDate: {},
+    filtersData: null,
+  });
+
+  const grantFor = (bearer: string | null): Grant | undefined => {
+    const token = bearer?.replace(/^Bearer /, "");
+    return grants.find((g) => g.alive && g.access === token && g.accessUntil > options.now());
   };
-  const html = (body: string, cookies: string[] = []) => {
-    const headers = new Headers({ "content-type": "text/html; charset=utf-8" });
-    for (const c of cookies) headers.append("set-cookie", c);
-    return new Response(body, { status: 200, headers });
+  const issue = (): Json => {
+    const g: Grant = { alive: true, access: next("at-"), accessUntil: options.now() + 300_000, refresh: next("rt-"), refreshUntil: options.now() + 900_000 };
+    grants.push(g);
+    return { access_token: g.access, expires_in: 300, refresh_token: g.refresh, refresh_expires_in: 900, id_token: "id-token", token_type: "Bearer" };
   };
 
-  const cookiesOf = (header: string | null): Map<string, string> =>
-    new Map(
-      (header ?? "")
-        .split(";")
-        .map((p) => p.trim())
-        .filter((p) => p.includes("="))
-        .map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)] as [string, string]),
-    );
+  const progress = (p: Proc, uuid: string): void => {
+    p.events.push({ event: "processMetadata", data: { progressUpdateDTO: { processInstanceUuid: uuid, tokenUuid: `tok-${p.token}`, currentNodeId: p.node, currentContext: "main" } } });
+  };
+  const moveTo = (p: Proc, uuid: string, node: string, data: Json = {}): void => {
+    p.token += 1;
+    p.node = node;
+    Object.assign(p.data, data);
+    p.events.push({ event: "data", data: { metadata: { targetProcessUuid: uuid }, data } });
+    progress(p, uuid);
+  };
+  const refuse = (p: Proc, uuid: string, message: string): void => {
+    p.events.push({ event: "data", data: { metadata: { targetProcessUuid: uuid }, data: { validareDate: { mesaj: message } } } });
+  };
+
+  const DETAIL_KEYS = ["tipDocument", "anRaportare", "lunaRaportare", "lunaInceput", "lunaSfarsit", "nrInregistrare", "cuiSediuSecundar"].map((k) => `solicitare.detaliiSolicitare.${k}`);
+
+  /** The node's form as the details call answers it. */
+  const nodeView = (p: Proc): Json => {
+    const views: Record<string, { actions: Json[]; template: Json[] }> = {
+      r1: {
+        actions: [action("save", "ua-r1-save", { keys: ["solicitare.contribuabil.cnp", "solicitare.contribuabil.cif"] }), action("saveData", "ua-r1-next", { keys: [""], customBody: null })],
+        template: [comp("INPUT", "solicitare.contribuabil.cnp", "@@CNP"), comp("BUTTON", "", "@@Continue")],
+      },
+      r2: {
+        actions: [action("saveData", "ua-r2-next", { keys: [...DETAIL_KEYS, "actiune"], customBody: { actiune: "continua" } }), action("saveData", "ua-r2-back", { keys: ["actiune"], customBody: { actiune: "inapoi" } })],
+        template: [comp("SELECT", "solicitare.detaliiSolicitare.tipDocument", "@@Tip"), comp("INPUT", "solicitare.detaliiSolicitare.anRaportare", "@@An")],
+      },
+      r3: {
+        actions: [action("saveData", "ua-r3-send", { keys: ["actiune"], customBody: { actiune: "continua" } }), action("saveData", "ua-r3-back", { keys: ["actiune"], customBody: { actiune: "inapoi" } })],
+        template: [comp("BUTTON", "", "@@Back"), comp("BUTTON", "", "@@Trimite_Cererea")],
+      },
+      r4: { actions: [], template: [comp("TEXT", "", "@@Solicitari_Confirmare_Titlu")] },
+      c1: {
+        actions: [action("save", "ua-c1-save", { keys: ["cif", "cnp"] }), action("saveData", "ua-c1-next", { keys: ["cnp", "actiune"], customBody: { actiune: "inainte" } })],
+        template: [comp("INPUT", "cnp", "@@CNP")],
+      },
+      c2: {
+        actions: [action("saveData", "ua-c2-next", { keys: ["actiune", "ASIST_PUBLIC.CODCATEG", "ASIST_PUBLIC.CODSUBCATEG"], customBody: { actiune: "inainte" } })],
+        template: [comp("SELECT", "ASIST_PUBLIC.CODCATEG", "@@Categorie"), comp("SELECT", "ASIST_PUBLIC.CODSUBCATEG", "@@Subcategorie")],
+      },
+      c3: {
+        actions: [
+          action("uploadFile", "ua-c3-upload", { type: "UPLOAD", keys: null }),
+          action("removeFile", "ua-c3-remove"),
+          action("saveData", "ua-c3-next", { keys: ["actiune", "ASIST_PUBLIC.solicitare.intrebare"], customBody: { actiune: "inainte" } }),
+        ],
+        template: [comp("TEXTAREA", "ASIST_PUBLIC.solicitare.intrebare", "@@Intrebare"), comp("FILE_UPLOAD", "uploadedFile", "@@Fisier")],
+      },
+      c4: {
+        actions: [action("saveData", "ua-c4-send", { keys: ["actiune"], customBody: { actiune: "inainte" } }), action("saveData", "ua-c4-back", { keys: ["actiune"], customBody: { actiune: "inapoi" } })],
+        template: [comp("BUTTON", "", "@@Inapoi"), comp("BUTTON", "", "@@COMUNE_Trimite")],
+      },
+      c5: { actions: [], template: [comp("TEXT", "", "@@Confirmare")] },
+    };
+    const v = views[p.node] ?? { actions: [], template: [] };
+    return { actions: v.actions, data: p.data, templateConfig: [{ componentIdentifier: "PAGE", templateConfig: v.template }], mappings: {}, navigationTree: [] };
+  };
+
+  const deep = (o: unknown, path: string): unknown => path.split(".").reduce<unknown>((x, k) => (typeof x === "object" && x !== null ? (x as Json)[k] : undefined), o);
+
+  /** Run a node's action, as the process does. */
+  const execute = (p: Proc, uuid: string, ua: string, body: Json): void => {
+    const data = p.data;
+    switch (ua) {
+      case "ua-r1-next":
+        moveTo(p, uuid, "r2", { solicitare: { contribuabil: deep(body, "solicitare.contribuabil") } });
+        return;
+      case "ua-r2-next": {
+        const type = String(deep(body, "solicitare.detaliiSolicitare.tipDocument") ?? "");
+        if (options.refuse?.type === type) {
+          state.refusals += 1;
+          refuse(p, uuid, options.refuse.message);
+          return;
+        }
+        data["pending"] = body;
+        moveTo(p, uuid, "r3", { rezumat: { tipDocument: type } });
+        return;
+      }
+      case "ua-r3-send": {
+        const id = String(192000000 + state.requests.length + 1);
+        state.requests.push({ ...(data["pending"] as Json), contribuabil: deep(data, "solicitare.contribuabil") });
+        moveTo(p, uuid, "r4", { solicitare: { idSolicitare: id, stare: "inregistrata" } });
+        return;
+      }
+      case "ua-c1-save":
+        data["cif"] = body["cif"];
+        return;
+      case "ua-c1-next":
+        moveTo(p, uuid, "c2", { ASIST_PUBLIC: { CODCATEG: "" }, validareDate: {}, linkuri: {}, categoriiCuSubcategorii: ["1", "2", "5", "7"] });
+        return;
+      case "ua-c2-next":
+        data["chosen"] = body["ASIST_PUBLIC"];
+        moveTo(p, uuid, "c3", { uploadedFile: {} });
+        return;
+      case "ua-c3-upload": {
+        const temp = temps.get(String(body["uploadFileTempFileId"] ?? ""));
+        if (temp !== undefined) data["uploadedFile"] = { originalFileName: temp.name, mimeType: temp.type, filePath: `fs/${temp.name}`, error: null };
+        data["attached"] = temp;
+        return;
+      }
+      case "ua-c3-next": {
+        const intrebare = String(deep(body, "ASIST_PUBLIC.solicitare.intrebare") ?? "");
+        if (intrebare.trim() === "") {
+          refuse(p, uuid, "Intrebarea este obligatorie");
+          return;
+        }
+        const chosen = data["chosen"] as Json;
+        moveTo(p, uuid, "c4", { numeComplet: "POPESCU ANA", ASIST_PUBLIC: { CODCATEG: chosen["CODCATEG"], solicitare: { intrebare } } });
+        return;
+      }
+      case "ua-c4-send": {
+        const chosen = data["chosen"] as Json;
+        const attached = data["attached"] as { name: string; type: string; bytes: Uint8Array } | undefined;
+        state.contacts.push({
+          cif: String((data["cif"] as string | undefined) || data["cnp"]),
+          category: String(chosen["CODCATEG"]),
+          subcategory: chosen["CODSUBCATEG"] === undefined ? undefined : String(chosen["CODSUBCATEG"]),
+          text: String(deep(data, "ASIST_PUBLIC.solicitare.intrebare")),
+          file: attached,
+        });
+        if (state.contactRefusal !== undefined) {
+          refuse(p, uuid, state.contactRefusal);
+          return;
+        }
+        moveTo(p, uuid, "c5", state.contactSilently ? { trimis: true } : { confirmare: { numarInregistrare: String(50000000000 + state.contacts.length), dataInregistrare: "12.10.2026" } });
+        return;
+      }
+      default:
+        return;
+    }
+  };
+
+  /** A workflow's answer, computed when it starts. */
+  const runWorkflow = (rdi: string, session: string, body: Json): { event: string; data: unknown } => {
+    const ok = (data: unknown) => ({ event: "workflowSuccess", data: { data, outputDelivery: "ok" } });
+    switch (rdi) {
+      case "rdi-list": {
+        state.pageLoads += 1;
+        const page = body["actionType"] === "load" ? 1 : Number(body["pageNumber"]) + 1;
+        flowPages.set(session, page);
+        const answer = listAnswer(page);
+        rows.unshift(...state.arriving.splice(0));
+        return ok(answer);
+      }
+      case "rdi-dl": {
+        const page = flowPages.get(session) ?? 1;
+        const asked = body["downloadMessage"] as Json;
+        const listed = pageRows(page).map((r) => {
+          if (r.id !== asked["id"]) return rowJson(r);
+          state.downloads.push(r.fileName);
+          if (!state.pluginDownloads) return { ...rowJson(r), numeFisier: r.fileName, dataDescarcare: "12.10.2026", downloadBaseURL: `data:application/pdf;base64,${Buffer.from(r.bytes).toString("base64")}` };
+          const doc = next("doc-");
+          documents.set(doc, r);
+          return { ...rowJson(r), numeFisier: "document.pdf", dataDescarcare: "12.10.2026", downloadBaseURL: `${API}/document/files/${doc}` };
+        });
+        return ok({ ...listAnswer(page), listaMesaje: listed });
+      }
+      case "rdi-init":
+        return ok({ acceptFisier: ".pdf", cui: CNP, limitaFisierMb: 25, linkuri: {} });
+      case "rdi-meta": {
+        const unreadable = state.unreadablePdf;
+        state.unreadablePdf = false;
+        return ok(unreadable ? { fileConfig: { disabled: true, buttonLabel: "x" }, metadate: { hZipLength: 0, hXmlLength: 0, name: "" } } : { fileConfig: { disabled: false, buttonLabel: "Depune" }, metadate: { hZipLength: 1200, hXmlLength: 3400, name: "d212.xml" } });
+      }
+      case "rdi-drop":
+        return ok({});
+      case "rdi-file": {
+        const path = String(body["filePath"] ?? "");
+        const file = temps.get(path.replace(/^fs\//, ""));
+        state.uploads.push({ file: { name: file?.name ?? "", bytes: file?.bytes ?? new Uint8Array() } });
+        if (state.uploadRefusal !== undefined) {
+          const said = state.uploadRefusal;
+          state.uploadRefusal = undefined;
+          return ok({ validareDate: { mesaj: said } });
+        }
+        const index = String(16000000 + state.uploads.length);
+        const registration = String(1200000000 + state.uploads.length);
+        // SPV posts the declaration and its receipt within seconds.
+        rows.unshift(
+          { id: next("90"), type: "RECIPISA", posted: "12.10.2026, 23:00", archived: "12.12.2026, 23:00", details: `recipisa pentru CIF ${CNP}, tip D212, numar_inregistrare INTERNT-${registration}-2026/12-10-2026, perioada raportare 12.2025`, fileName: `${registration}.pdf`, bytes: pdf(`recipisa ${registration}`) },
+          { id: next("91"), type: "DECLARATIE", posted: "12.10.2026, 23:00", archived: "12.12.2026, 23:00", details: `depunere declaratie unica pentru CIF ${CNP} pentru anul 2025 si luna 12`, fileName: `${index}_depunere.pdf`, bytes: pdf(`declaratie ${index}`) },
+        );
+        return ok({ numarDepunere: index });
+      }
+      default:
+        return { event: "workflowError", data: { message: `no workflow ${rdi}` } };
+    }
+  };
+
+  const FLOWS: Record<string, () => Json> = {
+    MESAGERIE: () => ({ actions: [wf("[MESAGERIE]initConstanteInfoDoc", "ua-m0", "rdi-m0"), wf("toateMesajele", "ua-list", "rdi-list"), wf("descarcaMesaj_workflow", "ua-dl", "rdi-dl")], templateConfig: [] }),
+    SOLICITARI_INFORMATII: () => ({ actions: [], templateConfig: [{ componentIdentifier: "PROCESS_RENDERER", displayOptions: { flowxProps: { process: { resDefId: "rdi-req" } } } }] }),
+    SPV_FORMULAR_CONTACT: () => ({ actions: [{ name: "Formular_Contact_SPV", type: "START_PROCESS", uiActionFlowxUuid: "ua-contact", params: { process: { resDefId: "rdi-contact", startParams: "" } } }], templateConfig: [] }),
+    DEPUNERE_DECLARATII_PF: () => ({
+      actions: [
+        wf("[DEPUNERE_DECLARATII_PF] initConstante", "ua-d0", "rdi-init"),
+        wf("[PF_DD] nrDepunere", "ua-d1", "rdi-file"),
+        wf("[PF_DD] stergeFisier", "ua-d2", "rdi-drop"),
+        { name: "uploadFile", type: "UPLOAD", uiActionFlowxUuid: "ua-d3", params: { responseKey: "file" } },
+        wf("getMetadata", "ua-d4", "rdi-meta"),
+      ],
+      templateConfig: [],
+    }),
+  };
+
+  const signInHandler = async (url: URL, method: string, body: URLSearchParams | undefined): Promise<Response> => {
+    if (url.pathname === "/spv/env-config.js") {
+      return new Response(
+        `window._env_ = {\n  "BASE_API_URL": "${API}",\n  "PROCESS_API_PATH": "/onboarding",\n  "WORKSPACE_ID": "${WKS}",\n  "APP_ID": "${APP}",\n  "KEYCLOAK_ISSUER": "${ISSUER}",\n  "KEYCLOAK_CLIENT_ID": "${CLIENT}",\n  "KEYCLOAK_REDIRECT_URI": "${REDIRECT}",\n  "KEYCLOAK_SCOPES": "openid profile email offline_access",\n  "IDLE_TIMEOUT_MINUTES": "15"\n};\n`,
+        { status: 200, headers: { "content-type": "application/javascript" } },
+      );
+    }
+    if (url.pathname === `${new URL(ISSUER).pathname}/protocol/openid-connect/auth`) {
+      const q = url.searchParams;
+      if (q.get("kc_idp_hint") !== "oidc" || q.get("code_challenge_method") !== "S256" || q.get("client_id") !== CLIENT || q.get("redirect_uri") !== REDIRECT) return new Response("bad authorization", { status: 400 });
+      const id = next("as-");
+      authorizations.set(id, { state: q.get("state") ?? "", challenge: q.get("code_challenge") ?? "", stage: "password" });
+      return redirect(`${AUTH}/uid/sps/authsvc/policy/userpassotp?StateId=${id}`, [`KC_RESTART=${id}; Path=${new URL(ISSUER).pathname}/; HttpOnly`]);
+    }
+    if (url.pathname === `${new URL(ISSUER).pathname}/broker/oidc/endpoint`) {
+      const a = authorizations.get(url.searchParams.get("StateId") ?? "");
+      if (a === undefined || a.stage !== "done" || a.user === undefined) return new Response("expired", { status: 400 });
+      const code = next("code-");
+      codes.set(code, { challenge: a.challenge, user: a.user, used: false });
+      return redirect(`${REDIRECT}?state=${encodeURIComponent(a.state)}&session_state=x&code=${code}`);
+    }
+    if (url.pathname === `${new URL(ISSUER).pathname}/protocol/openid-connect/token` && method === "POST") {
+      const grant = body?.get("grant_type");
+      if (body?.get("client_id") !== CLIENT) return json({ error: "invalid_client" }, 401);
+      if (grant === "authorization_code") {
+        const c = codes.get(body?.get("code") ?? "");
+        const verifier = body?.get("code_verifier") ?? "";
+        if (c === undefined || c.used || createHash("sha256").update(verifier).digest("base64url") !== c.challenge || body?.get("redirect_uri") !== REDIRECT) return json({ error: "invalid_grant", error_description: "Code not valid" }, 400);
+        c.used = true;
+        return json(issue());
+      }
+      if (grant === "refresh_token") {
+        const token = body?.get("refresh_token") ?? "";
+        const g = grants.find((x) => x.refresh === token);
+        if (g === undefined) {
+          if (grants.some((x) => x.refresh !== token)) state.staleRefreshes += 1;
+          return json({ error: "invalid_grant", error_description: "Invalid refresh token" }, 400);
+        }
+        if (!g.alive || g.refreshUntil <= options.now()) return json({ error: "invalid_grant", error_description: "Session not active" }, 400);
+        state.refreshes += 1;
+        g.access = next("at-");
+        g.accessUntil = options.now() + 300_000;
+        g.refresh = next("rt-");
+        g.refreshUntil = options.now() + 900_000;
+        return json({ access_token: g.access, expires_in: 300, refresh_token: g.refresh, refresh_expires_in: 900, token_type: "Bearer" });
+      }
+      return json({ error: "unsupported_grant_type" }, 400);
+    }
+    if (url.pathname === `${new URL(ISSUER).pathname}/protocol/openid-connect/logout` && method === "POST") {
+      const g = grants.find((x) => x.refresh === body?.get("refresh_token"));
+      if (g !== undefined) g.alive = false;
+      return new Response(null, { status: 204 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const isamHandler = (url: URL, method: string, body: URLSearchParams | undefined, cookie: string): Response => {
+    const id = url.searchParams.get("StateId") ?? "";
+    const a = authorizations.get(id);
+    const action = `/uid/sps/authsvc?StateId=${id}`;
+    if (a === undefined) return html("<html><body>Sesiune expirata</body></html>");
+    if (method === "GET") return html(passwordPage(action), { "set-cookie": `PD-S-SESSION-ID=${id}; Domain=.anaf.ro; Path=/; Secure` });
+    if (!cookie.includes(`PD-S-SESSION-ID=${id}`)) return html(passwordPage(action, "Sesiunea a expirat"));
+    if (a.stage === "password") {
+      state.passwordPosts += 1;
+      if (body?.get("operation") !== "verify" || body.get("username") !== USERNAME || body.get("password") !== PASSWORD) return html(passwordPage(action, "Autentificare esuata. Utilizator sau parola incorecte."));
+      a.stage = "code";
+      a.user = USERNAME;
+      a.code = String(100000 + ((state.passwordPosts * 7919 + 13) % 900000));
+      state.codes.push(a.code);
+      options.mail(a.code);
+      return html(codePage(action));
+    }
+    if (a.stage === "code") {
+      state.codePosts += 1;
+      if (body?.get("operation") !== "verify" || body.get("otp.user.otp-hint") !== "hint-1") return html(codePage(action, "Cerere invalida"));
+      if (body.get("otp.user.otp") !== a.code) {
+        authorizations.delete(id);
+        return html(passwordPage(action, "Codul de siguranta este incorect."));
+      }
+      a.stage = "done";
+      return redirect(`${ISSUER}/broker/oidc/endpoint?StateId=${id}`);
+    }
+    return html("<html><body>Gata</body></html>");
+  };
+
+  const apiHandler = async (url: URL, method: string, headers: Headers, init: RequestInit | undefined): Promise<Response> => {
+    if (url.pathname === `/rtm/api/runtime/wks/${WKS}/app/${APP}/build/info`) return json({ buildId: BUILD });
+    // Every opening of the messages page counts, answered or not.
+    if (url.pathname.endsWith("/ui-flows/MESAGERIE") && method === "POST") state.messageOpens += 1;
+    const grant = grantFor(headers.get("authorization"));
+    if (grant === undefined) return json({ message: "Unauthorized" }, 401);
+    if (headers.get("flowx-platform") !== "web" && !url.pathname.startsWith("/api/events/") && !url.pathname.startsWith("/document/files/")) return json({ message: "missing flowx-platform" }, 400);
+    const body = async (): Promise<Json> => JSON.parse(typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array)) as Json;
+    let m: RegExpExecArray | null;
+    if ((m = new RegExp(`^/rtm/api/runtime/app/${APP}/build/${BUILD}/ui-flows/([A-Z_]+)$`).exec(url.pathname)) !== null && method === "POST") {
+      const flow = FLOWS[m[1] ?? ""];
+      if (flow === undefined) return json({ message: "no such flow" }, 404);
+      return json({ ...flow(), id: 1, name: m[1], session: { id: next("flow-session-"), status: "STARTED" }, data: {}, type: "FLOW_BASED" });
+    }
+    if ((m = new RegExp(`^/rtm/api/runtime/wks/${WKS}/app/${APP}/rdi/([a-z0-9-]+)/start-workflow$`).exec(url.pathname)) !== null && method === "POST") {
+      const b = await body();
+      const session = url.searchParams.get("uiFlowSessionUuid") ?? "";
+      if (b["uiFlowSessionUuid"] !== session || session === "") return json({ message: "no session" }, 400);
+      if (m[1] === "rdi-dl" && state.expireBeforeDownload) {
+        state.expireBeforeDownload = false;
+        for (const g of grants) g.alive = false;
+        return json({ message: "Unauthorized" }, 401);
+      }
+      const uuid = next("wf-");
+      workflows.set(uuid, runWorkflow(m[1] ?? "", session, b));
+      return json({ workflowInstanceUuid: uuid });
+    }
+    if ((m = /^\/api\/events\/generic\/([a-z0-9-]+)$/.exec(url.pathname)) !== null) {
+      const done = url.searchParams.get("type") === "UI_FLOW_FILE_UPLOAD" ? uploads.get(m[1] ?? "") : workflows.get(m[1] ?? "");
+      return sse([{ event: "heartbeat", data: "" }, ...(done === undefined ? [] : [done])]);
+    }
+    if ((m = new RegExp(`^/rtm/api/runtime/app/${APP}/build/${BUILD}/process-rdi/([a-z0-9-]+)/start$`).exec(url.pathname)) !== null && method === "POST") {
+      const uuid = next("proc-");
+      const request = m[1] === "rdi-req";
+      const p: Proc = {
+        kind: request ? "request" : "contact",
+        node: request ? "r1" : "c1",
+        token: 1,
+        events: [],
+        flow: url.searchParams.get("uiFlowSessionUuid") ?? "",
+        data: request
+          ? {
+              metodaAutentificare: "parola",
+              vizualizareTipuri: false,
+              listaCnp: [{ value: CNP, label: `${CNP} - POPESCU ANA`, estePui: false, rolFiducii: false }],
+              listaCif: [{ value: COMPANY, label: `${COMPANY} - EXEMPLU S.R.L.` }],
+              solicitare: { contribuabil: { cif: "", cnp: CNP } },
+              solicitariDisponibile: { pf: PERSON_TYPES.map((tip) => ({ tip, explicatie: "", observatie: "", perioada: "" })), pj: COMPANY_TYPES.map((tip) => ({ tip, explicatie: "", observatie: "", perioada: "" })) },
+            }
+          : { cif: COMPANY, cnp: CNP, tipAutentificare: "parola", listaCnp: [{ value: CNP, label: `${CNP} -- POPESCU ANA` }], listaCif: [{ value: COMPANY, label: `${COMPANY} -- EXEMPLU S.R.L.` }] },
+      };
+      p.events.push({ event: "processMetadata", data: { progressUpdateDTO: { processInstanceUuid: uuid, tokenUuid: "tok-0", currentNodeId: "start", currentContext: "main" } } });
+      p.events.push({ event: "data", data: { metadata: { targetProcessUuid: uuid }, data: p.data } });
+      progress(p, uuid);
+      procs.set(uuid, p);
+      return json({ uuid, processDefinitionName: request ? "Solicitari_Informatii" : "Formular_Contact_SPV", state: "STARTED", tokens: [{ uuid: "tok-0", currentNodeId: "start", currentContext: "main", state: "ACTIVE" }] });
+    }
+    if ((m = /^\/api\/events\/process-instance\/([a-z0-9-]+)$/.exec(url.pathname)) !== null) {
+      const p = procs.get(m[1] ?? "");
+      return p === undefined ? json({ message: "no such process" }, 404) : sse([{ event: "heartbeat", data: "" }, ...p.events]);
+    }
+    if ((m = /^\/onboarding\/api\/runtime\/process\/([a-z0-9-]+)\/node\/([a-z0-9-]+)\/context\/main\/details$/.exec(url.pathname)) !== null) {
+      const p = procs.get(m[1] ?? "");
+      if (p === undefined || p.node !== m[2]) return json({ message: "not the current node" }, 400);
+      return json(nodeView(p));
+    }
+    if ((m = /^\/onboarding\/api\/runtime\/process\/([a-z0-9-]+)\/token\/([a-z0-9-]+)\/ui-action\/([a-z0-9-]+)\/context\/main\/execute$/.exec(url.pathname)) !== null && method === "POST") {
+      const p = procs.get(m[1] ?? "");
+      if (p === undefined || m[2] !== `tok-${p.token}`) return json({ message: "stale token" }, 400);
+      execute(p, m[1] ?? "", m[3] ?? "", await body());
+      return json({ tokenUuid: `tok-${p.token}` });
+    }
+    if ((m = new RegExp(`^/rtm/api/runtime/app/${APP}/build/${BUILD}/rt/enumeration/rn/([A-Za-z]+)$`).exec(url.pathname)) !== null) {
+      const ro = headers.get("accept-language") === "ro";
+      const child = url.searchParams.get("childEnumName");
+      const list = m[1] === "luni" ? MONTHS : m[1] === "tipSolicitareFCLogat" ? (child === null ? CATEGORIES : (SUBCATEGORIES[child] ?? []).map((s, i) => ({ ...s, order: i + 1 }))) : [];
+      return json(list.map((e) => ({ code: e.code, content: ro ? e.content : null, order: e.order, childContentDescription: "child" in e ? { name: e.child } : null })));
+    }
+    if (url.pathname === `/document/internal/wks/${WKS}/temp-files/upload` && method === "POST") {
+      const form = await new Request(url, { method, body: init?.body ?? null, headers }).formData();
+      const file = form.get("file");
+      if (file === null || typeof file === "string") return json({ message: "no file" }, 400);
+      const id = next("temp-");
+      temps.set(id, { name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
+      return json({ id });
+    }
+    if ((m = new RegExp(`^/onboarding/api/runtime/wks/${WKS}/appId/${APP}/ui-flow/([a-z0-9-]+)/upload$`).exec(url.pathname)) !== null && method === "POST") {
+      const id = String((await body())["tempFileId"] ?? "");
+      const temp = temps.get(id);
+      if (temp === undefined) return json({ message: "no temp file" }, 400);
+      temps.set(`${temp.name}`, temp);
+      uploads.set(id, { event: "uploadSuccess", data: { data: { filePath: `fs/${temp.name}`, downloadPath: `dl/${temp.name}`, originalFileName: temp.name, mimeType: temp.type, error: null } } });
+      return json({});
+    }
+    if ((m = /^\/document\/files\/([a-z0-9-]+)$/.exec(url.pathname)) !== null) {
+      const r = documents.get(m[1] ?? "");
+      return r === undefined ? json({ message: "gone" }, 404) : new Response(r.bytes, { status: 200, headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="${r.fileName}"` } });
+    }
+    return json({ message: "not found" }, 404);
+  };
 
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.origin !== ORIGIN && url.origin !== FORMS_ORIGIN) return new Response("not this fake", { status: 404 });
+    if (state.down) throw new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ECONNREFUSED ${url.host}`), { code: "ECONNREFUSED" }) });
     if (state.latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, state.latencyMs));
     const method = (init?.method ?? "GET").toUpperCase();
     const headers = new Headers(init?.headers);
-    const jar = cookiesOf(headers.get("cookie"));
-    const body = init?.body as Body;
-    const mrh = jar.get("MRHSession");
-    const session = mrh === undefined ? undefined : f5.get(mrh);
-    const fresh = () => {
-      const id = next("mrh-");
-      f5.set(id, { stage: "password" });
-      return [`LastMRH_Session=${id.slice(-8)};path=/;secure`, `MRHSession=${id};path=/;secure`];
-    };
-    const signedIn = session?.stage === "in";
-
-    if (url.pathname === "/" && method === "GET") return signedIn ? redirect("/anaf/myinternet/SPV") : redirect("/my.policy", session ? [] : fresh());
-    if (url.pathname === "/anaf/myinternet/SPV") return html("<html><body>SPV Buletin Fiscal</body></html>", [`JSESSIONID=${next("js-")}; Path=/; HttpOnly`]);
-    if (url.pathname === "/my.policy" && method === "GET") return html(signInPage(), session ? [] : fresh());
-    if (url.pathname === "/my.policy" && method === "POST") {
-      if (session === undefined) return html(signInPage("Sesiune expirata"), fresh());
-      if (session.stage === "password") {
-        state.passwordPosts += 1;
-        if (field(body, "username") !== USERNAME || field(body, "password") !== PASSWORD) return html(signInPage("Autentificare esuata. Utilizator sau parola incorecte."));
-        session.stage = "code";
-        session.code = String(100000 + ((state.passwordPosts * 7919 + 13) % 900000));
-        state.codes.push(session.code);
-        options.mail(session.code);
-        return html(CODE_FORM);
-      }
-      if (session.stage === "code") {
-        state.codePosts += 1;
-        if (field(body, "password") !== session.code) {
-          f5.delete(mrh ?? "");
-          return html(signInPage("Codul de siguranta este incorect."), fresh());
-        }
-        session.stage = "in";
-        return redirect("/", [`LtpaToken2=${next("ltpa-")}; Path=/; HttpOnly`]);
-      }
-    }
-    if (url.pathname === "/vdesk/hangup.php3") {
-      if (mrh !== undefined) f5.delete(mrh);
-      return html("<html><body>Sesiune inchisa</body></html>");
-    }
-    if (url.pathname === "/SNMD/index.xhtml" && method === "GET") state.pageLoads += 1;
-    if ((url.pathname.startsWith("/SNMD/") || url.pathname.startsWith("/asistspv/")) && !signedIn) return redirect(method === "POST" ? url.pathname : "/my.policy");
-
-    if (url.origin === FORMS_ORIGIN && url.pathname === "/SNMD/d212/d212.xhtml") {
-      if (method === "GET") return html(uploadPage(next("vs-")));
-      const form = body as FormData;
-      const fields: Record<string, string> = {};
-      let file: { name: string; bytes: Uint8Array } | undefined;
-      for (const [name, value] of form.entries()) {
-        if (typeof value === "string") fields[name] = value;
-        else file = { name: value.name, bytes: new Uint8Array(await value.arrayBuffer()) };
-      }
-      if (file === undefined || fields["javax.faces.ViewState"] === undefined) return html(uploadPage(next("vs-")));
-      state.uploads.push({ fields, file });
-      if (state.uploadRefusal !== undefined) {
-        const said = state.uploadRefusal;
-        state.uploadRefusal = undefined;
-        return html(uploadPage(next("vs-"), said));
-      }
-      const index = String(16000000 + state.uploads.length);
-      const registration = String(1200000000 + state.uploads.length);
-      // SPV posts the declaration and its receipt within seconds.
-      rows.unshift(
-        { type: "RECIPISA", posted: "12.10.2026 23:00:08", archived: "12.12.2026 23:00:08", details: `recipisa pentru CIF ${CNP}, tip D212, numar_inregistrare INTERNT-${registration}-2026/12-10-2026, perioada raportare 12.2025`, fileName: `${registration}.pdf`, bytes: pdf(`recipisa ${registration}`) },
-        { type: "DECLARATIE", posted: "12.10.2026 23:00:05", archived: "12.12.2026 23:00:05", details: `depunere declaratie unica pentru CIF ${CNP} pentru anul 2025 si luna 12`, fileName: `${index}_depunere.pdf`, bytes: pdf(`declaratie ${index}`) },
-      );
-      return html(uploadPage(next("vs-"), `Fisierul transmis de dumneavoastra a fost preluat si a primit indexul de depunere: ${index}. Veti primi un mesaj pe adresa dumneavoastra de email.`));
-    }
-    if (url.pathname === "/asistspv/" && method === "GET") return html(contactPage(), ["JSESSIONID=asist-1; Path=/asistspv; HttpOnly"]);
-    if (url.pathname === "/asistspv/GetCuiuri" && method === "GET") {
-      const listed = [
-        { cuicnp: COMPANY, denumire: "EXEMPLU S.R.L." },
-        { cuicnp: CNP, denumire: "POPESCU ANA" },
-      ];
-      return new Response(JSON.stringify(listed), { status: 200, headers: { "content-type": "application/json" } });
-    }
-    if (url.pathname === "/asistspv/asistspatiuprivat.do" && method === "POST") {
-      // Read as the server reads the wire, not the object the client built: how a part is written decides what it is.
-      const form = await new Request(url, { method, body: init?.body ?? null, headers }).formData();
-      const fields: Record<string, string> = {};
-      let file: ContactPost["file"];
-      for (const [name, value] of form.entries()) {
-        // Struts binds docum to a FormFile: a text part in its place fails the bind, and SPV answers 500.
-        if (name === "docum" && typeof value === "string") return new Response("<html><body>Error 500: argument type mismatch</body></html>", { status: 500 });
-        if (typeof value === "string") fields[name] = value;
-        else if (value.size > 0 || value.name !== "") file = { name: value.name, type: value.type, bytes: new Uint8Array(await value.arrayBuffer()) };
-      }      state.contacts.push({ fields, file });
-      const text = fields["textintrebare"] ?? "";
-      // Like the public form: a post missing its category or text renders the form again, without a word.
-      if (state.contactSilently || (fields["categSolicit"] ?? "0") === "0" || text.trim() === "") return html(contactPage());
-      return html(contactAnswer(fields["cif_ales"] ?? "", String(50000000000 + state.contacts.length), text));
-    }
-
-    if (url.pathname === "/SNMD/index.xhtml") {
-      const flash = ["oam.Flash.RENDERMAP.TOKEN=x; Path=/SNMD; HttpOnly"];
-      if (method === "GET") {
-        if (session !== undefined) session.rendered = [...rows];
-        return html(messagesPage(rows, next("vs-")), flash);
-      }
-      if (headers.get("faces-request") === "partial/ajax") {
-        const first = Number(field(body, "form:MesajeTable_first") ?? "0");
-        const count = Number(field(body, "form:MesajeTable_rows") ?? "20");
-        if (session !== undefined) session.rendered = [...rows];
-        const answer = partial(rows, first, count, next("vs-"));
-        rows.unshift(...state.arriving.splice(0));
-        return new Response(answer, { status: 200, headers: { "content-type": "text/xml;charset=UTF-8" } });
-      }
-      if (state.expireBeforeDownload) {
-        state.expireBeforeDownload = false;
-        if (session !== undefined) session.stage = "password";
-        return redirect(url.pathname);
-      }
-      const link = field(body, "form:_idcl") ?? "";
-      const index = Number(/^form:MesajeTable:(\d+):/.exec(link)?.[1] ?? "-1");
-      const row = (session?.rendered ?? rows)[index];
-      if (row === undefined || field(body, "javax.faces.ViewState") === undefined) return html(messagesPage(rows, next("vs-")));
-      state.downloads.push(row.fileName);
-      return new Response(row.bytes, { status: 200, headers: { "content-type": "application/pdf", "content-disposition": `attachment;filename="${row.fileName}"` } });
-    }
-
-    if (url.pathname === "/SNMD/solicitari.xhtml") {
-      if (method === "GET") return html(requestPage(next("vs-")));
-      const sent = Object.fromEntries([...(body as URLSearchParams).entries()]);
-      const type = sent["form1:TipDocument"] ?? "";
-      if (options.refuse?.type === type) {
-        state.refusals += 1;
-        return html(requestPage(next("vs-"), options.refuse.message));
-      }
-      const id = String(192000000 + state.requests.length + 1);
-      state.requests.push(sent);
-      return html(requestPage(next("vs-"), `Solicitarea a fost inregistrata cu id=${id}`));
-    }
-    return new Response("not found", { status: 404 });
+    const form = init?.body instanceof URLSearchParams ? init.body : typeof init?.body === "string" && (headers.get("content-type") ?? "").includes("x-www-form-urlencoded") ? new URLSearchParams(init.body) : undefined;
+    if (url.origin === PORTAL) return signInHandler(url, method, form);
+    if (url.origin === AUTH) return isamHandler(url, method, form, headers.get("cookie") ?? "");
+    if (url.origin === API) return apiHandler(url, method, headers, init);
+    return new Response("not this fake", { status: 404 });
   };
 
   return {
     fetch: fetch as typeof globalThis.fetch,
     state,
     rows,
-    /** SPV ends every session (an idle timeout, a restart). */
+    /** SPV ends every session (an idle timeout, a sign-out elsewhere). */
     expireAll: () => {
-      for (const s of f5.values()) if (s.stage === "in") s.stage = "password";
+      for (const g of grants) g.alive = false;
     },
     /** SPV posts the answer to a registered request. */
     reply: (requestId: string, at: string) => {

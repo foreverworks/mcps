@@ -8,7 +8,7 @@ import type { ContactForm, ContactRegistered } from "../domain/contact.js";
 import type { FormName, KitSource } from "../domain/declarations.js";
 import type { MessageRow } from "../domain/messages.js";
 import type { CuiOnly, RequestFields } from "../domain/requests.js";
-import type { Cookies, PendingLogin, Session } from "../domain/session.js";
+import type { PendingLogin, Session, SignInState, Tokens } from "../domain/session.js";
 
 /** Milliseconds since the epoch. */
 export type Clock = () => number;
@@ -45,30 +45,31 @@ export type CodeSource = {
 };
 
 export type PasswordOutcome =
-  | { readonly kind: "code_requested"; readonly cookies: Cookies }
-  | { readonly kind: "signed_in"; readonly cookies: Cookies }
+  /** ANAF e-mailed a code; `signIn` is where the code step goes on from. */
+  | { readonly kind: "code_requested"; readonly signIn: SignInState }
+  | { readonly kind: "signed_in"; readonly tokens: Tokens }
   | { readonly kind: "refused"; readonly message: string };
 
-export type CodeOutcome = { readonly kind: "signed_in"; readonly cookies: Cookies } | { readonly kind: "refused"; readonly message: string };
+export type CodeOutcome = { readonly kind: "signed_in"; readonly tokens: Tokens } | { readonly kind: "refused"; readonly message: string };
 
-/** SPV's sign-in form, step by step. Each step answers the cookies it ended with. */
+/** SPV's sign-in, step by step: an authorization begun, the password, the code, and the tokens it ends with. */
 export type LoginPort = {
-  /** A fresh F5 session at the sign-in form. */
-  readonly begin: () => Promise<Cookies>;
-  readonly submitPassword: (cookies: Cookies, credentials: Credentials) => Promise<PasswordOutcome>;
-  readonly submitCode: (cookies: Cookies, code: string) => Promise<CodeOutcome>;
+  /** A fresh authorization, at ANAF's password form. */
+  readonly begin: () => Promise<SignInState>;
+  readonly submitPassword: (signIn: SignInState, credentials: Credentials) => Promise<PasswordOutcome>;
+  readonly submitCode: (signIn: SignInState, code: string) => Promise<CodeOutcome>;
   /** Sign out at SPV, best effort. */
-  readonly end: (cookies: Cookies) => Promise<void>;
+  readonly end: (tokens: Tokens) => Promise<void>;
 };
 
 /** A document as SPV served it; `fileName` is the name SPV gave it, unchanged. */
 export type Downloaded = { readonly bytes: Uint8Array; readonly fileName: string; readonly contentType: string };
 
 /**
- * One listing of the messages, and downloads from it. SPV's download links
- * are positions in the list the session last rendered, so a download goes
- * through the listing it came from, and only while that listing's operation
- * runs (PortalPort.withMessages).
+ * One listing of the messages, and downloads from it. SPV answers a download
+ * on the page of the list it last showed, so a download goes through the
+ * listing it came from, and only while that listing's operation runs
+ * (PortalPort.withMessages).
  */
 export type MessagesView = {
   readonly rows: readonly MessageRow[];
@@ -98,19 +99,17 @@ export type ContactSubmission = {
 export type ContactOutcome = { readonly kind: "registered"; readonly registered: ContactRegistered } | { readonly kind: "not_registered"; readonly message: string };
 
 /**
- * The pages behind the session the store holds. Each reads the stored
- * cookies, writes back what SPV set, and throws `session_expired` when SPV
- * sends it to the sign-in form (or no session is stored), which the use cases
- * answer by signing in once and calling again.
+ * SPV's flows behind the session the store holds. Each call uses the stored
+ * tokens (refreshed when they are about to lapse) and throws
+ * `session_expired` when SPV no longer honours them (or no session is
+ * stored), which the use cases answer by signing in once and calling again.
+ * A call that sends something (a request, a contact message, a filing) never
+ * throws `session_expired` once it has sent: it may have been acted on, so
+ * it is reported, never run twice.
  */
 export type PortalPort = {
   readonly probe: () => Promise<void>;
-  /**
-   * List the messages and run `use` on the listing as ONE operation: nothing
-   * else reaches the portal on this session until `use` settles, so no other
-   * listing can shift the rows its downloads point at. Its downloads fail
-   * once it has settled.
-   */
+  /** List the messages and run `use` on the listing as one operation. Its downloads fail once it has settled. */
   readonly withMessages: <T>(use: (view: MessagesView) => Promise<T>) => Promise<T>;
   readonly requestForm: () => Promise<RequestForm>;
   readonly submitRequest: (request: { readonly cif: string; readonly type: string; readonly fields: RequestFields }) => Promise<Submitted>;
@@ -118,6 +117,12 @@ export type PortalPort = {
   readonly contactForm: () => Promise<ContactForm>;
   /** Send a message through the contact form: it reaches ANAF, registered under the account's name. */
   readonly submitContact: (message: ContactSubmission) => Promise<ContactOutcome>;
+  /**
+   * File a declaration's PDF ("Depunere declarații PF"), as the account's
+   * own (`cif`, the tax id the PDF declares, must be the account's). A
+   * filing that is accepted cannot be withdrawn.
+   */
+  readonly fileDeclaration: (filing: { readonly fileName: string; readonly bytes: Uint8Array; readonly cif: string | undefined }) => Promise<UploadOutcome>;
 };
 
 /** A DUKIntegrator kit: which of ANAF's packages, and what it was built from. */
@@ -141,16 +146,8 @@ export type DukPort = {
   readonly run: (job: { readonly form: FormName; readonly kit: KitSource; readonly xml: Uint8Array; readonly pdf: boolean }) => Promise<DukResult>;
 };
 
+/** A filing as SPV answered it: its index de depunere, or why it was not taken. */
 export type UploadOutcome = { readonly kind: "accepted"; readonly index: string } | { readonly kind: "refused"; readonly message: string };
-
-/** formularespv-pf's upload page, behind its own session. */
-export type FormsPort = {
-  /** A fresh rendering of the upload page, then the file posted on it, as one operation. */
-  readonly upload: (request: { readonly path: string; readonly fileName: string; readonly bytes: Uint8Array }) => Promise<UploadOutcome>;
-};
-
-/** A site this server signs in to with the SPV user name and password: its sign-in form and its stored session. */
-export type Site = { readonly name: string; readonly login: LoginPort; readonly store: SessionStore };
 
 /** A filing PDF this server made from a valid XML, and whether it was filed. By the PDF's SHA-256 (declarations.json). */
 export type DeclarationEntry = {
@@ -167,7 +164,7 @@ export type DeclarationEntry = {
   readonly filed?: {
     readonly atMs: number;
     readonly outcome: "pending" | "accepted" | "refused";
-    /** formularespv-pf's index de depunere. */
+    /** SPV's index de depunere. */
     readonly index?: string;
     /** The index de încărcare and registration number SPV's RECIPISA gave it: what ANAF's status service knows it by. */
     readonly uploadIndex?: string;
@@ -214,6 +211,14 @@ export type StarePort = {
 export type SessionStore = {
   readonly read: () => Promise<Session | undefined>;
   readonly write: (session: Session) => Promise<void>;
+  /**
+   * Read the session, change it and write it back as one step, one holder at
+   * a time across processes on the state dir: a token refresh (which
+   * replaces the refresh token) and a sign-in never write over each other.
+   * `change` answers what to store, or `undefined` to leave it as it is.
+   * Answers what is stored after.
+   */
+  readonly update: (change: (current: Session | undefined) => Promise<Session | undefined>) => Promise<Session | undefined>;
   readonly clear: () => Promise<void>;
   readonly readPending: () => Promise<PendingLogin | undefined>;
   readonly writePending: (pending: PendingLogin) => Promise<void>;
@@ -284,8 +289,6 @@ export type Deps = {
   readonly declarations: DeclarationLedgerPort;
   /** ANAF's status service for filings, by index and tax id. */
   readonly stare: StarePort;
-  /** formularespv-pf: its sign-in and session, and its upload page. */
-  readonly forms: { readonly site: Site; readonly pages: FormsPort; readonly url: string };
   /** Files a tool takes by path, from the server's file roots (an inbox): never content in arguments. */
   readonly inputFiles: InputFiles;
   /** One sign-in at a time, across this process and any other on the same state dir. */

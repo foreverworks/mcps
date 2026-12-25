@@ -1,6 +1,6 @@
 /**
- * SPV prints every time as Bucharest wall-clock time, `dd.mm.yyyy hh:mm:ss`,
- * with no zone. ANAF is a Romanian authority, so the zone is the country's
+ * SPV prints every time as Bucharest wall-clock time, `dd.mm.yyyy, hh:mm`
+ * (its message list) or `dd.mm.yyyy hh:mm:ss`, with no zone. ANAF is a Romanian authority, so the zone is the country's
  * whatever the host's is. This module turns those strings into instants and
  * ISO 8601 text with the offset that applied, and back to calendar dates. Pure.
  */
@@ -46,11 +46,11 @@ export const isoAt = (epochMs: number): string => {
 /** The calendar date in Bucharest at an instant. */
 export const dateAt = (epochMs: number): string => isoAt(epochMs).slice(0, 10);
 
-const PORTAL_TIME = /^(\d{2})\.(\d{2})\.(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/;
+const PORTAL_TIME = /^(\d{2})\.(\d{2})\.(\d{4})(?:,?\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/;
 
 /**
- * The instant SPV meant by `15.07.2026 10:00:00` (seconds and the time itself
- * optional). Read once with the offset at the wall time taken as UTC, then
+ * The instant SPV meant by `15.07.2026, 10:00` or `15.07.2026 10:00:00` (the
+ * comma, the seconds and the time itself optional). Read once with the offset at the wall time taken as UTC, then
  * again with the offset at that first answer, so a time beside a DST change
  * lands on the right side of it. `undefined` for anything else.
  */

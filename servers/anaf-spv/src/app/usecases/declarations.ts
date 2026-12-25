@@ -8,7 +8,7 @@ import { registrationIn } from "../../domain/status.js";
 import { embeddedFiles } from "../../infra/pdf.js";
 import type { DeclarationEntry, Deps } from "../ports.js";
 import { download, saveDirOf, withListing } from "./messages.js";
-import { withSession, withSessionAt } from "./session.js";
+import { withSession } from "./session.js";
 
 /**
  * Declarations, from XML to a filing:
@@ -17,8 +17,8 @@ import { withSession, withSessionAt } from "./session.js";
  *                         year, and the filing PDF it makes, checked to carry
  *                         the validated XML byte for byte;
  *   submit_declaration    that PDF, and only a PDF this server made and
- *                         checked, uploaded at formularespv-pf; then SPV's
- *                         receipt (RECIPISA), downloaded.
+ *                         checked, filed in SPV ("Depunere declarații
+ *                         PF"); then SPV's receipt (RECIPISA), downloaded.
  *
  * A filed declaration is a fiscal document: it cannot be withdrawn, only
  * rectified. So the filing tool is `money`, takes the file by path only,
@@ -50,7 +50,7 @@ const payableView = (payable: Payable | undefined) =>
 
 /** How a valid form's PDF gets filed: here, or (for the forms ANAF takes only through e-guvernare) where and with what. */
 const filingNext = (facts: DeclarationFacts, where: string): string =>
-  FORMS[facts.form].filing.via === "formularespv-pf"
+  FORMS[facts.form].filing.via === "spv"
     ? `to file it, copy the PDF into ${where} and call submit_declaration with it and confirm: true; a filed declaration cannot be withdrawn, only rectified`
     : `ANAF takes a ${facts.form} only through e-guvernare.ro (decl.anaf.mfinante.gov.ro), as this PDF signed with a qualified certificate of someone ` +
       `entitled to file for ${facts.cif ?? "the taxpayer"}; this server holds no such certificate, so submit_declaration checks the PDF and stops before sending. ` +
@@ -159,7 +159,7 @@ export const submitDeclaration = async (
   const dir = saveDirOf(deps, args.saveDir);
   const { file, entry, line } = await filingOf(deps, args.pdf);
   const filing = FORMS[entry.form].filing;
-  if (filing.via !== "formularespv-pf") {
+  if (filing.via !== "spv") {
     return fail({
       kind: "unsupported",
       message:
@@ -180,10 +180,10 @@ export const submitDeclaration = async (
   }
   const sentAtMs = deps.now();
   await deps.declarations.record({ ...entry, filed: { atMs: sentAtMs, outcome: "pending" } });
-  const outcome = await withSessionAt(deps, deps.forms.site, () => deps.forms.pages.upload({ path: filing.uploadPath, fileName: file.name, bytes: file.bytes }));
+  const outcome = await withSession(deps, () => deps.portal.fileDeclaration({ fileName: file.name, bytes: file.bytes, cif: entry.cif }));
   if (outcome.kind === "refused") {
     await deps.declarations.record({ ...entry, filed: { atMs: sentAtMs, outcome: "refused" } });
-    return fail({ kind: "refused", message: `formularespv-pf did not take the file: ${outcome.message}` });
+    return fail({ kind: "refused", message: `SPV did not take the file: ${outcome.message}` });
   }
   await deps.declarations.record({ ...entry, filed: { atMs: sentAtMs, outcome: "accepted", index: outcome.index } });
 

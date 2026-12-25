@@ -44,6 +44,7 @@ export const connected = async (world: World) => {
     now: world.clock.now,
     sleep: world.clock.sleep,
     pollMs: 2_000,
+    stepTimeoutMs: 2_000,
     ...(world.duk === undefined ? {} : { duk: world.duk }),
   });
   const server = new McpServer({ name: "anaf-spv", version: "test" });

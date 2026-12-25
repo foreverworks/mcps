@@ -4,12 +4,10 @@ import { dateAt, dayStart, isoAt } from "./dates.js";
 
 /**
  * One row of SPV's message list ("Mesaje"): a document ANAF put in the
- * taxpayer's virtual space, or the answer to one they requested.
+ * taxpayer's virtual space, or the answer to one they requested. Pure.
  *
- * SPV gives a row no id of its own: the download link is the row's position
- * in the current listing. So a message is named by `key`, a hash of what the
- * row shows, which stays the same between listings and sessions; two rows
- * that show exactly the same thing get `-2`, `-3` in listing order. Pure.
+ * SPV gives every row an id of its own, and a message is named by it: its
+ * `key`, the same in every listing and session.
  */
 export type Message = {
   readonly key: string;
@@ -25,34 +23,11 @@ export type Message = {
   readonly details: string;
 };
 
-/** A row as the portal shows it, before it is named. */
-export type MessageRow = Omit<Message, "key">;
+/** A row as the portal shows it: its own id, and what it says. */
+export type MessageRow = Omit<Message, "key"> & { readonly id: string };
 
-/**
- * FNV-1a, 64 bits, as hex: a stable name for a row, not a security property.
- * A collision among one taxpayer's few hundred rows is about 1 in 10^14.
- */
-const fnv1a64 = (text: string): string => {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(text)) {
-    hash ^= BigInt(byte);
-    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return hash.toString(16).padStart(16, "0");
-};
-
-const fingerprint = (row: MessageRow): string => [row.cif, row.type, row.requestId ?? "", String(row.postedAtMs), row.details].join("\u001f");
-
-/** Every row named, in the order given; a repeated fingerprint gets an ordinal. */
-export const keyed = (rows: readonly MessageRow[]): readonly Message[] => {
-  const seen = new Map<string, number>();
-  return rows.map((row) => {
-    const base = fnv1a64(fingerprint(row));
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    return { key: n === 1 ? base : `${base}-${n}`, ...row };
-  });
-};
+/** Every row named by its id, in the order given. */
+export const keyed = (rows: readonly MessageRow[]): readonly Message[] => rows.map(({ id, ...row }) => ({ key: id, ...row }));
 
 /** Lower case, no diacritics, single spaces: how a type or a phrase is compared. */
 export const folded = (text: string): string =>
@@ -129,7 +104,7 @@ const idsIn = (text: string): readonly string[] => text.match(/\d{6,}/g) ?? [];
  * `<number>.pdf` for INTERNT-<number>-2026). Never the tax id, which every
  * row of the account shares.
  */
-export const ownIds = (m: MessageRow): readonly string[] => [...new Set([...(m.requestId === undefined ? [] : [m.requestId]), ...idsIn(m.details)])].filter((id) => id !== m.cif);
+export const ownIds = (m: Omit<MessageRow, "id">): readonly string[] => [...new Set([...(m.requestId === undefined ? [] : [m.requestId]), ...idsIn(m.details)])].filter((id) => id !== m.cif);
 
 /**
  * Whether the file SPV served for `m` can be its document, judged by the

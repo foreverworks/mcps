@@ -13,15 +13,14 @@ import { fail, inputError } from "./errors.js";
  *
  * Where a form is filed decides what submit_declaration can do with it
  * (read 2026-10-22, static.anaf.ro .../Declaratii_R/descarcare_declaratii.htm):
- * - formularespv-pf.anaf.ro ("Depunere declaratie unica si alte formulare
- *   SPV-PF") takes a person's D212 from an SPV account with a user name and
- *   password, this server's kind;
+ * - SPV (spv.anaf.ro, "Depunere declarații PF") takes a person's D212 from
+ *   an SPV account with a user name and password, this server's kind;
  * - D100, D300 and D112 go only through e-guvernare.ro (decl.anaf.mfinante.gov.ro),
  *   as a PDF signed with a qualified certificate, which this server does not
  *   hold. They are validated and made into that PDF here, and filed elsewhere.
  */
 
-export type Filing = { readonly via: "formularespv-pf"; readonly uploadPath: string } | { readonly via: "e-guvernare" };
+export type Filing = { readonly via: "spv" } | { readonly via: "e-guvernare" };
 
 export type FormSpec = {
   /** The XML's root element. */
@@ -41,7 +40,7 @@ export const FORMS = {
   D212: {
     root: "d212",
     title: "Declaratia unica (D212), a person's income and contributions",
-    filing: { via: "formularespv-pf", uploadPath: "/SNMD/d212/d212.xhtml" },
+    filing: { via: "spv" },
     kits: KITS.D212,
     read: readD212,
     correction: "only rectified",

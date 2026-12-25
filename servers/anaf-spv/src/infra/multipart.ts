@@ -1,6 +1,6 @@
 /**
  * A multipart/form-data body written the way a browser writes a form, byte
- * for byte where it matters to an old server. Pure.
+ * for byte where it matters to a strict server. Pure.
  *
  * Why not FormData: Node's (undici) leaves `filename` out of a file part
  * whose name is empty, so an empty file input goes out as

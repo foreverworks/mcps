@@ -16,6 +16,8 @@ describe("Bucharest times", () => {
     expect(isoAt(portalInstant("25.10.2026 05:00:00") ?? 0)).toBe("2026-10-25T05:00:00+02:00");
     expect(isoAt(portalInstant("29.03.2026 05:00:00") ?? 0)).toBe("2026-03-29T05:00:00+03:00");
     expect(portalInstant("15.01.2021")).toBe(Date.UTC(2021, 0, 14, 22, 0, 0));
+    // The list on spv.anaf.ro shows minutes, after a comma.
+    expect(isoAt(portalInstant("12.10.2026, 23:05") ?? 0)).toBe("2026-10-12T23:05:00+03:00");
   });
 
   it("refuses what is not a date", () => {
@@ -31,6 +33,7 @@ describe("Bucharest times", () => {
 });
 
 const row = (over: Partial<MessageRow> = {}): MessageRow => ({
+  id: "7000001",
   cif: "2990101999999",
   type: "DECIZIE",
   requestId: undefined,
@@ -41,17 +44,12 @@ const row = (over: Partial<MessageRow> = {}): MessageRow => ({
 });
 
 describe("messages", () => {
-  it("names a row by what it shows, the same in every listing", () => {
+  it("keys a row by SPV's own message id, the same in every listing", () => {
     const [a] = keyed([row()]);
-    const [b] = keyed([row({ type: "PLATA" }), row()]).slice(1);
-    expect(a?.key).toMatch(/^[0-9a-f]{16}$/);
+    const [b] = keyed([row({ id: "7000002", type: "PLATA" }), row()]).slice(1);
+    expect(a?.key).toBe("7000001");
     expect(b?.key).toBe(a?.key);
-  });
-
-  it("numbers rows that show exactly the same thing", () => {
-    const keys = keyed([row(), row(), row()]).map((m) => m.key);
-    expect(new Set(keys).size).toBe(3);
-    expect(keys[1]).toBe(`${keys[0]}-2`);
+    expect(a).not.toHaveProperty("id");
   });
 
   it("selects by type and words without case or diacritics, and by Bucharest dates", () => {
@@ -93,26 +91,41 @@ describe("security codes", () => {
 });
 
 describe("request fields", () => {
-  it("follows SPV's form script, type by type", () => {
-    expect(fieldsFor("Obligatii de plata", {})).toEqual({ year: "", month: undefined, registrationNumber: "", pui: "", monthFrom: undefined, monthTo: undefined });
-    expect(fieldsFor("Duplicat declaratie unica", { year: 2025 })).toMatchObject({ year: "2025", month: undefined });
-    expect(fieldsFor("Duplicat Recipisa", { registrationNumber: " INTERNT-1-2026 " })).toMatchObject({ registrationNumber: "INTERNT-1-2026" });
-    expect(fieldsFor("Neconcordante D394", { year: 2024 })).toMatchObject({ monthFrom: "1", monthTo: "12", month: undefined });
-    expect(fieldsFor("Certificat", { year: 2026, month: 9 })).toMatchObject({ year: "2026", month: "9" });
-    expect(fieldsFor("Certificat", {})).toMatchObject({ year: "", month: "" });
-    expect(ruleFor("bilant SEMESTRIAL").fixedMonth).toBe(6);
+  const person = { today: { year: 2026, month: 10 }, company: false };
+  const company = { ...person, company: true };
+
+  it("takes only the fields the form shows for the type", () => {
+    expect(fieldsFor("Obligatii de plata", {}, person)).toEqual({});
+    expect(fieldsFor("Duplicat declaratie unica", { year: 2025 }, person)).toEqual({ year: 2025 });
+    expect(fieldsFor("Duplicat Recipisa", { registrationNumber: " INTERNT-1200000001-2026 " }, person)).toEqual({ registrationNumber: "1200000001" });
+    expect(fieldsFor("Duplicat Recipisa", { registrationNumber: "1200000001" }, person)).toEqual({ registrationNumber: "1200000001" });
+    expect(fieldsFor("Neconcordante D394", { year: 2024, monthFrom: 2, monthTo: 5 }, company)).toEqual({ year: 2024, monthFrom: 2, monthTo: 5 });
+    expect(fieldsFor("Interogari Banci", { year: 2026, month: 9 }, person)).toEqual({ year: 2026, month: 9 });
+    expect(fieldsFor("Fisa Rol Completa", { pui: "12345" }, company)).toEqual({ secondaryOffice: "12345" });
+    expect(ruleFor("bilant SEMESTRIAL", true)).toMatchObject({ requires: ["year"], accepts: ["year"] });
+    expect(ruleFor("Fisa Rol Completa", false).accepts).toEqual([]);
   });
 
-  it("names what is missing or not taken", async () => {
-    expect((await errorOf(() => fieldsFor("Duplicat Recipisa", {})))?.message).toContain("needs registration_number");
-    expect((await errorOf(() => fieldsFor("Istoric declaratii PF", { month: 3 })))?.message).toContain("takes no fields; drop month");
-    expect((await errorOf(() => fieldsFor("Duplicat declaratie unica", { year: 2025, month: 12 })))?.message).toContain("only year");
+  it("names what is missing, not taken or out of the form's range", async () => {
+    const message = async (type: string, args: Record<string, unknown>, context = person) => (await errorOf(() => fieldsFor(type, args, context)))?.message;
+    expect(await message("Duplicat Recipisa", {})).toContain("needs registration_number");
+    expect(await message("Istoric declaratii PF", { month: 3 })).toContain("takes no fields; drop month");
+    expect(await message("Duplicat declaratie unica", { year: 2025, month: 12 })).toContain("only year");
+    expect(await message("Duplicat declaratie unica", { year: 2017 })).toContain("from 2018 to 2026");
+    expect(await message("D208", { year: 2025, month: 3 })).toContain("month 6 or 12");
+    expect(await message("Interogari Banci", { year: 2026, month: 11 })).toContain("has not ended");
+    expect(await message("Duplicat Recipisa", { registrationNumber: "1".repeat(16) })).toContain("at most 15");
+    expect(await message("Duplicat Recipisa", { registrationNumber: "abc" })).toContain("must be digits");
+    expect(await message("Fisa Rol Completa", { pui: "12345" })).toContain("pui only narrows a company's record");
+    expect(await message("Fisa Rol Completa", { pui: "1" }, company)).toContain("2 to 10 digits");
+    expect(await message("Neconcordante D394", { year: 2024, monthFrom: 6, monthTo: 2 }, company)).toContain("after month_to");
   });
 });
 
 describe("whether a served file is the message's own", () => {
   const CIF = "2990101999999";
-  const row = (r: Partial<MessageRow>): MessageRow => ({ cif: CIF, type: "RASPUNS SOLICITARE", requestId: undefined, postedAtMs: 0, archivedAtMs: undefined, details: "", ...r });
+  let ids = 0;
+  const row = (r: Partial<MessageRow>): MessageRow => ({ id: String(8000000 + ++ids), cif: CIF, type: "RASPUNS SOLICITARE", requestId: undefined, postedAtMs: 0, archivedAtMs: undefined, details: "", ...r });
   const listing = keyed([
     row({ requestId: "190000001", details: `Obligatii de plata pentru CNP ${CIF}` }),
     row({ requestId: "190000002", details: `duplicat Duplicat Recipisa pentru CIF ${CIF}` }),

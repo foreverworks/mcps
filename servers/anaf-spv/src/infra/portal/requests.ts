@@ -1,0 +1,95 @@
+import type { RequestForm, Submitted } from "../../app/ports.js";
+import { drift, fail } from "../../domain/errors.js";
+import type { RequestFields } from "../../domain/requests.js";
+import { actionNamed, componentsIn, type Flowx, hasComponent, type NodeView, type Proc } from "./flowx.js";
+import { at, field, keysOf, text } from "./net.js";
+import { afterSend } from "./sent.js";
+
+/**
+ * The request form ("Solicitări informații", flow SOLICITARI_INFORMATII), a
+ * wizard of three steps: the identity (with the types it may request), the
+ * details of the request, and a summary whose button sends it. Opening it
+ * sends nothing: an unfinished wizard is dropped by SPV.
+ */
+
+const FLOW = "SOLICITARI_INFORMATII";
+const DETAILS = "solicitare.detaliiSolicitare";
+
+const isIdentity = (v: NodeView): boolean => field(v.data, "solicitariDisponibile") !== undefined;
+const isDetails = (v: NodeView): boolean => hasComponent(v, "SELECT", `${DETAILS}.tipDocument`);
+const isSummary = (v: NodeView): boolean => hasComponent(v, "BUTTON", "@@Trimite_Cererea");
+
+const valuesOf = (list: unknown): readonly string[] =>
+  Array.isArray(list) ? list.map((x: unknown) => text(field(x, "value")) ?? text(x) ?? "").filter((v) => v.trim() !== "").map((v) => v.trim()) : [];
+
+const tipsOf = (list: unknown): readonly string[] => (Array.isArray(list) ? list.map((x: unknown) => text(field(x, "tip"))?.trim() ?? "").filter((t) => t !== "") : []);
+
+/** The identities and types of step 1's data. Pure. */
+export const requestFormIn = (data: unknown): RequestForm => {
+  const offered = field(data, "solicitariDisponibile");
+  if (offered === undefined) return fail(drift(`SPV's request form has no list of types (its data carries ${keysOf(data)})`));
+  return { identities: [...new Set([...valuesOf(field(data, "listaCnp")), ...valuesOf(field(data, "listaCif"))])], personTypes: tipsOf(field(offered, "pf")), companyTypes: tipsOf(field(offered, "pj")) };
+};
+
+const ID_KEYS = ["idSolicitare", "numarSolicitare", "nrSolicitare", "idCerere", "numarCerere", "id"] as const;
+
+/** The request's id on the node after the send: under `solicitare`, or at the top. Pure. */
+export const requestIdIn = (data: unknown): string | undefined => {
+  for (const place of [field(data, "solicitare"), data, field(data, "confirmare")]) {
+    for (const key of ID_KEYS) {
+      const id = text(field(place, key))?.trim();
+      if (id !== undefined && /^\d+$/.test(id)) return id;
+    }
+  }
+  return undefined;
+};
+
+/** The values step 2 sends for these fields, at the form's own paths; months as the codes of its `luni` list. Pure. */
+export const detailValues = (type: string, fields: RequestFields, monthCode: (month: number) => string): Readonly<Record<string, unknown>> => ({
+  [`${DETAILS}.tipDocument`]: type,
+  ...(fields.year === undefined ? {} : { [`${DETAILS}.anRaportare`]: String(fields.year) }),
+  ...(fields.month === undefined ? {} : { [`${DETAILS}.lunaRaportare`]: monthCode(fields.month) }),
+  ...(fields.monthFrom === undefined ? {} : { [`${DETAILS}.lunaInceput`]: monthCode(fields.monthFrom) }),
+  ...(fields.monthTo === undefined ? {} : { [`${DETAILS}.lunaSfarsit`]: monthCode(fields.monthTo) }),
+  ...(fields.registrationNumber === undefined ? {} : { [`${DETAILS}.nrInregistrare`]: fields.registrationNumber }),
+  ...(fields.secondaryOffice === undefined ? {} : { [`${DETAILS}.cuiSediuSecundar`]: fields.secondaryOffice }),
+});
+
+export const makeRequests = (flowx: Flowx) => {
+  const begin = async (): Promise<{ readonly proc: Proc; readonly view: NodeView }> => {
+    const flow = await flowx.open(FLOW);
+    const renderer = [...componentsIn(flow.template)].find((c) => c.kind === "PROCESS_RENDERER");
+    const rdi = text(at(renderer?.raw, "displayOptions.flowxProps.process.resDefId")) ?? fail(drift(`SPV's ${FLOW} flow names no process to render`));
+    const proc = await flowx.startProcess(flow, rdi, {});
+    const first = await flowx.arrive(proc, isIdentity, "the request form's first step");
+    if (first.kind === "refused") return fail(drift(`SPV's request form refused to open: ${first.messages.join("; ")}`));
+    return first;
+  };
+
+  const requestForm = async (): Promise<RequestForm> => requestFormIn((await begin()).view.data);
+
+  const submitRequest = async ({ cif, type, fields }: { readonly cif: string; readonly type: string; readonly fields: RequestFields }): Promise<Submitted> => {
+    const { proc, view } = await begin();
+    const preset = at(view.data, "solicitare.contribuabil");
+    const person = /^\d{13}$/.test(cif);
+    const identity = person ? { cnp: cif, cif: "" } : { cnp: text(field(preset, "cnp")) ?? "", cif };
+    let p = await flowx.execute(proc, actionNamed(view.actions, "SPV's request form, step 1", "saveData"), { "solicitare.contribuabil.cnp": identity.cnp, "solicitare.contribuabil.cif": identity.cif });
+    const details = await flowx.arrive(p, isDetails, "the request's details");
+    if (details.kind === "refused") return { kind: "refused", message: details.messages.join("; ") };
+    const months = fields.month === undefined && fields.monthFrom === undefined && fields.monthTo === undefined ? [] : await flowx.enumeration("luni");
+    const monthCode = (month: number): string => months.find((m) => Number.parseInt(m.code, 10) === month)?.code ?? fail(drift(`SPV's list of months has no ${month}`));
+    p = await flowx.execute(details.proc, actionNamed(details.view.actions, "SPV's request form, step 2", "saveData", { actiune: "continua" }), detailValues(type, fields, monthCode));
+    const summary = await flowx.arrive(p, isSummary, "the request's summary");
+    if (summary.kind === "refused") return { kind: "refused", message: summary.messages.join("; ") };
+    const send = actionNamed(summary.view.actions, "SPV's request form, step 3", "saveData", { actiune: "continua" });
+    return afterSend("the request", async () => {
+      const sent = await flowx.execute(summary.proc, send, {}, { sends: true });
+      const after = await flowx.arrive(sent, () => true, "the request's confirmation");
+      if (after.kind === "refused") return { kind: "refused", message: after.messages.join("; ") };
+      const id = requestIdIn(after.view.data) ?? fail(drift(`SPV's answer to the request carries no request id this server knows (its data carries ${keysOf(after.view.data)}; under solicitare ${keysOf(field(after.view.data, "solicitare"))})`));
+      return { kind: "registered", requestId: id };
+    });
+  };
+
+  return { requestForm, submitRequest };
+};

@@ -3,7 +3,7 @@ import { addDays } from "@foreverworks/mcp-kit";
 import type { AlertMail, AlertsPort } from "../../app/ports.js";
 import { ALERT_QUERY } from "../../domain/alerts.js";
 import { configError, fail, upstreamError } from "../../domain/errors.js";
-import { decodeEntities } from "../portal/html.js";
+import { decodeEntities } from "../html.js";
 import { GOOGLE_TOOLS, looksLikeGoogle } from "./google.js";
 import type { MailConfig } from "./source.js";
 

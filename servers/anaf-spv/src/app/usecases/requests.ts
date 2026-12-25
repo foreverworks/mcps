@@ -1,7 +1,7 @@
 import { fail, inputError, notFound } from "../../domain/errors.js";
 import { folded } from "../../domain/messages.js";
 import { isoAt } from "../../domain/dates.js";
-import { type CuiOnly, cuiOnlyAmong, fieldsFor, type RequestArgs, saysCuiOnly, typeView } from "../../domain/requests.js";
+import { type CuiOnly, cuiOnlyAmong, fieldsFor, type RequestArgs, saysCuiOnly, todayAt, typeView } from "../../domain/requests.js";
 import type { Deps, RequestForm } from "../ports.js";
 import { withSession } from "./session.js";
 
@@ -36,7 +36,7 @@ export const listDocumentTypes = async (deps: Deps, args: { readonly cif: string
     ok: true as const,
     identities: form.identities,
     cif,
-    types: offered.filter((t) => !held.some((h) => h.type === t)).map(typeView),
+    types: offered.filter((t) => !held.some((h) => h.type === t)).map((t) => typeView(t, !isPerson(cif))),
     ...(held.length > 0 ? { cui_only: held.map(cuiOnlyView) } : {}),
   };
 };
@@ -55,7 +55,7 @@ export const requestDocument = async (deps: Deps, args: RequestArgs & { readonly
   if (held !== undefined) {
     fail(inputError(`SPV makes "${type}" only for a company's CUI${held.source === "learned" ? ` (it said so on ${isoAt(held.learnedAtMs)}: ${held.spvSaid})` : ""}; nothing was sent. Request it for a CUI`));
   }
-  const fields = fieldsFor(type, args);
+  const fields = fieldsFor(type, args, { today: todayAt(deps.now()), company: !isPerson(cif) });
   const submitted = await withSession(deps, () => deps.portal.submitRequest({ cif, type, fields }));
   if (submitted.kind === "refused") {
     if (isPerson(cif) && saysCuiOnly(submitted.message)) {

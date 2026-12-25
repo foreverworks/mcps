@@ -39,7 +39,7 @@ const world = async (
   box.deliverCode("111111");
   clock.clock.t += 600_000;
   const mailKind = options.mail ?? "google";
-  const spv = makeFakeSpv({ mail: (code) => (mailKind === "silent" ? undefined : box.deliverCode(code)), ...(options.spv ? { refuse: options.spv } : {}) });
+  const spv = makeFakeSpv({ mail: (code) => (mailKind === "silent" ? undefined : box.deliverCode(code)), now: clock.now, ...(options.spv ? { refuse: options.spv } : {}) });
   const calls: string[] = [];
   const env = { ANAF_SPV_STATE_DIR: stateDir(), ...VAULT, ...(mailKind === "none" ? {} : MAIL), ...options.env };
   const transportFor = inMemory({
@@ -258,12 +258,12 @@ describe("messages", () => {
     const w = await world();
     const downloads = join(w.env.ANAF_SPV_STATE_DIR ?? "", "downloads");
     const saved = () => (existsSync(downloads) ? readdirSync(downloads) : []);
-    const row = { posted: "01.10.2026 10:00:00", archived: "01.12.2026 10:00:00", details: `Obligatii de plata pentru CNP ${CNP}`, bytes: pdf("x") };
+    const row = { posted: "01.10.2026, 10:00", archived: "01.12.2026, 10:00", details: `Obligatii de plata pentru CNP ${CNP}`, bytes: pdf("x") };
     w.spv.rows.push(
-      { ...row, type: "RASPUNS SOLICITARE", requestId: "190000002", fileName: "190000001_Obligatii_de_plata.pdf" },
-      { ...row, type: "DECIZIE", details: `Decizie pentru CIF ${CNP}`, fileName: "44000001_spv_plati.pdf" },
+      { ...row, id: "6000003", type: "RASPUNS SOLICITARE", requestId: "190000002", fileName: "190000001_Obligatii_de_plata.pdf" },
+      { ...row, id: "6000002", type: "DECIZIE", details: `Decizie pentru CIF ${CNP}`, fileName: "44000001_spv_plati.pdf" },
       // SPV names the bank report F2102 by its type only, with no id to check.
-      { ...row, type: "RASPUNS SOLICITARE", requestId: "190000003", details: `raport F2102_SPV pentru banca avand CUI=${CNP}`, fileName: "F2102_SPV_ANAF_f2102.xml.pdf" },
+      { ...row, id: "6000001", type: "RASPUNS SOLICITARE", requestId: "190000003", details: `raport F2102_SPV pentru banca avand CUI=${CNP}`, fileName: "F2102_SPV_ANAF_f2102.xml.pdf" },
     );
     const keyOf = async (args: Record<string, string>) => (await w.call("list_messages", args)).items[0].key as string;
 
@@ -311,8 +311,8 @@ describe("requests", () => {
   it("lists the types the live form offers, with the fields each takes", async () => {
     const w = await world();
     const types = await w.call("list_document_types");
-    expect(types.identities).toEqual([CNP]);
-    expect(types.types).toContainEqual({ type: "Duplicat declaratie unica", requires: ["year"], accepts: ["year"], month_set_by_spv: 12, note: expect.any(String) });
+    expect(types.identities).toEqual([CNP, COMPANY]);
+    expect(types.types).toContainEqual({ type: "Duplicat declaratie unica", requires: ["year"], accepts: ["year"], note: expect.any(String) });
     expect(types.types).toContainEqual({ type: "Obligatii de plata", requires: [], accepts: [] });
     expect(types.types.map((t: { type: string }) => t.type)).not.toContain("Bilant anual");
     await w.close();
@@ -322,8 +322,7 @@ describe("requests", () => {
     const w = await world();
     const asked = await w.call("request_document", { type: "obligatii de plata" });
     expect(asked).toMatchObject({ ok: true, request_id: "192000001", type: "Obligatii de plata", cif: CNP });
-    expect(w.spv.state.requests[0]).toMatchObject({ "form1:cui": CNP, "form1:TipDocument": "Obligatii de plata", "form1:AnRaportare": "", "form1:j_id1809650055_6bdd1248": "Trimite" });
-    expect(w.spv.state.requests[0]).not.toHaveProperty("form1:LunaRaportare");
+    expect(w.spv.state.requests[0]).toEqual({ actiune: "continua", contribuabil: { cnp: CNP, cif: "" }, solicitare: { detaliiSolicitare: { tipDocument: "Obligatii de plata" } } });
 
     expect(await w.call("await_reply", { request_id: "192000001", wait_seconds: 0 })).toMatchObject({ answered: false });
     w.spv.reply("192000001", "12.10.2026 15:02:00");
@@ -350,14 +349,14 @@ describe("requests", () => {
     expect((await w.call("request_document", { type: "Duplicat declaratie unica" })).error.message).toContain("needs year");
     expect((await w.call("request_document", { type: "Obligatii de plata", year: 2025 })).error.message).toContain("drop year");
     expect((await w.call("request_document", { type: "Bilant anual", year: 2025 })).error.message).toContain("does not offer");
-    expect((await w.call("request_document", { type: "Obligatii de plata", cif: "12345678" })).error.message).toContain("may request documents for");
+    expect((await w.call("request_document", { type: "Obligatii de plata", cif: "99999999" })).error.message).toContain("may request documents for");
     expect(w.spv.state.requests).toHaveLength(0);
 
     await w.call("request_document", { type: "Duplicat declaratie unica", year: 2025 });
-    expect(w.spv.state.requests[0]).toMatchObject({ "form1:AnRaportare": "2025" });
-    expect(w.spv.state.requests[0]).not.toHaveProperty("form1:LunaRaportare");
+    expect(w.spv.state.requests[0]).toMatchObject({ solicitare: { detaliiSolicitare: { tipDocument: "Duplicat declaratie unica", anRaportare: "2025" } } });
+    expect(w.spv.state.requests[0]?.["solicitare"]).not.toHaveProperty("detaliiSolicitare.lunaRaportare");
     await w.call("request_document", { type: "Interogari Banci", year: 2024, month: 3 });
-    expect(w.spv.state.requests[1]).toMatchObject({ "form1:AnRaportare": "2024", "form1:LunaRaportare": "3" });
+    expect(w.spv.state.requests[1]).toMatchObject({ solicitare: { detaliiSolicitare: { tipDocument: "Interogari Banci", anRaportare: "2024", lunaRaportare: "03" } } });
     await w.close();
   });
 
@@ -491,7 +490,6 @@ describe("declarations", () => {
     expect(filed).toMatchObject({ ok: true, filed: true, index_de_depunere: "16000001", form: "D212", year: 2025, cif: CNP, declaration: { file_name: "16000001_depunere.pdf", carries_index: true } });
     expect(filed.recipisa).toMatchObject({ file_name: "1200000001.pdf", message: { type: "RECIPISA" } });
     expect(w.spv.state.uploads).toHaveLength(1);
-    expect(w.spv.state.uploads[0]?.fields).toMatchObject({ form2_SUBMIT: "1", "form2:j_id217840501_cfbfbf7": "Transmitere formular" });
     expect(w.spv.state.uploads[0]?.file.bytes).toEqual(new Uint8Array(readFileSync(made.pdf.path)));
 
     expect((await w.call("submit_declaration", { pdf, confirm: true })).error).toMatchObject({ kind: "input", message: expect.stringContaining("index de depunere 16000001") });
@@ -500,13 +498,24 @@ describe("declarations", () => {
     await w.close();
   });
 
-  it("passes formularespv-pf's refusal on, and lets the same PDF be sent again", async () => {
+  it("passes SPV's refusal on, and lets the same PDF be sent again", async () => {
     const { w, inbox } = await setUp();
     const made = await w.call("validate_declaration", { xml: "D212.xml" });
     const pdf = fileThePdf(inbox, made.pdf.path);
     w.spv.state.uploadRefusal = "Declaraţia dumneavoastră nu a putut fi preluată.";
     expect((await w.call("submit_declaration", { pdf, confirm: true })).error).toMatchObject({ kind: "refused", message: expect.stringContaining("nu a putut fi preluată") });
     expect((await w.call("submit_declaration", { pdf, confirm: true })).index_de_depunere).toBe("16000002");
+    await w.close();
+  });
+
+  it("files nothing when SPV reads no declaration in the PDF", async () => {
+    const { w, inbox } = await setUp();
+    const made = await w.call("validate_declaration", { xml: "D212.xml" });
+    const pdf = fileThePdf(inbox, made.pdf.path);
+    w.spv.state.unreadablePdf = true;
+    expect((await w.call("submit_declaration", { pdf, confirm: true })).error).toMatchObject({ kind: "refused", message: expect.stringContaining("read no declaration in this PDF") });
+    expect(w.spv.state.uploads).toHaveLength(0);
+    expect((await w.call("submit_declaration", { pdf, confirm: true })).index_de_depunere).toBe("16000001");
     await w.close();
   });
 });
@@ -612,7 +621,7 @@ describe("a filing's status", () => {
   it("says where to look once the service no longer lists a filing, and needs the tax id of one it did not file", async () => {
     const w = await world({ filings: filings() });
     const gone = await w.call("declaration_status", { reference: "INTERNT-1999999901-2025", cif: COMPANY, receipt: false });
-    expect(gone).toMatchObject({ ok: true, found: false, index: "1999999901", next: expect.stringContaining('"Duplicat Recipisa" with registration_number INTERNT-1999999901-2025') });
+    expect(gone).toMatchObject({ ok: true, found: false, index: "1999999901", next: expect.stringContaining('"Duplicat Recipisa" with registration_number 1999999901 (the filing\'s index; INTERNT-1999999901-2025 is read the same)') });
     expect((await w.call("declaration_status", { reference: "1300000002" })).error).toMatchObject({ kind: "input", message: expect.stringContaining("cif is required") });
     expect((await w.call("declaration_status", { reference: "D100 of September", cif: COMPANY })).error).toMatchObject({ kind: "input" });
     expect((await w.call("declaration_status", { reference: "1300000002", cif: "RO0123" })).error).toMatchObject({ kind: "input", message: expect.stringContaining("not a CNP") });
@@ -659,7 +668,7 @@ describe("the contact form", () => {
       ok: true,
       dry_run: true,
       sent: false,
-      form: { preselected: COMPANY, identities: [{ cif: COMPANY }, { cif: CNP, label: `${CNP} -- POPESCU ANA` }] },
+      form: { preselected: COMPANY, identities: [{ cif: CNP, label: `${CNP} -- POPESCU ANA` }, { cif: COMPANY, label: `${COMPANY} -- EXEMPLU S.R.L.` }] },
       message: { cif: CNP, identity: `${CNP} -- POPESCU ANA`, category: { value: "3", label: "Asistență și îndrumare de specialitate în domeniul fiscal" } },
     });
     expect(dry.message.text).toBe('Buna ziua, as dori "informatii" - programul de lucru...\nMultumesc.');
@@ -671,7 +680,7 @@ describe("the contact form", () => {
   it("checks the identity, the category, the subcategory and the text against the live form before anything is sent", async () => {
     const w = await world({ env: { MCP_FILE_ROOTS: inbox() } });
     const errorFor = async (args: Record<string, unknown>) => (await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false, ...args })).error;
-    expect(await errorFor({ cif: "2990101999998" })).toMatchObject({ kind: "input", message: expect.stringContaining(`${COMPANY}, ${CNP}`) });
+    expect(await errorFor({ cif: "2990101999998" })).toMatchObject({ kind: "input", message: expect.stringContaining(`${CNP}, ${COMPANY}`) });
     expect(await errorFor({ category: 4 })).toMatchObject({ kind: "input" });
     expect(await errorFor({ subcategory: 30 })).toMatchObject({ kind: "input", message: "category 3 takes no subcategory; drop it" });
     expect((await errorFor({ category: 1 })).message).toContain("30 (Cereri)");
@@ -717,15 +726,7 @@ describe("the contact form", () => {
     });
     expect(sent.next).toContain("50000000001");
     expect(w.spv.state.contacts).toHaveLength(1);
-    expect(w.spv.state.contacts[0]?.fields).toEqual({
-      "org.apache.struts.taglib.html.TOKEN": "tok-1",
-      cif_ales: CNP,
-      categSolicit: "3",
-      subcategSolicit: "0",
-      textintrebare: TEXT.replaceAll("\n", "\r\n"),
-      submit: "submit",
-    });
-    expect(w.spv.state.contacts[0]?.file).toBeUndefined();
+    expect(w.spv.state.contacts[0]).toEqual({ cif: CNP, category: "3", subcategory: undefined, text: TEXT, file: undefined });
 
     const again = await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false });
     expect(again.error).toMatchObject({ kind: "input", message: expect.stringContaining("registered on 2026-10-12 as 50000000001") });
@@ -735,13 +736,18 @@ describe("the contact form", () => {
     await w.close();
   });
 
-  it("calls a form that comes back without a registration number refused, and lets the same message be sent again", async () => {
+  it("passes a refusal on and lets the message be sent again, but holds back one whose answer carries no number", async () => {
     const w = await world({ env: { MCP_FILE_ROOTS: inbox() } });
+    w.spv.state.contactRefusal = "Serviciul este momentan indisponibil";
+    const refused = await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false });
+    expect(refused.error).toMatchObject({ kind: "refused", message: expect.stringContaining("did not register the message: Serviciul este momentan indisponibil") });
+    w.spv.state.contactRefusal = undefined;
     w.spv.state.contactSilently = true;
-    const failed = await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false });
-    expect(failed.error).toMatchObject({ kind: "refused", message: expect.stringContaining("did not register") });
+    const silent = await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false });
+    expect(silent.error).toMatchObject({ kind: "drift", message: expect.stringContaining("SPV may have taken it") });
     w.spv.state.contactSilently = false;
-    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false })).registration_number).toBe("50000000002");
+    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false })).error).toMatchObject({ kind: "input", message: expect.stringContaining("its answer never came") });
+    expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false, again: true })).registration_number).toBe("50000000003");
     await w.close();
   });
 });
@@ -768,7 +774,7 @@ describe("configuration", () => {
   it("takes the password from a file with the user name from a variable", async () => {
     const clock = makeClock();
     const box = makeMailbox(clock.now);
-    const spv = makeFakeSpv({ mail: box.deliverCode });
+    const spv = makeFakeSpv({ mail: box.deliverCode, now: clock.now });
     const dir = stateDir();
     const passwordFile = join(dir, "password");
     const { writeFileSync } = await import("node:fs");
@@ -794,7 +800,7 @@ describe("keepalive", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const w = await world({ env: { ANAF_SPV_KEEPALIVE_MIN: "1" } });
     await w.call("login");
-    const loads = () => w.spv.state.pageLoads;
+    const loads = () => w.spv.state.messageOpens;
     const before = loads();
     await vi.advanceTimersByTimeAsync(60_000);
     await vi.waitFor(() => expect(loads()).toBe(before + 1));
@@ -804,6 +810,63 @@ describe("keepalive", () => {
     await vi.advanceTimersByTimeAsync(180_000);
     expect(loads()).toBe(before + 2);
     expect(w.spv.state.passwordPosts).toBe(1);
+    await w.close();
+  });
+});
+
+describe("SPV's tokens and pages", () => {
+  it("refreshes the access token as it lapses, one refresh at a time, and signs in again once the refresh token has lapsed", async () => {
+    const w = await world();
+    await w.call("login");
+    w.clock.clock.t += 6 * 60_000;
+    const [a, b] = await Promise.all([w.call("list_messages"), w.call("list_messages", { type: "plata" })]);
+    expect(a.total).toBe(3);
+    expect(b.matched).toBe(1);
+    expect(w.spv.state).toMatchObject({ refreshes: 1, staleRefreshes: 0, passwordPosts: 1 });
+    w.clock.clock.t += 16 * 60_000;
+    expect((await w.call("list_messages")).total).toBe(3);
+    expect(w.spv.state).toMatchObject({ refreshes: 1, passwordPosts: 2, codePosts: 2 });
+    await w.close();
+  });
+
+  it("reads every page of the list", async () => {
+    const w = await world();
+    w.spv.state.pageSize = 2;
+    const listed = await w.call("list_messages");
+    expect(listed.total).toBe(3);
+    expect(listed.items.map((i: { type: string }) => i.type)).toEqual(["DECIZIE", "RASPUNS SOLICITARE", "PLATA"]);
+    expect(w.spv.state.pageLoads).toBe(2);
+    const plata = listed.items[2];
+    expect(await w.call("download_message", { key: plata.key })).toMatchObject({ ok: true, file_name: "44000001_spv_plati.pdf" });
+    await w.close();
+  });
+
+  it("downloads a document SPV serves from its document store", async () => {
+    const w = await world();
+    w.spv.state.pluginDownloads = true;
+    const plata = (await w.call("list_messages", { type: "PLATA" })).items[0];
+    const saved = await w.call("download_message", { key: plata.key });
+    expect(saved).toMatchObject({ ok: true, file_name: "44000001_spv_plati.pdf", bytes: (ROWS[2]?.bytes ?? new Uint8Array()).byteLength });
+    await w.close();
+  });
+
+  it("carries a ledger written before the new portal over by content, saving nothing twice", async () => {
+    const w = await world();
+    expect((await w.call("sync_messages")).saved).toHaveLength(3);
+    const file = join(String(w.env["ANAF_SPV_STATE_DIR"]), "synced.json");
+    const ledger = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify(Object.fromEntries(Object.values(ledger).map((e, i) => [`${i}abcdef012345678`, e]))));
+    expect(await w.call("sync_messages")).toMatchObject({ listed: 3, already_saved: 3, saved: [] });
+    expect(Object.keys(JSON.parse(readFileSync(file, "utf8")) as object)).toEqual(expect.arrayContaining(ROWS.map((r) => r.id)));
+    expect(await w.call("sync_messages")).toMatchObject({ already_saved: 3, saved: [] });
+    await w.close();
+  });
+
+  it("says which host did not answer", async () => {
+    const w = await world();
+    w.spv.state.down = true;
+    const failed = await w.call("list_messages");
+    expect(failed.error.message).toContain("did not answer (ECONNREFUSED)");
     await w.close();
   });
 });

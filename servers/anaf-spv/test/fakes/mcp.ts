@@ -89,7 +89,7 @@ export const vaultServer = (calls: string[], item = "item-1") => {
   server.registerTool("get_password", { inputSchema: { id: z.string(), previous: z.boolean().default(false) } }, async (args) => {
     calls.push(`get_password ${args.id}`);
     if (args.id !== item) return { ...text({ error: { kind: "not_found", message: "no such item" } }), isError: true };
-    return text({ id: item, name: "pfinternet.anaf.ro", username: USERNAME, password: PASSWORD, urls: ["https://pfinternet.anaf.ro/my.policy"] });
+    return text({ id: item, name: "spv.anaf.ro", username: USERNAME, password: PASSWORD, urls: ["https://spv.anaf.ro/spv/"] });
   });
   return server;
 };

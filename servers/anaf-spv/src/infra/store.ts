@@ -6,47 +6,99 @@ import { rm } from "node:fs/promises";
 import type { ContactEntry, ContactLedgerPort, CuiOnlyPort, DeclarationEntry, DeclarationLedgerPort, LedgerPort, SessionStore, SyncedEntry } from "../app/ports.js";
 import { folded } from "../domain/messages.js";
 import type { CuiOnly } from "../domain/requests.js";
-import type { Cookies, PendingLogin, Session } from "../domain/session.js";
+import type { Cookie, PendingLogin, Session, SignInState, Tokens } from "../domain/session.js";
 import { makeSerial } from "./serial.js";
 
 /**
- * The state dir (docs/configuration.md): `session.json` (the cookies that ARE
+ * The state dir (docs/configuration.md): `session.json` (the tokens that ARE
  * the session), `pending.json` (a sign-in waiting for its code),
  * `synced.json` (what sync_messages has saved), `contact.json` (what the
  * contact form was sent), `cui-only.json` (the request types SPV makes only
- * for a company), `declarations.json` (the filing PDFs made and filed) and
- * formularespv-pf's own `forms-session.json` and `forms-pending.json`. All 0600: a session is as good as the password for
- * as long as SPV honours it.
+ * for a company) and `declarations.json` (the filing PDFs made and filed).
+ * All 0600: a session is as good as the password for as long as SPV
+ * honours it.
  *
  * A file that does not read as what it should be is treated as absent: a
- * session is then signed in again, a ledger rebuilt (the files it listed are
- * still in the outbox, and saving the same bytes again finds them there).
+ * session is then signed in again (a session or a pending sign-in from the
+ * old portal reads so), a ledger rebuilt (the files it listed are still in
+ * the outbox, and saving the same bytes again finds them there).
  */
 
-const isCookies = (v: unknown): v is Cookies => typeof v === "object" && v !== null && Object.values(v).every((x) => typeof x === "string");
+const isString = (v: unknown): v is string => typeof v === "string";
+const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const record = (v: unknown): Readonly<Record<string, unknown>> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+
+const asTokens = (v: unknown): Tokens | undefined => {
+  const t = record(v);
+  return t !== undefined && isString(t["access"]) && isString(t["refresh"]) && isNumber(t["accessExpiresAtMs"]) && isNumber(t["refreshExpiresAtMs"])
+    ? { access: t["access"], refresh: t["refresh"], accessExpiresAtMs: t["accessExpiresAtMs"], refreshExpiresAtMs: t["refreshExpiresAtMs"] }
+    : undefined;
+};
 
 const asSession = (v: unknown): Session | undefined => {
-  const s = v as Partial<Session> | undefined;
-  return s !== undefined && isCookies(s.cookies) && typeof s.username === "string" && typeof s.signedInAtMs === "number" && typeof s.lastOkAtMs === "number"
-    ? { cookies: s.cookies, username: s.username, signedInAtMs: s.signedInAtMs, lastOkAtMs: s.lastOkAtMs }
+  const s = record(v);
+  const tokens = asTokens(s?.["tokens"]);
+  return s !== undefined && tokens !== undefined && isString(s["id"]) && isString(s["username"]) && isNumber(s["signedInAtMs"]) && isNumber(s["lastOkAtMs"])
+    ? { id: s["id"], tokens, username: s["username"], signedInAtMs: s["signedInAtMs"], lastOkAtMs: s["lastOkAtMs"] }
     : undefined;
+};
+
+const asCookie = (v: unknown): Cookie | undefined => {
+  const c = record(v);
+  return c !== undefined && isString(c["name"]) && isString(c["value"]) && isString(c["domain"]) && typeof c["hostOnly"] === "boolean" && isString(c["path"])
+    ? { name: c["name"], value: c["value"], domain: c["domain"], hostOnly: c["hostOnly"], path: c["path"] }
+    : undefined;
+};
+
+const asSignIn = (v: unknown): SignInState | undefined => {
+  const s = record(v);
+  const form = record(s?.["form"]);
+  const jar = s?.["jar"];
+  const fields = form?.["fields"];
+  if (s === undefined || form === undefined || !Array.isArray(jar) || !Array.isArray(fields) || !isString(form["action"]) || !isString(s["verifier"]) || !isString(s["state"])) return undefined;
+  const cookies = jar.map(asCookie);
+  const pairs = fields.filter((f): f is [string, string] => Array.isArray(f) && f.length === 2 && isString(f[0]) && isString(f[1]));
+  if (cookies.some((c) => c === undefined) || pairs.length !== fields.length) return undefined;
+  const codeField = form["codeField"];
+  return {
+    jar: cookies.filter((c): c is Cookie => c !== undefined),
+    form: { action: form["action"], fields: pairs.map(([n, x]) => [n, x] as const), ...(isString(codeField) ? { codeField } : {}) },
+    verifier: s["verifier"],
+    state: s["state"],
+  };
 };
 
 const asPending = (v: unknown): PendingLogin | undefined => {
-  const p = v as Partial<PendingLogin> | undefined;
-  return p !== undefined && isCookies(p.cookies) && typeof p.username === "string" && typeof p.startedAtMs === "number"
-    ? { cookies: p.cookies, username: p.username, startedAtMs: p.startedAtMs }
-    : undefined;
+  const p = record(v);
+  const signIn = asSignIn(p?.["signIn"]);
+  return p !== undefined && signIn !== undefined && isString(p["username"]) && isNumber(p["startedAtMs"]) ? { signIn, username: p["username"], startedAtMs: p["startedAtMs"] } : undefined;
 };
 
-/** A site's session files: `session.json` and `pending.json` for SPV, `<prefix>-session.json` and `<prefix>-pending.json` for another site. */
-export const makeSessionStore = (stateDir: string, prefix = ""): SessionStore => {
-  const sessionFile = join(stateDir, `${prefix}session.json`);
-  const pendingFile = join(stateDir, `${prefix}pending.json`);
+/**
+ * The session files. Every write of the session goes through one lock on
+ * the state dir (`session.lock`), so a refresh, which replaces the refresh
+ * token, and a sign-in never write over each other.
+ */
+export const makeSessionStore = (stateDir: string): SessionStore => {
+  const sessionFile = join(stateDir, "session.json");
+  const pendingFile = join(stateDir, "pending.json");
+  const read = async () => asSession(await readJsonFile<unknown>(sessionFile));
+  const locked = lockOn(stateDir, "session.lock", 120_000);
+  const update: SessionStore["update"] = (change) =>
+    locked(async () => {
+      const current = await read();
+      const next = await change(current);
+      if (next === undefined) return current;
+      await writeJsonFile(sessionFile, next);
+      return next;
+    });
   return {
-    read: async () => asSession(await readJsonFile<unknown>(sessionFile)),
-    write: (session) => writeJsonFile(sessionFile, session),
-    clear: () => rm(sessionFile, { force: true }),
+    read,
+    write: async (session) => {
+      await update(async () => session);
+    },
+    update,
+    clear: () => locked(() => rm(sessionFile, { force: true })),
     readPending: async () => asPending(await readJsonFile<unknown>(pendingFile)),
     writePending: (pending) => writeJsonFile(pendingFile, pending),
     clearPending: () => rm(pendingFile, { force: true }),
@@ -167,21 +219,15 @@ const lockOn = (stateDir: string, name: string, waitMs: number): Exclusive => {
 
 /**
  * One sign-in at a time, so two callers that both find the session dead make
- * SPV send one code, not two. It covers formularespv-pf's sign-in too: both
- * sites e-mail their codes from the same address, so two sign-ins at once
- * could each take the other's code. A sign-in waits at most a few minutes for
- * its mail.
+ * SPV send one code, not two (two sign-ins at once could each take the
+ * other's code). A sign-in waits at most a few minutes for its mail.
  */
 export const makeExclusive = (stateDir: string): Exclusive => lockOn(stateDir, "login.lock", 200_000);
 
-/** One operation at a time on formularespv-pf's session. */
-export const makeFormsLock = (stateDir: string): Exclusive => lockOn(stateDir, "forms.lock", 600_000);
-
 /**
- * One portal operation at a time on the session: SPV keeps one rendered
- * message list per session and a download link is a row's position in it, so
- * another listing between a listing and its download shifts the rows under
- * it. A sync of fifty documents holds it for a few
- * minutes; a waiter gives up after ten.
+ * One portal operation at a time on the session: SPV answers a download on
+ * the page of the list it showed last, and a wizard (a request, a contact
+ * message, a filing) walks its steps in order. A sync of fifty documents
+ * holds it for a few minutes; a waiter gives up after ten.
  */
 export const makePortalLock = (stateDir: string): Exclusive => lockOn(stateDir, "portal.lock", 600_000);
