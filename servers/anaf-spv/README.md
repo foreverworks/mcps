@@ -2,7 +2,7 @@
 
 Read and keep what ANAF, Romania's tax authority, posts to your Spațiul Privat
 Virtual (SPV, the private mailbox every taxpayer has on
-[pfinternet.anaf.ro](https://pfinternet.anaf.ro)) from your AI assistant:
+[spv.anaf.ro](https://spv.anaf.ro)) from your AI assistant:
 decisions, summonses, notifications, payment confirmations and answers. It also
 requests documents, writes to ANAF through SPV's contact form (a dry run unless
 you say otherwise), validates declarations (D212, the annual income return;
@@ -15,8 +15,8 @@ your client asks you before each call.
 a user name and password, not a qualified certificate; its password in a file
 or a vault MCP server; and a mail MCP server that reads the mailbox SPV sends
 sign-in codes to (without one, someone types each code). Validating a
-declaration also needs Java 8 or newer. ANAF has no API for such an account, so
-the server reads SPV's web pages.
+declaration also needs Java 8 or newer. ANAF publishes no API for such an
+account, so the server calls the one SPV's own web app calls.
 
 ## What you can ask
 
@@ -128,27 +128,26 @@ A mail MCP server, read by a driver chosen at each sign-in
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `ANAF_SPV_KEEPALIVE_MIN` | no | Load a page every N minutes while a session is stored, so SPV's idle timeout does not end it (each new sign-in e-mails a code). `0`, the default, is off. |
-| `ANAF_SPV_STATE_DIR` | no | Where `session.json`, `pending.json`, `synced.json`, `contact.json`, `cui-only.json`, `declarations.json` and formularespv-pf's `forms-session.json` live, all 0600; the default is in [docs/configuration.md](../../docs/configuration.md). It holds a live session: keep it readable by the server's user only. |
+| `ANAF_SPV_KEEPALIVE_MIN` | no | Load the message list every N minutes while a session is stored, which refreshes SPV's tokens, so the session outlives SPV's 15 idle minutes (each new sign-in e-mails a code). Keep N under 15. `0`, the default, is off. |
+| `ANAF_SPV_STATE_DIR` | no | Where `session.json` (SPV's tokens), `pending.json`, `synced.json`, `contact.json`, `cui-only.json` and `declarations.json` live, all 0600; the default is in [docs/configuration.md](../../docs/configuration.md). It holds a live session: keep it readable by the server's user only. |
 | `ANAF_SPV_DOWNLOADS_DIR` | no | The outbox downloads land in. Default `<state dir>/downloads`. |
 | `ANAF_SPV_JAVA` | for declarations | The Java runtime ANAF's DUKIntegrator runs on (8 or newer). Default `java`. |
 | `ANAF_SPV_DUK_DIR` | no | Where DUKIntegrator kits are built and kept, one per form and package. Default `<state dir>/duk`. |
-| `ANAF_SPV_PORTAL` | no | The portal. Default `https://pfinternet.anaf.ro`. |
-| `ANAF_SPV_FORMS_PORTAL` | no | Where a person files declarations, a sign-in of its own. Default `https://formularespv-pf.anaf.ro`. |
+| `ANAF_SPV_PORTAL_URL` | no | The portal, whose `/spv/env-config.js` names its API and sign-in. Default `https://spv.anaf.ro`. |
 | `ANAF_SPV_STATUS_SERVICE` | no | ANAF's public status service for filings. Default `https://stare.anaf.ro/StareD112`. |
 
 A file a tool takes (a declaration's XML, an attachment) goes in byte for byte,
 by path only, from the server's file roots (`MCP_FILE_ROOTS`). Files come out
 into the outbox at mode 0640, whole or not at all, and never over a file holding
 other bytes (that one gets the next numbered name); a `save_dir` must be a
-folder inside it. Under `MCP_EGRESS_ALLOW`, allow `pfinternet.anaf.ro`,
-`formularespv-pf.anaf.ro`, `static.anaf.ro`, `stare.anaf.ro` and the vault and
-mail servers' hosts. The variables every server shares are in
+folder inside it. Under `MCP_EGRESS_ALLOW`, allow `spv.anaf.ro`,
+`api-spv.anaf.ro`, `auth.anaf.ro`, `static.anaf.ro`, `stare.anaf.ro` and the
+vault and mail servers' hosts. The variables every server shares are in
 [docs/configuration.md](../../docs/configuration.md).
 
 ### Getting the SPV account ready
 
-1. Check that the account signs in at pfinternet.anaf.ro with a user name and
+1. Check that the account signs in at spv.anaf.ro with a user name and
    password. A person registers one on anaf.ro, online with an identity
    document or at an ANAF office.
 2. Find the mailbox SPV sends codes to (the address in SPV's "Editare
@@ -205,7 +204,7 @@ declaration, and your client asks you before each call.
 
 | Tool | Access | What it does |
 |---|---|---|
-| `list_document_types` | read | What the live request form offers, and the fields each type takes. |
+| `list_document_types` | read | What the live "Solicitări informații" form offers, and the fields each type takes. |
 | `request_document` | write | Ask SPV for a document; free, and its answer arrives as a message. |
 | `await_reply` | read | Wait for the answer to a request (up to 120 seconds a call), and save it. |
 | `submit_contact_form` | write | Write to ANAF through SPV's contact form; a dry run by default, the registration number when sent. |
@@ -215,7 +214,7 @@ declaration, and your client asks you before each call.
 | Tool | Access | What it does |
 |---|---|---|
 | `validate_declaration` | read | ANAF's own validator for a D212, D100, D300 or D112 and its period: the errors verbatim, what it makes payable, and the filing PDF, checked to carry the XML. |
-| `submit_declaration` | **money** | File a D212's PDF at formularespv-pf: the index de depunere (filing index), then SPV's RECIPISA (receipt). A D100's, D300's or D112's is checked, then refused before anything is sent. |
+| `submit_declaration` | **money** | File a D212's PDF through SPV's "Depunere declarații": the index de depunere (filing index), then SPV's RECIPISA (receipt). A D100's, D300's or D112's is checked, then refused before anything is sent. |
 | `declaration_status` | read | A filing's state at ANAF and its signed receipt, by its number, from ANAF's public status page. No sign-in. |
 
 ## Money
@@ -274,7 +273,7 @@ and call again; nothing reached SPV.
 **`not_found`.** No message with that key, or no reply yet. `list_messages`
 gives every key; a reply appears a minute or two after `request_document`.
 
-**`refused`.** SPV refused a request, or formularespv-pf a file, in its own
+**`refused`.** SPV refused a request, a message or a file, in its own
 words. For a request, `list_document_types` gives the fields each type takes.
 
 **`wrong_document`.** SPV served a file named for another message; nothing was
@@ -283,20 +282,28 @@ saved. Download the same key again, and if it repeats, please report it.
 **`unsupported`.** The declaration needs something this server does not have
 ([Money](#money)). Nothing was sent; the message says where the PDF can go.
 
-**`api`.** Status 0: SPV was unreachable. Another status: SPV failed, as it
-often does during maintenance at night and on weekends. Try again later.
+**`api`.** "did not answer": the host it names was unreachable. Another
+status: SPV failed, as it often does during maintenance at night and on
+weekends. Try again later. A failure after something was sent says that SPV
+may have taken it: look in SPV before sending it again.
 
-**`drift`.** SPV's pages changed under this server. It needs updating; please
-report the message.
+**`drift`.** SPV's answers changed under this server; the message names the
+keys it found. It needs updating; please report the message.
 
 ## How it works
 
 ### Signing in
 
-SPV's front door is an F5 access policy (`/my.policy`) with two forms: the
-user name and password, then the e-mailed code, good for 300 seconds. The
-session is then only cookies, stored 0600. When a page sends the client back
-to `/my.policy`, the session has ended: the tool signs in and calls again, and
+spv.anaf.ro is a web app over a JSON API (FlowX) at api-spv.anaf.ro; its
+public `/spv/env-config.js` names the API and the Keycloak client the app
+signs in with, and the server reads it (by pattern, never run) once an hour.
+A sign-in is the app's own: an authorization with PKCE at SPV's Keycloak,
+which hands over to ANAF's sign-in pages on auth.anaf.ro for the user name and
+password, then the e-mailed code, good for 300 seconds. The session is then
+SPV's tokens, stored 0600: an access token for 5 minutes and a refresh token
+for 15. The server refreshes the access token as it lapses, one refresh at a
+time per state dir (`session.lock`), and SPV hands out a new refresh token
+each time. When SPV refuses the tokens, the tool signs in and calls again, and
 callers that meet it together cause one code, not two (one sign-in at a time
 per state dir). The credential is read at each sign-in and never kept; neither
 it nor a code appears in an answer, the audit line or the state dir.
@@ -322,12 +329,13 @@ A driver that sees no new code in time leaves the sign-in open for
 
 ### Messages and downloads
 
-**A message is named by a `key`**, a hash of what its row shows: SPV gives a
-row no id, only a download link that is its position in the list last
-rendered. So a download lists first, and nothing else reaches the portal until
-the listing and its downloads end, from any process on the same state dir
-(`portal.lock`); otherwise a reply posted in between would shift the rows and
-save one request's PDF under another's metadata.
+**A message is named by a `key`**, SPV's own id for it. The list comes in
+pages of SPV's choosing, and the server reads them all. A download is asked
+for on the page the row is on, so nothing else reaches SPV until a listing and
+its downloads end, from any process on the same state dir (`portal.lock`). A
+`synced.json` written by 0.1, keyed by a hash of each row, is carried over by
+content: a message whose bytes it already holds is recorded under its id and
+not saved again.
 
 **The file's name is checked against its row.** A name carrying another row's
 id fails as `wrong_document`, and nothing is saved; a name with no such id (a
@@ -348,8 +356,16 @@ repository's google server.
 
 ### Requests
 
-The request form's own script decides which of year, month, registration
-number and PUI each type takes; `src/domain/requests.ts` follows it. SPV
+The "Solicitări informații" form decides which of year, month, registration
+number, a month range and a secondary office each type takes, and in what
+range; `src/domain/requests.ts` follows it. A year runs from 2011 (later for
+some types) to the current one, a month no later than the current one, a D208
+takes only June or December, a Duplicat Recipisa takes the filing's index
+(digits, at most 15; `INTERNT-<index>-<year>` is read as its index), a
+Neconcordante D394 a month range, and a company's Fisa Rol types a secondary
+office's CUI (`pui`). A type that needs a supporting archive is listed, but
+this server sends none, so SPV refuses it and the answer says why.
+"Solicitări eliberare documente" (certificates) is not covered. SPV
 answers a registered request with a RASPUNS SOLICITARE message carrying its
 id, usually within a couple of minutes. Some types on a person's list are made
 only for a company, and SPV refuses them for a CNP. `list_document_types`
@@ -372,8 +388,9 @@ jpg, gif or png, at most 10 MB). ANAF answers a sent message later in SPV.
   diacritics stripped, typographic marks made plain, the attachment's name and
   SHA-256.
 - **The same message is not sent twice** without `again: true`, even when a
-  post's answer never came (`contact.json`). A page with no registration
-  number is `refused`: the form answers a bad post with itself.
+  post's answer never came (`contact.json`). A message SPV refuses in its own
+  words is `refused` and may be sent again; an answer with no registration
+  number is `drift`, and the message counts as possibly sent.
 
 ### Declarations
 
@@ -427,10 +444,10 @@ file is refused before validation.
 
 #### Filing a D212
 
-`submit_declaration` signs in to formularespv-pf.anaf.ro with SPV's user name,
-password and e-mailed code, in a session of its own (one sign-in at a time
-across both: their codes come from one address). An accepted file gets an
-index de depunere. SPV then posts a DECLARATIE (`<index>_depunere.pdf`) and a
+`submit_declaration` files through SPV's "Depunere declarații" on the same
+session as every other tool: it uploads the PDF, has SPV read the declaration
+in it (a PDF SPV reads none in is refused, and nothing is filed), and files
+it. An accepted file gets an index de depunere. SPV then posts a DECLARATIE (`<index>_depunere.pdf`) and a
 RECIPISA within seconds; the tool downloads both and says whether the
 DECLARATIE carries the index. The RECIPISA names the index de încărcare, an
 unrelated number that ANAF's status service knows the filing by.
@@ -455,6 +472,8 @@ document request.
 
 - **Only a user name, password and e-mailed code.** An account that signs in
   with a qualified certificate is not supported.
+- **Not every SPV form.** "Solicitări eliberare documente" is not covered, and
+  no request carries a supporting archive.
 - **Only a D212 is filed here.** All four forms are validated, for the periods
   the packages above cover; a D100, D300 or D112 is filed through
   e-guvernare.ro ([Money](#money)). A contestation is not offered.

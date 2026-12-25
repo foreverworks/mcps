@@ -14,7 +14,7 @@ a code a person read.
 ## 0. What you are building
 
 ```text
-you (an MCP client) --> anaf-spv --> pfinternet.anaf.ro (SPV)
+you (an MCP client) --> anaf-spv --> spv.anaf.ro (SPV)
                            |
                            +--> a vault MCP server  (the SPV user name and password)
                            +--> a mail MCP server   (the code SPV e-mails at every sign-in)
@@ -29,7 +29,7 @@ one, every sign-in waits for someone to type the code.
 
 | Need | How to check | If missing |
 |---|---|---|
-| An SPV account for a person ("persoană fizică") that signs in with a **user name and password** | Ask the user how they sign in at pfinternet.anaf.ro. A qualified-certificate login is a different door and is not supported. | They register on anaf.ro, online with an identity document or at an ANAF office. |
+| An SPV account for a person ("persoană fizică") that signs in with a **user name and password** | Ask the user how they sign in at spv.anaf.ro. A qualified-certificate login is a different door and is not supported. | They register on anaf.ro, online with an identity document or at an ANAF office. |
 | The **mailbox** SPV sends codes to | Search it for mail from `Autentificare.SpatiuPrivat@anaf.ro` with the subject "Cod de siguranta". Old codes prove it is the right one. Do not read the codes out. | Ask the user which address is registered in SPV ("Editare profil"). |
 | Node.js 22.19 or newer | `node --version` | Install it. |
 | Java 8 or newer, only to validate declarations | `java -version` | Install it, or skip it: everything else works without it. |
@@ -65,7 +65,7 @@ For example, a vault server whose tool is `get_item`, taking
 
 ```bash
 ANAF_SPV_VAULT_MCP_COMMAND='["npx","-y","example-vault-mcp"]'
-ANAF_SPV_VAULT_ITEM=pfinternet.anaf.ro
+ANAF_SPV_VAULT_ITEM=spv.anaf.ro
 ANAF_SPV_VAULT_TOOL=get_item
 ANAF_SPV_VAULT_ARGS='{"name":"{{item}}"}'
 ANAF_SPV_VAULT_PASSWORD_FIELD=login.password
@@ -153,9 +153,9 @@ env = { ANAF_SPV_VAULT_MCP_URL = "...", ANAF_SPV_VAULT_ITEM = "...", ANAF_SPV_MA
 **One service for several clients.** Run it with `MCP_HTTP_PORT`, a token per
 client and a user of its own, as [docs/deploying.md](../../../docs/deploying.md)
 describes, with a state directory only that user can read
-(`ANAF_SPV_STATE_DIR`). Under `MCP_EGRESS_ALLOW`, allow `pfinternet.anaf.ro`,
-`formularespv-pf.anaf.ro`, `static.anaf.ro`, `stare.anaf.ro` and the vault and
-mail servers' hosts (`127.0.0.1` for local ones). One service holds one
+(`ANAF_SPV_STATE_DIR`). Under `MCP_EGRESS_ALLOW`, allow `spv.anaf.ro`,
+`api-spv.anaf.ro`, `auth.anaf.ro`, `static.anaf.ro`, `stare.anaf.ro` and the
+vault and mail servers' hosts (`127.0.0.1` for local ones). One service holds one
 session for every client, so the user gets fewer code e-mails.
 
 Restart the client (or add the server again) for it to see a new server.
@@ -210,15 +210,15 @@ papers, and back it up.
 | `login_refused`, `step: password` | SPV refused the user name or password; its words are in `message`. | Do not retry in a loop. Check with the user, and fix the vault item or the file. |
 | `login_refused`, `step: code` | The code was wrong or stale. | `login` again, and pass only the newest code. |
 | `wrong_document` | SPV served another message's file; nothing was saved. | Download the same key again; report it if it repeats. |
-| `drift` | SPV's pages changed. | Report it with the message; nothing else will fix it. |
-| `api`, status 0 or 5xx | SPV is down, often at night and on weekends. | Try again later. |
+| `drift` | SPV's answers changed; the message names the keys it found. | Report it with the message; nothing else will fix it. |
+| `api`, "did not answer" or 5xx | SPV is down, often at night and on weekends. | Try again later. If the message says SPV may have taken what was sent, look in SPV before sending it again. |
 
 ## 8. What to tell the user when you are done
 
 - Where their documents are saved, and when `sync_messages` runs.
 - That every sign-in sends them a code e-mail they can ignore, and roughly how
-  often: a session lasts while it is used, and `ANAF_SPV_KEEPALIVE_MIN` keeps
-  an idle one alive.
+  often: a session lasts while it is used (SPV ends one idle for 15 minutes),
+  and `ANAF_SPV_KEEPALIVE_MIN`, under 15, keeps an idle one alive.
 - That the password stays where they keep it (the vault or the file), and
   changing it there is all a rotation takes.
 - That the server sends ANAF something only when asked: a document request
