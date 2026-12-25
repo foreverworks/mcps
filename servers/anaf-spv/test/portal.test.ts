@@ -170,6 +170,9 @@ describe("a request", () => {
     expect(requestIdIn({ solicitare: { idSolicitare: 192000001 } })).toBe("192000001");
     expect(requestIdIn({ numarSolicitare: "192000002" })).toBe("192000002");
     expect(requestIdIn({ confirmare: { nrCerere: "x" } })).toBeUndefined();
+    expect(requestIdIn({ id: 5, confirmare: { id: "6" } })).toBeUndefined();
+    expect(requestIdIn({ solicitare: { id: 7 } })).toBe("7");
+    expect(requestIdIn({ solicitare: { id: 7 }, numarSolicitare: "192000003" })).toBe("192000003");
   });
 });
 

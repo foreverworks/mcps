@@ -132,6 +132,7 @@ const visitWith =
     let body = post;
     for (let hop = 0; hop < MAX_HOPS; hop += 1) {
       if (siteOf(url.hostname) !== site) fail(drift(`SPV's sign-in went to another site (${url.host})`));
+      if (url.protocol !== "https:") fail(drift(`SPV's sign-in pointed at ${url.protocol}//${url.host}, not https; nothing was sent there`));
       const response = await options.fetch(url, {
         method: body === undefined ? "GET" : "POST",
         redirect: "manual",

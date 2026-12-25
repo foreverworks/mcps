@@ -1,5 +1,5 @@
 import type { ContactOutcome, ContactSubmission } from "../../app/ports.js";
-import { type Choice, type ContactForm, type ContactRegistered } from "../../domain/contact.js";
+import { type Choice, type ContactForm, type ContactRegistered, sameText } from "../../domain/contact.js";
 import { dateAt } from "../../domain/dates.js";
 import { drift, fail } from "../../domain/errors.js";
 import { actionNamed, type Flowx, hasComponent, type NodeView, type Proc } from "./flowx.js";
@@ -76,6 +76,25 @@ export const registrationIn = (data: unknown, summary: { readonly cif: string | 
   return { registrationNumber: number, registeredOn: shownDay(findKey(data, DATE_KEYS)) ?? sentOn, shownCif: summary.cif, shownText: summary.text };
 };
 
+/**
+ * The fields of the summary's data that do not show what is about to be sent.
+ * The subcategory is read where the form sends it, else where the summary's
+ * page reads its label from. Pure.
+ */
+export const contactMismatches = (data: unknown, sent: Pick<ContactSubmission, "cif" | "category" | "subcategory" | "text">): readonly string[] => {
+  const shown = (path: string): string => text(at(data, path))?.trim() ?? "";
+  const first = (v: unknown): unknown => (Array.isArray(v) ? v[0] : undefined);
+  const translated = field(first(field(first(at(data, "translations.result.entries")), "children")), "code");
+  const person = /^\d{13}$/.test(sent.cif);
+  return [
+    ...(shown("cif") !== (person ? "" : sent.cif) ? ["cif"] : []),
+    ...(person && shown("cnp") !== sent.cif ? ["cnp"] : []),
+    ...(shown("ASIST_PUBLIC.CODCATEG") !== sent.category ? ["ASIST_PUBLIC.CODCATEG"] : []),
+    ...((shown("ASIST_PUBLIC.CODSUBCATEG") || (text(translated) ?? "")) !== (sent.subcategory ?? "") ? ["ASIST_PUBLIC.CODSUBCATEG"] : []),
+    ...(!sameText(shown(QUESTION), sent.text) ? [QUESTION] : []),
+  ];
+};
+
 const CONTENT_TYPES: Readonly<Record<string, string>> = { pdf: "application/pdf", tiff: "image/tiff", rtf: "application/rtf", zip: "application/zip", jpeg: "image/jpeg", jpg: "image/jpeg", gif: "image/gif", png: "image/png" };
 
 const contentTypeOf = (name: string): string => CONTENT_TYPES[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ""] ?? "application/octet-stream";
@@ -132,16 +151,17 @@ export const makeContact = (flowx: Flowx, now: () => number) => {
     p = await flowx.execute(p, actionNamed(actions, "SPV's contact form, step 3", "saveData", { actiune: "inainte" }), { [QUESTION]: message.text });
     const summary = await flowx.arrive(p, isSummary, "the contact form's summary");
     if (summary.kind === "refused") return { kind: "not_registered", message: summary.messages.join("; ") };
+    const differs = contactMismatches(summary.view.data, message);
+    if (differs.length > 0) return fail(drift(`SPV's summary of the message does not show what was asked in ${differs.join(", ")}; nothing was sent`));
     const shown = { cif: text(field(summary.view.data, "cif"))?.trim() || text(field(summary.view.data, "cnp"))?.trim(), text: text(at(summary.view.data, QUESTION)) };
     const send = actionNamed(summary.view.actions, "SPV's contact form, step 4", "saveData", { actiune: "inainte" });
     return afterSend("the message", async () => {
-      const sent = await flowx.execute(summary.proc, send, {}, { sends: true });
-      const after = await flowx.arrive(sent, () => true, "the contact form's confirmation");
-      if (after.kind === "refused") return { kind: "not_registered", message: after.messages.join("; ") };
+      const sent = await flowx.execute(summary.proc, send, {});
       const [y, m, d] = dateAt(now()).split("-");
-      const registered = registrationIn(after.view.data, shown, `${d}.${m}.${y}`);
-      if (registered === undefined) return fail(drift(`SPV's answer to the message carries no registration number this server knows (its data carries ${keysOf(after.view.data)})`));
-      return { kind: "registered", registered };
+      const after = await flowx.confirm(sent, (data) => registrationIn(data, shown, `${d}.${m}.${y}`), "the contact form's confirmation");
+      if (after.kind === "refused") return { kind: "not_registered", message: after.messages.join("; ") };
+      if (after.kind === "missing") return fail(drift(`SPV's answer to the message carries no registration number this server knows (its data carries ${keysOf(after.data)})`));
+      return { kind: "registered", registered: after.value };
     });
   };
 

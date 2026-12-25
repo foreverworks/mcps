@@ -24,6 +24,8 @@ import { connected, makeClock, parse, stateDir } from "./helpers.js";
 const VAULT = { ANAF_SPV_VAULT_MCP_URL: "http://127.0.0.1:9/mcp", ANAF_SPV_VAULT_MCP_TOKEN: "vault-token-0123456789", ANAF_SPV_VAULT_ITEM: "item-1" };
 const MAIL = { ANAF_SPV_MAIL_MCP_URL: "http://127.0.0.1:9/mcp", ANAF_SPV_MAIL_MCP_TOKEN: "mail-token-0123456789", ANAF_SPV_MAIL_ACCOUNT: "personal" };
 
+const MAY_HAVE_BEEN_SENT = /may have been sent, so SPV may have taken it: look before sending it again/;
+
 /** SPV, a mailbox it e-mails codes to (with one old code already in it), a vault, and the server over them. */
 const world = async (
   options: {
@@ -508,6 +510,16 @@ describe("declarations", () => {
     await w.close();
   });
 
+  it("says a filing may have been sent when its answer is cut off", async () => {
+    const { w, inbox } = await setUp();
+    const made = await w.call("validate_declaration", { xml: "D212.xml" });
+    const pdf = fileThePdf(inbox, made.pdf.path);
+    w.spv.state.cutAfterSend = true;
+    expect((await w.call("submit_declaration", { pdf, confirm: true })).error).toMatchObject({ kind: "api", message: expect.stringMatching(MAY_HAVE_BEEN_SENT) });
+    expect(w.spv.state.uploads).toHaveLength(1);
+    await w.close();
+  });
+
   it("files nothing when SPV reads no declaration in the PDF", async () => {
     const { w, inbox } = await setUp();
     const made = await w.call("validate_declaration", { xml: "D212.xml" });
@@ -744,10 +756,132 @@ describe("the contact form", () => {
     w.spv.state.contactRefusal = undefined;
     w.spv.state.contactSilently = true;
     const silent = await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false });
-    expect(silent.error).toMatchObject({ kind: "drift", message: expect.stringContaining("SPV may have taken it") });
+    expect(silent.error).toMatchObject({ kind: "api", message: expect.stringMatching(/no registration number.*SPV may have taken it: look before sending it again/) });
     w.spv.state.contactSilently = false;
     expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false })).error).toMatchObject({ kind: "input", message: expect.stringContaining("its answer never came") });
     expect((await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false, again: true })).registration_number).toBe("50000000003");
+    await w.close();
+  });
+});
+
+describe("after a send", () => {
+  const TEXT = "Buna ziua, as dori informatii despre programul de lucru.";
+
+  it("says the request may have been sent when the stream breaks, and registers it once", async () => {
+    const w = await world();
+    w.spv.state.cutAfterSend = true;
+    const { error } = await w.call("request_document", { type: "obligatii de plata" });
+    expect(error).toMatchObject({ kind: "api", message: expect.stringMatching(MAY_HAVE_BEEN_SENT), remedy: expect.stringContaining("do not send it again before looking") });
+    expect(error.message).toContain("from api-spv.anaf.ro failed (UND_ERR_SOCKET)");
+    expect(w.spv.state.requests).toHaveLength(1);
+    await w.close();
+  });
+
+  it("says so too for a failure that is not this server's own", async () => {
+    const w = await world();
+    w.spv.state.cutSendAnswer = true;
+    const asked = await w.call("request_document", { type: "obligatii de plata" });
+    expect(asked.error).toMatchObject({ kind: "api", message: expect.stringMatching(MAY_HAVE_BEEN_SENT) });
+    const sent = await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false });
+    expect(sent.error).toMatchObject({ kind: "api", message: expect.stringMatching(MAY_HAVE_BEEN_SENT) });
+    expect(w.spv.state.requests).toHaveLength(1);
+    expect(w.spv.state.contacts).toHaveLength(1);
+    await w.close();
+  });
+
+  it.each(["node", "data"] as const)("reads on until the number shows, when it comes a %s read later", async (late) => {
+    const w = await world();
+    w.spv.state.late = late;
+    expect(await w.call("request_document", { type: "obligatii de plata" })).toMatchObject({ ok: true, request_id: "192000001" });
+    expect(await w.call("submit_contact_form", { cif: CNP, text: TEXT, dry_run: false })).toMatchObject({ ok: true, registration_number: "50000000001" });
+    expect(w.spv.state.requests).toHaveLength(1);
+    expect(w.spv.state.contacts).toHaveLength(1);
+    await w.close();
+  });
+});
+
+describe("before a send", () => {
+  const TEXT = "Buna ziua, as dori informatii despre programul de lucru.";
+
+  it("reads a stream that broke once more, then names the host and the cause", async () => {
+    const w = await world();
+    w.spv.state.cutStreams = 1;
+    expect((await w.call("request_document", { type: "obligatii de plata" })).ok).toBe(true);
+    w.spv.state.cutStreams = 2;
+    const failed = await w.call("request_document", { type: "obligatii de plata" });
+    expect(failed.error).toMatchObject({ kind: "api", message: expect.stringContaining("from api-spv.anaf.ro failed (UND_ERR_SOCKET)") });
+    expect(failed.error.message).not.toMatch(MAY_HAVE_BEEN_SENT);
+    expect(w.spv.state.requests).toHaveLength(1);
+    await w.close();
+  });
+
+  it("reports a stream that finds no one, and a document cut short, as api failures", async () => {
+    const w = await world();
+    w.spv.state.pluginDownloads = true;
+    const plata = (await w.call("list_messages", { type: "PLATA" })).items[0];
+    w.spv.state.cutDocuments = true;
+    expect((await w.call("download_message", { key: plata.key })).error).toMatchObject({ kind: "api", message: "reading the document from api-spv.anaf.ro failed (UND_ERR_SOCKET)" });
+    w.spv.state.resetStreams = true;
+    expect((await w.call("list_messages")).error).toMatchObject({ kind: "api", message: expect.stringContaining("from api-spv.anaf.ro failed (ECONNRESET)") });
+    await w.close();
+  });
+
+  it("never repeats a wizard's step that SPV may have taken", async () => {
+    const w = await world();
+    w.spv.state.failStep = "ua-r2-next";
+    expect((await w.call("request_document", { type: "obligatii de plata" })).error).toMatchObject({ kind: "api" });
+    expect(w.spv.state.steps.filter((s) => s === "ua-r2-next")).toHaveLength(1);
+    expect(w.spv.state.requests).toHaveLength(0);
+    await w.close();
+  });
+
+  const at = (data: Record<string, unknown>, ...path: string[]) => path.reduce((x, k) => x[k] as Record<string, unknown>, data);
+
+  it.each([
+    ["solicitare.contribuabil.cnp", (d: Record<string, unknown>) => void (at(d, "solicitare", "contribuabil")["cnp"] = "2990101999998")],
+    ["solicitare.contribuabil.cif", (d: Record<string, unknown>) => void (at(d, "solicitare", "contribuabil")["cif"] = "87654321")],
+    ["solicitare.detaliiSolicitare.tipDocument", (d: Record<string, unknown>) => void (at(d, "solicitare", "detaliiSolicitare")["tipDocument"] = "C168")],
+  ])("sends no request whose summary shows another %s", async (field, tamper) => {
+    const w = await world();
+    w.spv.state.tamper = tamper;
+    const { error } = await w.call("request_document", { type: "obligatii de plata" });
+    expect(error).toMatchObject({ kind: "drift", message: expect.stringContaining(`in ${field}; nothing was sent`) });
+    expect(error.message).not.toMatch(/999999|999998|87654321|C168/);
+    expect(w.spv.state.requests).toHaveLength(0);
+    await w.close();
+  });
+
+  it.each([
+    ["cif", (d: Record<string, unknown>) => void (d["cif"] = "87654321")],
+    ["cnp", (d: Record<string, unknown>) => void (d["cnp"] = "2990101999998")],
+    ["ASIST_PUBLIC.CODCATEG", (d: Record<string, unknown>) => void (at(d, "ASIST_PUBLIC")["CODCATEG"] = "6")],
+    ["ASIST_PUBLIC.CODSUBCATEG", (d: Record<string, unknown>) => void delete d["translations"]],
+    ["ASIST_PUBLIC.solicitare.intrebare", (d: Record<string, unknown>) => void (at(d, "ASIST_PUBLIC", "solicitare")["intrebare"] = "Altceva")],
+  ])("sends no message whose summary shows another %s", async (field, tamper) => {
+    const w = await world();
+    w.spv.state.tamper = tamper;
+    const { error } = await w.call("submit_contact_form", { cif: CNP, category: 1, subcategory: 30, text: TEXT, dry_run: false });
+    expect(error).toMatchObject({ kind: "drift", message: expect.stringContaining(`in ${field}; nothing was sent`) });
+    expect(error.message).not.toMatch(/999998|87654321|Altceva/);
+    expect(w.spv.state.contacts).toHaveLength(0);
+    w.spv.state.tamper = undefined;
+    expect((await w.call("submit_contact_form", { cif: CNP, category: 1, subcategory: 30, text: TEXT, dry_run: false, again: true })).ok).toBe(true);
+    await w.close();
+  });
+
+  it("asks for a company with its CUI, checked on the summary", async () => {
+    const w = await world();
+    expect(await w.call("request_document", { type: "obligatii de plata", cif: COMPANY })).toMatchObject({ ok: true, cif: COMPANY });
+    expect(await w.call("submit_contact_form", { cif: COMPANY, text: TEXT, dry_run: false })).toMatchObject({ ok: true, shown_matches: { cif: true, text: true } });
+    await w.close();
+  });
+
+  it.each(["form", "redirect"] as const)("never follows a sign-in %s to http", async (plain) => {
+    const w = await world();
+    w.spv.state.plain = plain;
+    expect((await w.call("list_messages")).error).toMatchObject({ kind: "drift", message: expect.stringContaining("not https; nothing was sent there") });
+    expect(w.spv.state.plainRequests).toBe(0);
+    if (plain === "form") expect(w.spv.state.passwordPosts).toBe(0);
     await w.close();
   });
 });

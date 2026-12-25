@@ -8,7 +8,7 @@ import { type AppError, fail, sessionExpired } from "../../domain/errors.js";
  * (ECONNREFUSED)"), and the kit's failures become this server's.
  */
 
-const causeOf = (thrown: unknown): string => {
+export const causeOf = (thrown: unknown): string => {
   const error = thrown as { readonly code?: unknown; readonly message?: unknown; readonly cause?: { readonly code?: unknown; readonly message?: unknown } } | undefined;
   const code = error?.cause?.code ?? error?.code;
   if (typeof code === "string") return code;

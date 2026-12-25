@@ -33,8 +33,8 @@ export type AppError =
   | { readonly kind: "input"; readonly message: string }
   /** SPV refused a document request, in its own words. */
   | { readonly kind: "refused"; readonly message: string }
-  /** SPV was unreachable or answered with a server error (status 0 is no connection). */
-  | { readonly kind: "api"; readonly status: number; readonly message: string }
+  /** SPV was unreachable or answered with a server error (status 0 is no connection). `sent`: it failed after a send, which may have gone through. */
+  | { readonly kind: "api"; readonly status: number; readonly message: string; readonly sent?: true }
   /** SPV answered, but not with the page this server was written against. */
   | { readonly kind: "drift"; readonly message: string }
   /** SPV served a file whose name says it is another message's document; nothing was saved. */
@@ -90,6 +90,7 @@ export const remedyFor = (error: AppError): string => {
     case "refused":
       return "SPV refused the request in its own words; list_document_types says which fields each type takes";
     case "api":
+      if (error.sent === true) return "do not send it again before looking: list_messages, and the e-mail SPV sends, show whether SPV took it";
       return error.status === 0 ? "SPV was unreachable; retry in a few minutes" : "SPV failed; retry later, it is often down for maintenance at night and on weekends";
     case "drift":
       return "SPV's pages changed under this server; it needs updating, report the message";

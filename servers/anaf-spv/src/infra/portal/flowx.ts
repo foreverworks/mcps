@@ -2,7 +2,7 @@ import { type HttpRequest, makeSseReader, type SseEvent } from "@foreverworks/mc
 
 import { asAppError, drift, fail, sessionExpired } from "../../domain/errors.js";
 import { multipartBody } from "../multipart.js";
-import { at, field, keysOf, saidIn, text } from "./net.js";
+import { at, causeOf, field, keysOf, saidIn, text } from "./net.js";
 import type { Settings } from "./settings.js";
 import type { TokenKeeper } from "./tokens.js";
 
@@ -167,6 +167,21 @@ export const progressIn = (events: readonly SseEvent[], seen: number) => {
   return { last, data };
 };
 
+const timedOut = (thrown: unknown): boolean => {
+  const name = (thrown as { readonly name?: unknown } | undefined)?.name;
+  return name === "AbortError" || name === "TimeoutError";
+};
+
+/**
+ * What a read that is not this server's own failure ends as (a fetch that
+ * found no one, a stream or a body cut short, a timeout): an `api` failure
+ * naming the host and the cause.
+ */
+const cutShort = (host: string, what: string, thrown: unknown): never => {
+  if (asAppError(thrown) !== undefined) throw thrown;
+  return fail({ kind: "api", status: 0, message: `reading ${what} from ${host} failed (${causeOf(thrown)})` });
+};
+
 export type FlowxOptions = {
   readonly http: HttpRequest;
   /** `fetch` for event streams and documents, which the kit's client does not read. */
@@ -217,18 +232,17 @@ export const makeFlowx = (options: FlowxOptions) => {
    * events still come (a replay arrives in pieces), judging all of them
    * again. Heartbeats are not counted. A stream
    * that ends unanswered is read again from its start, until the step's time
-   * is up.
+   * is up; one that breaks mid-read is read again once. Reading sends nothing.
    */
   const watch = async <T>(path: string, judge: (events: readonly SseEvent[], count: number) => T | undefined, what: string): Promise<{ readonly value: T; readonly count: number }> => {
     const s = await settings.get();
     const deadline = Date.now() + options.stepTimeoutMs;
-    const timeUp = (): never => fail({ kind: "api", status: 0, message: `SPV gave no answer for ${what} within ${Math.round(options.stepTimeoutMs / 1000)} s` });
+    const host = new URL(s.api).host;
+    const timeUp = (): never => fail({ kind: "api", status: 0, message: `${host} gave no answer for ${what} within ${Math.round(options.stepTimeoutMs / 1000)} s` });
+    let broke = false;
     while (Date.now() < deadline) {
       const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
-      const response = await raw(`${s.api}${path}`, "text/event-stream", signal).catch((thrown: unknown) => {
-        const name = (thrown as { readonly name?: unknown } | undefined)?.name;
-        return name === "AbortError" || name === "TimeoutError" ? timeUp() : Promise.reject(thrown);
-      });
+      const response = await raw(`${s.api}${path}`, "text/event-stream", signal).catch((thrown: unknown) => (timedOut(thrown) ? timeUp() : cutShort(host, what, thrown)));
       const reader = response.body?.getReader();
       if (reader === undefined) return fail(drift(`SPV's event stream for ${what} has no body`));
       const sse = makeSseReader();
@@ -245,9 +259,11 @@ export const makeFlowx = (options: FlowxOptions) => {
           value = judge(events, events.length);
         }
       } catch (thrown) {
-        const name = (thrown as { readonly name?: unknown } | undefined)?.name;
-        if (name === "AbortError" || name === "TimeoutError") return timeUp();
-        throw thrown;
+        if (timedOut(thrown)) return timeUp();
+        if (broke || asAppError(thrown) !== undefined) return cutShort(host, what, thrown);
+        broke = true;
+        await options.pause(500);
+        continue;
       } finally {
         await reader.cancel().catch(() => undefined);
       }
@@ -345,16 +361,39 @@ export const makeFlowx = (options: FlowxOptions) => {
   /**
    * Run a node's action with `values` at its data paths (bodyFor), or with
    * `exact` as the body (an upload action's). The token it answers with is
-   * where the process goes on. `sends`: the action is a send, never repeated.
+   * where the process goes on. Never repeated once SPV may have acted on it.
    */
-  const execute = async (proc: Proc, action: FlowAction, values: Readonly<Record<string, unknown>>, how: { readonly sends?: boolean; readonly exact?: Readonly<Record<string, unknown>> } = {}): Promise<Proc> => {
+  const execute = async (proc: Proc, action: FlowAction, values: Readonly<Record<string, unknown>>, how: { readonly exact?: Readonly<Record<string, unknown>> } = {}): Promise<Proc> => {
     const s = await settings.get();
     const answer = await http<unknown>(`${s.api}${s.processPath}/api/runtime/process/${proc.uuid}/token/${proc.token}/ui-action/${action.uuid}/context/${action.context}/execute`, {
       method: "POST",
       json: how.exact ?? bodyFor(action, values),
-      idempotent: how.sends !== true,
+      idempotent: false,
     });
     return { ...proc, token: text(field(answer, "tokenUuid")) ?? proc.token };
+  };
+
+  /**
+   * After a send: read the process until a node's data holds what `find`
+   * looks for, through the nodes it moves to and the same node again (its
+   * data can follow it). `missing`: it never showed, with the last data read.
+   */
+  const confirm = async <T>(proc: Proc, find: (data: unknown) => T | undefined, what: string): Promise<{ readonly kind: "found"; readonly value: T } | { readonly kind: "refused"; readonly messages: readonly string[] } | { readonly kind: "missing"; readonly data: unknown }> => {
+    const first = await arrive(proc, () => true, what);
+    if (first.kind === "refused") return first;
+    let { proc: current, view } = first;
+    const tries = Math.max(1, Math.ceil(options.stepTimeoutMs / 1000));
+    for (let n = 0; ; n += 1) {
+      const value = find(view.data);
+      if (value !== undefined) return { kind: "found", value };
+      const refused = validationIn(view.data);
+      if (refused.length > 0) return { kind: "refused", messages: refused };
+      if (n === tries) return { kind: "missing", data: view.data };
+      await options.pause(1000);
+      const { value: last } = await watch(`/api/events/process-instance/${current.uuid}?offset=START`, (events) => progressIn(events, 0).last, what);
+      current = { ...current, token: last.token, node: last.node, context: last.context };
+      view = await details(current, current.node, current.context);
+    }
   };
 
   /** The node's form read again until its data shows what `check` looks for (an attachment taken), about once a second. */
@@ -411,11 +450,15 @@ export const makeFlowx = (options: FlowxOptions) => {
     const target = new URL(url, s.api);
     if (target.protocol !== "https:" && new URL(s.api).protocol === "https:") fail(drift(`SPV pointed a download at ${target.protocol}//${target.host}, not https`));
     if (site(target.hostname) !== site(new URL(s.api).hostname)) fail(drift(`SPV pointed a download at another site (${target.host}); it was not fetched`));
-    const response = await raw(target.toString(), "*/*", AbortSignal.timeout(options.stepTimeoutMs));
-    return { bytes: new Uint8Array(await response.arrayBuffer()), headers: response.headers };
+    try {
+      const response = await raw(target.toString(), "*/*", AbortSignal.timeout(options.stepTimeoutMs));
+      return { bytes: new Uint8Array(await response.arrayBuffer()), headers: response.headers };
+    } catch (thrown) {
+      return cutShort(target.host, "the document", thrown);
+    }
   };
 
-  return { open, workflow, startProcess, arrive, execute, awaitData, details, enumeration, tempUpload, flowUpload, document };
+  return { open, workflow, startProcess, arrive, confirm, execute, awaitData, details, enumeration, tempUpload, flowUpload, document };
 };
 
 export type Flowx = ReturnType<typeof makeFlowx>;

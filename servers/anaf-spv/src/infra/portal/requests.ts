@@ -31,17 +31,29 @@ export const requestFormIn = (data: unknown): RequestForm => {
   return { identities: [...new Set([...valuesOf(field(data, "listaCnp")), ...valuesOf(field(data, "listaCif"))])], personTypes: tipsOf(field(offered, "pf")), companyTypes: tipsOf(field(offered, "pj")) };
 };
 
-const ID_KEYS = ["idSolicitare", "numarSolicitare", "nrSolicitare", "idCerere", "numarCerere", "id"] as const;
+const ID_KEYS = ["idSolicitare", "numarSolicitare", "nrSolicitare", "idCerere", "numarCerere"] as const;
 
-/** The request's id on the node after the send: under `solicitare`, or at the top. Pure. */
+/** The request's id on a node after the send: under `solicitare`, or at the top; a bare `id` only under `solicitare`. Pure. */
 export const requestIdIn = (data: unknown): string | undefined => {
-  for (const place of [field(data, "solicitare"), data, field(data, "confirmare")]) {
-    for (const key of ID_KEYS) {
-      const id = text(field(place, key))?.trim();
-      if (id !== undefined && /^\d+$/.test(id)) return id;
-    }
+  const solicitare = field(data, "solicitare");
+  const places = [solicitare, data, field(data, "confirmare")];
+  for (const value of [...places.flatMap((place) => ID_KEYS.map((key) => field(place, key))), field(solicitare, "id")]) {
+    const id = text(value)?.trim();
+    if (id !== undefined && /^\d+$/.test(id)) return id;
   }
   return undefined;
+};
+
+/** The fields of the summary's data that do not show what is about to be sent. Pure. */
+export const requestMismatches = (data: unknown, sent: { readonly cif: string; readonly type: string }): readonly string[] => {
+  const shown = (path: string): string => text(at(data, path))?.trim() ?? "";
+  const person = /^\d{13}$/.test(sent.cif);
+  const expected: readonly (readonly [string, string])[] = [
+    ["solicitare.contribuabil.cif", person ? "" : sent.cif],
+    ...(person ? [["solicitare.contribuabil.cnp", sent.cif] as const] : []),
+    [`${DETAILS}.tipDocument`, sent.type],
+  ];
+  return expected.filter(([path, value]) => shown(path) !== value).map(([path]) => path);
 };
 
 /** The values step 2 sends for these fields, at the form's own paths; months as the codes of its `luni` list. Pure. */
@@ -85,13 +97,15 @@ export const makeRequests = (flowx: Flowx) => {
     p = await flowx.execute(details.proc, actionNamed(details.view.actions, "SPV's request form, step 2", "saveData", { actiune: "continua" }), detailValues(type, fields, monthCode));
     const summary = await flowx.arrive(p, isSummary, "the request's summary");
     if (summary.kind === "refused") return { kind: "refused", message: withArchiveNote(summary.messages.join("; ")) };
+    const differs = requestMismatches(summary.view.data, { cif, type });
+    if (differs.length > 0) return fail(drift(`SPV's summary of the request does not show what was asked in ${differs.join(", ")}; nothing was sent`));
     const send = actionNamed(summary.view.actions, "SPV's request form, step 3", "saveData", { actiune: "continua" });
     return afterSend("the request", async () => {
-      const sent = await flowx.execute(summary.proc, send, {}, { sends: true });
-      const after = await flowx.arrive(sent, () => true, "the request's confirmation");
+      const sent = await flowx.execute(summary.proc, send, {});
+      const after = await flowx.confirm(sent, requestIdIn, "the request's confirmation");
       if (after.kind === "refused") return { kind: "refused", message: after.messages.join("; ") };
-      const id = requestIdIn(after.view.data) ?? fail(drift(`SPV's answer to the request carries no request id this server knows (its data carries ${keysOf(after.view.data)}; under solicitare ${keysOf(field(after.view.data, "solicitare"))})`));
-      return { kind: "registered", requestId: id };
+      if (after.kind === "missing") return fail(drift(`SPV's answer to the request carries no request id this server knows (its data carries ${keysOf(after.data)}; under solicitare ${keysOf(field(after.data, "solicitare"))})`));
+      return { kind: "registered", requestId: after.value };
     });
   };
 

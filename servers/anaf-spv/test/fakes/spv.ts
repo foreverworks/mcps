@@ -144,6 +144,22 @@ const redirect = (location: string, cookies: readonly string[] = []): Response =
 const sse = (events: readonly { readonly event: string; readonly data: unknown }[]): Response =>
   new Response(events.map((e) => `event: ${e.event}\ndata: ${typeof e.data === "string" ? e.data : JSON.stringify(e.data)}\n\n`).join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
 
+/** A body cut short: its first piece arrives, then the connection drops mid-read. */
+const cut = (contentType: string, first: string): Response => {
+  let pulls = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if ((pulls += 1) === 1) controller.enqueue(new TextEncoder().encode(first));
+      else controller.error(new TypeError("terminated", { cause: { code: "UND_ERR_SOCKET" } }));
+    },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": contentType } });
+};
+const cutStream = (): Response => cut("text/event-stream", "event: heartbeat\ndata: \n\n");
+
+/** The actions that send: the request, the contact message, and the filing's workflow. */
+const SENDS = ["ua-r3-send", "ua-c4-send"];
+
 const action = (name: string, uuid: string, extra: Json = {}): Json => ({ name, actionName: name, type: "ACTION", uiActionFlowxUuid: uuid, keys: [], customBody: {}, context: "main", params: {}, ...extra });
 const wf = (name: string, uuid: string, rdi: string): Json => ({ name, type: "START_WORKFLOW", uiActionFlowxUuid: uuid, keys: null, customBody: {}, params: { workflow: { resDefId: rdi, startParams: "" } } });
 
@@ -162,7 +178,7 @@ ${message === undefined ? "" : `<div class="error-message">${message}</div>`}
 <input type="text" name="otp.user.otp" value=""><input type="submit" value="Trimite"></form>
 <form method="post" action="${action}"><input type="hidden" name="operation" value="generate"><input type="submit" value="Retrimite codul"></form></body></html>`;
 
-type Proc = { kind: "request" | "contact"; node: string; token: number; events: { event: string; data: unknown }[]; data: Json; flow: string };
+type Proc = { kind: "request" | "contact"; node: string; token: number; events: { event: string; data: unknown }[]; data: Json; flow: string; later?: (() => void) | undefined };
 
 /**
  * The fake. `state` is what a test inspects and sets: how many passwords and
@@ -226,6 +242,30 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
     unreadablePdf: false,
     /** Set by a test: no host answers (a refused connection). */
     down: false,
+    /** Set by a test: how many of the next process streams break mid-read. */
+    cutStreams: 0,
+    /** Set by a test: once something is sent, every event stream breaks mid-read. */
+    cutAfterSend: false,
+    /** Set by a test: the answer to a send's action breaks mid-read. */
+    cutSendAnswer: false,
+    /** Set by a test: event streams find no one (the connection is reset). */
+    resetStreams: false,
+    /** Set by a test: a document served by the document store breaks mid-read. */
+    cutDocuments: false,
+    /** A send went through. */
+    sent: false,
+    /** Every node action posted, in order. */
+    steps: [] as string[],
+    /** Set by a test: this node action answers 500. */
+    failStep: undefined as string | undefined,
+    /** Set by a test: a change to the data a summary node shows. */
+    tamper: undefined as ((data: Json) => void) | undefined,
+    /** Set by a test: the number a send answers comes a node later, or later on the same node. */
+    late: undefined as "node" | "data" | undefined,
+    /** Set by a test: ANAF's sign-in points a form, or a redirect, at http. */
+    plain: undefined as "form" | "redirect" | undefined,
+    /** Requests made over http. */
+    plainRequests: 0,
   };
 
   const pageRows = (page: number) => rows.slice((page - 1) * state.pageSize, page * state.pageSize);
@@ -277,6 +317,18 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
   };
 
   const DETAIL_KEYS = ["tipDocument", "anRaportare", "lunaRaportare", "lunaInceput", "lunaSfarsit", "nrInregistrare", "cuiSediuSecundar"].map((k) => `solicitare.detaliiSolicitare.${k}`);
+
+  /** The confirmation after a send: at once, a node later, or on the same node a read later. */
+  const confirm = (p: Proc, uuid: string, node: string, data: Json): void => {
+    state.sent = true;
+    if (state.late === "node") {
+      moveTo(p, uuid, `${node}-wait`);
+      p.later = () => moveTo(p, uuid, node, data);
+    } else if (state.late === "data") {
+      moveTo(p, uuid, node);
+      p.later = () => void Object.assign(p.data, data);
+    } else moveTo(p, uuid, node, data);
+  };
 
   /** The node's form as the details call answers it. */
   const nodeView = (p: Proc): Json => {
@@ -337,13 +389,14 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
           return;
         }
         data["pending"] = body;
-        moveTo(p, uuid, "r3", { rezumat: { tipDocument: type } });
+        moveTo(p, uuid, "r3", { solicitare: { ...(data["solicitare"] as Json), detaliiSolicitare: { tipDocument: type } } });
+        state.tamper?.(p.data);
         return;
       }
       case "ua-r3-send": {
         const id = String(192000000 + state.requests.length + 1);
         state.requests.push({ ...(data["pending"] as Json), contribuabil: deep(data, "solicitare.contribuabil") });
-        moveTo(p, uuid, "r4", { solicitare: { idSolicitare: id, stare: "inregistrata" } });
+        confirm(p, uuid, "r4", { solicitare: { idSolicitare: id, stare: "inregistrata" } });
         return;
       }
       case "ua-c1-save":
@@ -369,7 +422,10 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
           return;
         }
         const chosen = data["chosen"] as Json;
-        moveTo(p, uuid, "c4", { numeComplet: "POPESCU ANA", ASIST_PUBLIC: { CODCATEG: chosen["CODCATEG"], solicitare: { intrebare } } });
+        // The summary names the subcategory only in its page's translations, not among the form's values.
+        const children = chosen["CODSUBCATEG"] === undefined ? [] : [{ code: chosen["CODSUBCATEG"] }];
+        moveTo(p, uuid, "c4", { numeComplet: "POPESCU ANA", ASIST_PUBLIC: { CODCATEG: chosen["CODCATEG"], solicitare: { intrebare } }, translations: { result: { entries: [{ code: chosen["CODCATEG"], children }] } } });
+        state.tamper?.(p.data);
         return;
       }
       case "ua-c4-send": {
@@ -386,7 +442,7 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
           refuse(p, uuid, state.contactRefusal);
           return;
         }
-        moveTo(p, uuid, "c5", state.contactSilently ? { trimis: true } : { confirmare: { numarInregistrare: String(50000000000 + state.contacts.length), dataInregistrare: "12.10.2026" } });
+        confirm(p, uuid, "c5", state.contactSilently ? { trimis: true } : { confirmare: { numarInregistrare: String(50000000000 + state.contacts.length), dataInregistrare: "12.10.2026" } });
         return;
       }
       default:
@@ -437,6 +493,7 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
           state.uploadRefusal = undefined;
           return ok({ validareDate: { mesaj: said } });
         }
+        state.sent = true;
         const index = String(16000000 + state.uploads.length);
         const registration = String(1200000000 + state.uploads.length);
         // SPV posts the declaration and its receipt within seconds.
@@ -524,9 +581,10 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
   };
 
   const isamHandler = (url: URL, method: string, body: URLSearchParams | undefined, cookie: string): Response => {
+    const plainForm = state.plain === "form" ? AUTH.replace("https:", "http:") : "";
     const id = url.searchParams.get("StateId") ?? "";
     const a = authorizations.get(id);
-    const action = `/uid/sps/authsvc?StateId=${id}`;
+    const action = `${plainForm}/uid/sps/authsvc?StateId=${id}`;
     if (a === undefined) return html("<html><body>Sesiune expirata</body></html>");
     if (method === "GET") return html(passwordPage(action), { "set-cookie": `PD-S-SESSION-ID=${id}; Domain=.anaf.ro; Path=/; Secure` });
     if (!cookie.includes(`PD-S-SESSION-ID=${id}`)) return html(passwordPage(action, "Sesiunea a expirat"));
@@ -548,7 +606,8 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
         return html(passwordPage(action, "Codul de siguranta este incorect."));
       }
       a.stage = "done";
-      return redirect(`${ISSUER}/broker/oidc/endpoint?StateId=${id}`);
+      const issuer = state.plain === "redirect" ? ISSUER.replace("https:", "http:") : ISSUER;
+      return redirect(`${issuer}/broker/oidc/endpoint?StateId=${id}`);
     }
     return html("<html><body>Gata</body></html>");
   };
@@ -579,6 +638,10 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
       const uuid = next("wf-");
       workflows.set(uuid, runWorkflow(m[1] ?? "", session, b));
       return json({ workflowInstanceUuid: uuid });
+    }
+    if (url.pathname.startsWith("/api/events/")) {
+      if (state.resetStreams) throw new TypeError("fetch failed", { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) });
+      if (state.cutAfterSend && state.sent) return cutStream();
     }
     if ((m = /^\/api\/events\/generic\/([a-z0-9-]+)$/.exec(url.pathname)) !== null) {
       const done = url.searchParams.get("type") === "UI_FLOW_FILE_UPLOAD" ? uploads.get(m[1] ?? "") : workflows.get(m[1] ?? "");
@@ -612,17 +675,29 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
     }
     if ((m = /^\/api\/events\/process-instance\/([a-z0-9-]+)$/.exec(url.pathname)) !== null) {
       const p = procs.get(m[1] ?? "");
-      return p === undefined ? json({ message: "no such process" }, 404) : sse([{ event: "heartbeat", data: "" }, ...p.events]);
+      if (p === undefined) return json({ message: "no such process" }, 404);
+      if (state.cutStreams > 0) {
+        state.cutStreams -= 1;
+        return cutStream();
+      }
+      return sse([{ event: "heartbeat", data: "" }, ...p.events]);
     }
     if ((m = /^\/onboarding\/api\/runtime\/process\/([a-z0-9-]+)\/node\/([a-z0-9-]+)\/context\/main\/details$/.exec(url.pathname)) !== null) {
       const p = procs.get(m[1] ?? "");
       if (p === undefined || p.node !== m[2]) return json({ message: "not the current node" }, 400);
-      return json(nodeView(p));
+      const answer = json(nodeView(p));
+      p.later?.();
+      p.later = undefined;
+      return answer;
     }
     if ((m = /^\/onboarding\/api\/runtime\/process\/([a-z0-9-]+)\/token\/([a-z0-9-]+)\/ui-action\/([a-z0-9-]+)\/context\/main\/execute$/.exec(url.pathname)) !== null && method === "POST") {
       const p = procs.get(m[1] ?? "");
       if (p === undefined || m[2] !== `tok-${p.token}`) return json({ message: "stale token" }, 400);
-      execute(p, m[1] ?? "", m[3] ?? "", await body());
+      const ua = m[3] ?? "";
+      state.steps.push(ua);
+      if (state.failStep === ua) return json({ message: "boom" }, 500);
+      execute(p, m[1] ?? "", ua, await body());
+      if (state.cutSendAnswer && SENDS.includes(ua)) return cut("application/json", "{");
       return json({ tokenUuid: `tok-${p.token}` });
     }
     if ((m = new RegExp(`^/rtm/api/runtime/app/${APP}/build/${BUILD}/rt/enumeration/rn/([A-Za-z]+)$`).exec(url.pathname)) !== null) {
@@ -649,6 +724,7 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
     }
     if ((m = /^\/document\/files\/([a-z0-9-]+)$/.exec(url.pathname)) !== null) {
       const r = documents.get(m[1] ?? "");
+      if (r !== undefined && state.cutDocuments) return cut("application/pdf", "%PDF");
       return r === undefined ? json({ message: "gone" }, 404) : new Response(r.bytes, { status: 200, headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="${r.fileName}"` } });
     }
     return json({ message: "not found" }, 404);
@@ -656,6 +732,7 @@ export const makeFakeSpv = (given: FakeSpvOptions) => {
 
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.protocol !== "https:") state.plainRequests += 1;
     if (state.down) throw new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ECONNREFUSED ${url.host}`), { code: "ECONNREFUSED" }) });
     if (state.latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, state.latencyMs));
     const method = (init?.method ?? "GET").toUpperCase();
