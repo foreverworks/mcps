@@ -81,13 +81,14 @@ describe("readBack", () => {
 });
 
 describe("unitOf", () => {
-  it("gives a point the label its number was recorded with, adding nothing", () => {
-    // Three points of the Normele metodologice the portal labels without a dot (page 174823), and one it labels "19.".
+  it("gives a point its number and a dot as its label, as nearly every page writes it", () => {
+    // Three points of the Normele metodologice the portal labels without a dot (page 174823), and one it labels "19.":
+    // the dataset records no label, so all four get the dot (a known difference of three points).
     for (const number of ["19^1", "102^1", "120", "19"]) {
       const title = `Titlul V, Capitolul III, punctul ${number}`;
       const text = `${title}\n\nAbrogat.`;
       const row: ArticleRow = { code: "norme-cod-fiscal", kind: "point", article: number, path: ["Titlul V", "Capitolul III"], valid_from: "2018-05-25", valid_to: null, title, text, notes: [], sha256: createHash("sha256").update(text, "utf8").digest("hex"), file: "f.md" };
-      expect(unitOf(row)).toMatchObject({ kind: "point", number, label: number, text: "Abrogat." });
+      expect(unitOf(row)).toMatchObject({ kind: "point", number, label: `${number}.`, text: "Abrogat." });
     }
   });
 });
