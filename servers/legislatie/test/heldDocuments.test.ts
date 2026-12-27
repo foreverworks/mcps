@@ -1,0 +1,209 @@
+/** The copy a hosted server answers from: what it gives back, and what it says of what it lacks. */
+import { describe, expect, it } from "vitest";
+
+import type { Rows } from "../scripts/dataset.js";
+import { readAct } from "../src/app/usecases/common.js";
+import { exportAct } from "../src/app/usecases/exportAct.js";
+import { asAppError } from "../src/domain/errors.js";
+import { disagreements, heldDocument, outlineFrom } from "../src/domain/held.js";
+import type { LegalDocument } from "../src/domain/types.js";
+import { ACTS, decree, fiscalFirst, fiscalNow, fiscalThen, heldWorld, normalised, norms, normsThen, NOW, rowsOf } from "./heldFixture.js";
+
+const failure = async (run: Promise<unknown>) => {
+  try {
+    await run;
+  } catch (thrown) {
+    return asAppError(thrown);
+  }
+  throw new Error("expected a failure");
+};
+const ask = (act: string, asOf?: string) => ({ act, asOf, fresh: undefined });
+
+/** The rows with `change` made to one act's newest consolidation. */
+const withNewest = (code: string, change: (row: Rows["consolidations"][number]) => Rows["consolidations"][number]): Rows => {
+  const rows = rowsOf(ACTS);
+  const newest = rows.acts.find((act) => act.code === code)?.consolidation;
+  return { ...rows, consolidations: rows.consolidations.map((row) => (row.code === code && row.consolidation === newest ? change(row) : row)) };
+};
+const FISCAL_LIST = [
+  { document_id: 315385, consolidated_on: "2026-10-25" },
+  { document_id: 314311, consolidated_on: "2026-10-18" },
+  { document_id: 305001, consolidated_on: "2026-01-01" },
+];
+/** The Codul fiscal with the portal listing exactly these consolidations. */
+const fiscalListing = (listed: readonly object[]): Rows => withNewest("cod-fiscal", (row) => ({ ...row, versions: JSON.stringify(listed) }));
+
+describe("the newest text", () => {
+  it("is the document the page parser gives, field by field, in the dataset's letters", async () => {
+    const { documents } = heldWorld();
+    for (const [docId, page] of [[171282, fiscalNow], [174823, norms], [109879, decree]] as const) expect((await documents.read(docId)).doc).toEqual({ ...normalised(page), docId });
+  });
+
+  it("reads one range for the act, and none again for a text it kept", async () => {
+    const { documents, bucket } = heldWorld();
+    await documents.read(171282);
+    const reads = bucket.reads.length;
+    await documents.read(171282);
+    // The pointer, the catalog, the register, the act.
+    expect([reads, bucket.reads.length]).toEqual([4, 4]);
+  });
+});
+
+describe("an earlier text", () => {
+  it("has that day's articles, in that day's order, and nothing of a later one", async () => {
+    const { documents } = heldWorld();
+    const then = await readAct(documents, ask("cod-fiscal", "2026-10-20"));
+    expect(then.doc.articles).toEqual(normalised(fiscalThen).articles);
+    expect(then.doc).toMatchObject({ docId: 314311, form: { kind: "consolidated", consolidatedOn: "2026-10-18" } });
+    const first = await readAct(documents, ask("cod-fiscal", "2026-01-01"));
+    expect(first.doc.articles).toEqual(normalised(fiscalFirst).articles);
+    expect(first.doc.articles.map((a) => a.number)).not.toContain("8^1");
+  });
+
+  it("takes its divisions' names from the newest text and says so", async () => {
+    const { documents } = heldWorld();
+    const { doc, outlineNote } = await readAct(documents, ask("cod-fiscal", "2026-10-20"));
+    const names = new Map(normalised(fiscalNow).outline.map((d) => [d.label, d.name]));
+    expect(doc.outline.length).toBeGreaterThan(0);
+    expect(doc.outline[0]).toMatchObject({ name: names.get(doc.outline[0]?.label ?? "") });
+    expect(outlineNote).toContain("names (and the act's title) of the newest one");
+  });
+
+  it("is chosen by its day even when it was recorded under the act's own id", async () => {
+    const { documents } = heldWorld(withNewest("norme-cod-fiscal", (row) => ({ ...row, versions: JSON.stringify([{ document_id: 174823, consolidated_on: "2026-03-31" }, { document_id: 306834, consolidated_on: "2026-02-02" }]) })));
+    const { doc, note } = await readAct(documents, ask("norme-cod-fiscal", "2026-02-10"));
+    expect(doc.points.map((p) => p.text)).toEqual(normalised(normsThen).points.map((p) => p.text));
+    expect(note).toContain("shows the act's newest text, not the one of 2026-02-02");
+  });
+
+  it("says that the text outside its units is not kept, only when the act has such text", async () => {
+    const listing = (rows: Rows) => heldWorld(rows).documents;
+    const has = await readAct(listing(withNewest("norme-cod-fiscal", (row) => ({ ...row, versions: JSON.stringify([{ document_id: 174823, consolidated_on: "2026-03-31" }, { document_id: 306834, consolidated_on: "2026-02-02" }]) }))), ask("norme-cod-fiscal", "2026-02-10"));
+    expect(has.note).toContain("which is not kept for this date");
+    const without = await readAct(listing(withNewest("cod-fiscal", (row) => ({ ...row, preamble: "", versions: JSON.stringify(FISCAL_LIST) }))), ask("cod-fiscal", "2026-10-20"));
+    expect(without.note).toBeUndefined();
+  });
+
+  it("by its own document id says that a newer one is held", async () => {
+    const { documents } = heldWorld(fiscalListing(FISCAL_LIST));
+    const { doc, note } = await readAct(documents, ask("305001"));
+    expect(doc.articles).toEqual(normalised(fiscalFirst).articles);
+    expect(note).toContain("the newest consolidation held is of 2026-10-25");
+  });
+});
+
+describe("a consolidation the portal lists and the copy lacks", () => {
+  const gap = [...FISCAL_LIST, { document_id: 309000, consolidated_on: "2026-06-01" }];
+
+  it("is named with its page, and its changes said to be missing, when as_of falls on it", async () => {
+    const { documents } = heldWorld(fiscalListing(gap));
+    const { doc, note } = await readAct(documents, ask("cod-fiscal", "2026-07-01"));
+    expect(doc.articles).toEqual(normalised(fiscalFirst).articles);
+    expect(note).toMatch(/^Text missing: the portal also lists the consolidation of 2026-06-01 \(https:\/\/legislatie\.just\.ro\/Public\/DetaliiDocument\/309000\).*the changes it brought are missing/);
+  });
+
+  it("is not mentioned where it does not matter", async () => {
+    const { documents } = heldWorld(fiscalListing(gap));
+    for (const asOf of ["2026-05-31", "2026-10-18", undefined]) expect((await readAct(documents, ask("cod-fiscal", asOf))).note ?? "", asOf).not.toContain("Text missing");
+  });
+
+  it("is named with every read of the newest text when it is newer than all held", async () => {
+    const { documents, copy } = heldWorld(fiscalListing([{ document_id: 320000, consolidated_on: "2026-12-20" }, ...FISCAL_LIST]));
+    for (const asOf of [undefined, "2026-12-25"]) expect((await readAct(documents, ask("cod-fiscal", asOf))).note, asOf).toContain("Text missing: the portal also lists the consolidation of 2026-12-20");
+    expect((await readAct(documents, ask("cod-fiscal", "2026-12-01"))).note ?? "").not.toContain("Text missing");
+    expect((await copy.copy()).acts[0]?.listed?.[0]?.consolidatedOn).toBe("2026-12-20");
+  });
+
+  it("is a failure, with its page, when nothing before it is held or its own id is asked for", async () => {
+    const { documents } = heldWorld(fiscalListing([...FISCAL_LIST, { document_id: 300000, consolidated_on: "2025-06-01" }]));
+    expect(await failure(readAct(documents, ask("cod-fiscal", "2025-07-01")))).toMatchObject({ kind: "not_found", message: expect.stringMatching(/2025-06-01.*earliest held is of 2026-01-01.*DetaliiDocument\/300000/) });
+    expect(await failure(readAct(documents, ask("300000")))).toMatchObject({ kind: "not_found", message: expect.stringMatching(/consolidated on 2025-06-01, which this copy does not hold.*DetaliiDocument\/300000/) });
+    expect(await failure(readAct(documents, ask("cod-fiscal", "2020-01-01")))).toMatchObject({ kind: "not_found", message: expect.stringContaining("the earliest is 2025-06-01") });
+  });
+
+  it("cannot be ruled out while the portal's list was not recorded, and the answer says so", async () => {
+    const { documents } = heldWorld();
+    expect((await readAct(documents, ask("OUG 44/2008"))).note).toMatch(/could not be checked for gaps.*would be missing here/);
+  });
+});
+
+describe("what the answer says of the copy", () => {
+  it("says when it was last compared with the portal long ago, and when that is not known", async () => {
+    const days = (n: number) => heldWorld(fiscalListing(FISCAL_LIST), () => NOW + n * 86_400_000).documents;
+    expect((await readAct(days(2), ask("cod-fiscal"))).note).toBeUndefined();
+    expect((await readAct(days(5), ask("cod-fiscal"))).note).toContain("last compared with the portal on 2026-12-27, 5 days ago");
+    const unknown = heldWorld(rowsOf(ACTS.map((act) => ({ ...act, checkedAt: null }))));
+    const read = await readAct(unknown.documents, ask("cod-fiscal"));
+    expect(read).toMatchObject({ fetchedAt: 0, note: expect.stringContaining("is not recorded") });
+  });
+
+  it("names the other documents published under the same number", async () => {
+    const { documents } = heldWorld();
+    expect((await readAct(documents, ask("OMF 1365/2021"))).note).toContain("Procedura RO e-Factura (omf-1365-2021-procedura)");
+  });
+
+  it("says that a text dated in the future is not in force yet", async () => {
+    const { documents } = heldWorld(fiscalListing(FISCAL_LIST), () => Date.parse("2026-10-20T12:00:00Z"));
+    expect((await readAct(documents, ask("cod-fiscal"))).note).toContain("a day that has not come yet");
+    expect((await readAct(documents, ask("cod-fiscal", "2026-10-20"))).doc.docId).toBe(314311);
+  });
+
+  it("refuses as_of for an act never consolidated", async () => {
+    const { documents } = heldWorld();
+    expect(await failure(readAct(documents, ask("109879", "2020-01-01")))).toMatchObject({ kind: "not_found", message: expect.stringContaining("lists no consolidation") });
+  });
+});
+
+describe("a pack replaced in its slot", () => {
+  it("is noticed by the read, which starts again on the new one", async () => {
+    const { documents, replace } = heldWorld();
+    await documents.read(171282);
+    replace(withNewest("norme-cod-fiscal", (row) => ({ ...row, title: "ALT TITLU" })));
+    expect((await documents.read(174823)).doc.title).toBe("ALT TITLU");
+  });
+
+  it("stops an export whose act was corrected, and lets the others go on", async () => {
+    const { documents, replace } = heldWorld();
+    const page = (act: string, cursor?: string) => exportAct(documents, { act, cursor, notes: true, asOf: undefined, fresh: undefined });
+    const cursorOf = (docId: number, date: string, edition: string | undefined) =>
+      Buffer.from(JSON.stringify({ v: 1, b: docId, d: docId, c: date, a: null, s: "articles", i: 1, o: 0, e: edition }), "utf8").toString("base64url");
+    const fiscal = cursorOf(171282, "2026-10-25", (await documents.read(171282)).edition);
+    const other = cursorOf(91808, "2022-11-26", (await documents.read(91808)).edition);
+    expect((await page("cod-fiscal", fiscal)).count).toBeGreaterThan(0);
+    replace(rowsOf(ACTS.map((act) => (act.code !== "cod-fiscal" ? act : { ...act, texts: act.texts.map((t) => ({ ...t, doc: { ...t.doc, articles: t.doc.articles.map((a) => ({ ...a, text: `${a.text} corectat` })) } })) }))));
+    // A text already in memory is still the old one: another act's read is what finds the pack replaced.
+    await documents.read(174823);
+    expect(await failure(page("cod-fiscal", fiscal))).toMatchObject({ kind: "input", message: expect.stringContaining("corrected since this export began") });
+    expect((await page("oug-44-2008", other)).done).toBe(true);
+  });
+});
+
+describe("putting an act together", () => {
+  const passage = (position: number) => ({ list: "points" as const, position, kind: "text", number: "", label: "", name: "", path: [], text: "t", notes: [] });
+  const form = (passages: readonly ReturnType<typeof passage>[]) => ({
+    docId: 1,
+    title: "ACT",
+    form: { kind: "basic" as const },
+    versions: [],
+    preamble: "",
+    divisions: undefined,
+    units: [{ kind: "point" as const, number: "1", label: "1.", text: "unu", notes: [], path: [] }],
+    passages,
+  });
+
+  it("fails on a passage without a place, instead of leaving it out", () => {
+    expect(heldDocument(form([passage(0)])).points.map((p) => p.text)).toEqual(["t", "unu"]);
+    for (const wrong of [[passage(2)], [passage(0), passage(0)], [passage(-1)]]) expect(() => heldDocument(form(wrong))).toThrow();
+  });
+
+  it("draws the divisions the parser found, all but their names and the empty ones", () => {
+    const shape = (doc: LegalDocument) => outlineFrom(doc.articles, doc.points, doc.annexes).map(({ label, depth }) => `${depth} ${label}`);
+    const real = new Set(normalised(fiscalNow).outline.map(({ label, depth }) => `${depth} ${label}`));
+    for (const line of shape(normalised(fiscalNow))) expect(real.has(line), line).toBe(true);
+  });
+
+  it("notices divisions that are not the act's", () => {
+    const doc = normalised(fiscalNow);
+    expect(disagreements({ ...doc, outline: [] }).length).toBeGreaterThan(0);
+  });
+});

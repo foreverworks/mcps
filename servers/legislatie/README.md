@@ -22,6 +22,58 @@ front of it. Only the text published in Monitorul Oficial is
 authentic: the consolidated text is the portal's own working copy, and every
 answer says so.
 
+## Use it hosted
+
+Nothing to install: a smaller version of this server is also hosted for anyone,
+free, with no account and no key, at
+
+```
+https://mcp.foreverworks.com/legislatie
+```
+
+- **In Claude**: Settings, Connectors, Add custom connector. Give it a name,
+  paste the address and add it.
+- **In Claude Code**: `claude mcp add --transport http legislatie https://mcp.foreverworks.com/legislatie`.
+- **In other clients** that take a remote MCP server: add the address as a
+  Streamable HTTP server, with no authentication.
+
+**What it holds.** The codes (fiscal, fiscal procedure, civil, civil procedure,
+criminal, criminal procedure, labour, administrative, customs, insolvency), the
+Constitution, the Normele metodologice of the Codul fiscal, and the acts a
+company and its accountant work with: the company, trade register and PFA laws,
+the accounting regulations, RO e-Factura, RO e-Transport, SAF-T, and the orders
+behind the common tax forms. `codes` lists every one, with its date. Ask for an act
+it does not hold and it says so and gives you the portal's page; to read any
+act on the portal, install the server below.
+
+**How new it is.** It answers from a copy of the portal, not from the portal
+itself. The copy is compared with the portal every night, and each answer says
+when that last happened (`checked_at`). It reads earlier consolidations too,
+back to the oldest one the copy has. Where the copy lacks something, a
+consolidation it skipped or a passage it did not keep, the answer's note says
+what is missing and where to read it. As everywhere, only the text published in
+Monitorul Oficial is authentic.
+
+The copy is public: the dataset
+[foreverworks/surse-oficiale-ro](https://huggingface.co/datasets/foreverworks/surse-oficiale-ro),
+which you can also download and search yourself.
+
+The hosted server has the tools below, by the same names: `health`, `codes`, `search_acts`, `act_outline`, `read_articles`, `read_points`, `read_annex`, `search_in_act` and `export_act`. There, `codes` lists every act held, `search_acts` searches the titles of those acts, an act can also be named by its number ("OUG 44/2008"), and there is no `fresh`.
+
+Three things to ask it there:
+
+- "What does article 291 of the Codul fiscal say today, and what did it say on 1 January 2023?"
+- "Which articles of Legea 31/1990 talk about dividends?"
+- "What does OUG 44/2008 say a PFA may do, and how current is that text?"
+
+The hosted server is rate-limited for each caller, so it suits a person working
+with an assistant, not bulk lookups: a call over the limit is refused with a 429
+and the seconds to wait. What it sends where, and the rules it is used under, are on the
+[privacy](https://foreverworks.github.io/mcps/privacy/) and
+[terms](https://foreverworks.github.io/mcps/terms/) pages; for a problem, see
+[support](https://foreverworks.github.io/mcps/support/). To install it
+yourself, read on.
+
 ## What you can ask
 
 - "What does article 291 of the Codul fiscal say, and how was it amended?"
@@ -118,7 +170,9 @@ instead of using the copy kept for a few hours.
 
 Every answer about an act's text carries `doc_id`, `title`, `url` (the page
 read), `form` (`consolidated` or `basic`), `consolidated_on`, `fetched_at`, and
-a reminder that only Monitorul Oficial's text is authentic.
+a reminder that only Monitorul Oficial's text is authentic. On the hosted server
+`checked_at`, when its copy was last compared with the portal, stands in place of
+`fetched_at`.
 
 ## Troubleshooting
 
@@ -176,6 +230,13 @@ again and fails when the portal does not answer. An answer is bounded (25
 articles or 50 points, 60,000 characters of text and notes, 200 divisions, 30
 consolidations, 50 annexes), so a large act never fills a
 conversation, and each cut says what to ask for next.
+
+**The hosted copy.** The hosted server never asks the portal anything. Each
+night a job packs the public dataset into one file, `scripts/build-data.ts`, and
+the Worker (`src/worker.ts`) reads from it only the act you ask for. The job
+checks every text against its SHA-256, then reads every consolidation of every
+act back and compares it with the dataset; if one text is missing or differs,
+nothing is published and the copy from the night before stays.
 
 **The authentic text.** Romanian law is authentic only as published in
 Monitorul Oficial. The portal's consolidated form is a convenience made by the

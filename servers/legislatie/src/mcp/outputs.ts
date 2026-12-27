@@ -198,3 +198,56 @@ export const EXPORT_ACT_OUTPUT = z.strictObject({
   done: z.boolean().describe("This page ends the act"),
   next_cursor: z.string().optional().describe("Pass it as cursor, with the same act, for the next page"),
 });
+
+/**
+ * What the hosted server answers (registerHeld.ts): the same shapes, with the time its copy was last compared with the
+ * portal where the live server has the time the page was fetched, and lists of what the copy holds.
+ */
+const CHECKED_AT = z.string().optional().describe("When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded");
+const FETCHED = { fetched_at: true } as const;
+const CHECKED = { checked_at: CHECKED_AT };
+
+export const HELD_ACT_OUTLINE_OUTPUT = ACT_OUTLINE_OUTPUT.omit(FETCHED).extend(CHECKED);
+export const HELD_READ_ARTICLES_OUTPUT = READ_ARTICLES_OUTPUT.omit(FETCHED).extend(CHECKED);
+export const HELD_READ_POINTS_OUTPUT = READ_POINTS_OUTPUT.omit(FETCHED).extend(CHECKED);
+export const HELD_READ_ANNEX_OUTPUT = READ_ANNEX_OUTPUT.omit(FETCHED).extend(CHECKED);
+export const HELD_SEARCH_IN_ACT_OUTPUT = SEARCH_IN_ACT_OUTPUT.omit(FETCHED).extend(CHECKED);
+export const HELD_EXPORT_ACT_OUTPUT = EXPORT_ACT_OUTPUT.omit(FETCHED).extend(CHECKED);
+
+/** An act the copy holds. */
+const HELD_ACT = {
+  key: z.string().describe("What the other tools take as act"),
+  name: z.string(),
+  act: z.string().describe("The act's number: OUG nr. 44/2008"),
+  doc_id: z.number().int().describe("The portal's document id of the act"),
+  url: z.string().describe("The act's page on the portal"),
+  consolidated_on: isoDate.optional().describe("The day the newest text held was consolidated to; left out for an act the portal has never consolidated"),
+  newer_on_portal: isoDate.optional().describe("The portal lists a consolidation of this later day, which the copy does not hold"),
+};
+
+export const HELD_CODES_OUTPUT = z.strictObject({
+  ok: z.literal(true),
+  count: z.number().int(),
+  codes: z.array(z.strictObject({ ...HELD_ACT, consolidations: z.number().int().describe("How many of its consolidations are held, for as_of"), oldest: isoDate.describe("The oldest consolidation held"), aliases: z.array(z.string()).optional() })),
+  checked_at: CHECKED_AT,
+  note: z.string(),
+});
+
+export const HELD_SEARCH_ACTS_OUTPUT = z.strictObject({
+  ok: z.literal(true),
+  count: z.number().int(),
+  held: z.number().int().describe("How many acts the copy holds, all of them searched"),
+  acts: z.array(z.strictObject({ ...HELD_ACT, title: z.string().optional().describe("The title as the portal heads the act"), number: z.string().optional(), year: z.number().int().optional() })),
+  note: z.string(),
+});
+
+export const HELD_HEALTH_OUTPUT = z.strictObject({
+  ok: z.literal(true),
+  source: z.string(),
+  acts: z.number().int().describe("How many acts are held"),
+  consolidations: z.number().int().describe("How many consolidations of them are held"),
+  checked_at: CHECKED_AT,
+  built_at: z.string().describe("When the copy being served was built, ISO 8601"),
+  revision: z.string().describe("The dataset's revision it was built from"),
+  note: z.string().optional().describe("What is wrong with the copy, when something is"),
+});

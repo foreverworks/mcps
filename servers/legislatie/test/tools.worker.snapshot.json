@@ -1,0 +1,1585 @@
+[
+  {
+    "name": "act_outline",
+    "title": "Outline of an act",
+    "description": "The shape of an act, before reading it: its divisions (books, titles, chapters, sections) each with the first and last article it holds, or the points (an act written in numbered points, such as the Normele metodologice of the Codul fiscal), how many articles and points it has, the start of its preamble, its annexes with their numbers and sizes, and the consolidations the portal has of it. Use it to find what to read with read_articles, read_points and read_annex. The outline is cut when it is long (200 divisions, the shallower ones first), and 30 consolidations and 50 annexes are listed. With `as_of` it is the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "act": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "The act: its key or name from `codes` (\"cod-fiscal\", \"Codul fiscal\"), its number as people cite it (\"OUG 44/2008\", \"Legea 31/1990\"), a portal document id (\"171282\"), or a link to its page on legislatie.just.ro. An act that is not held is refused, and the answer says where to read it."
+        },
+        "as_of": {
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "act"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "doc_id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The portal's document id of the page read"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "The page read on the portal"
+        },
+        "form": {
+          "type": "string",
+          "enum": [
+            "consolidated",
+            "basic"
+          ],
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+        },
+        "consolidated_on": {
+          "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "as_of": {
+          "description": "The day asked for, when as_of was given",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "authentic_text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "doc_id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "consolidated_on": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              }
+            },
+            "required": [
+              "doc_id",
+              "consolidated_on"
+            ],
+            "additionalProperties": false
+          },
+          "description": "The newest consolidations, newest first"
+        },
+        "versions_total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "depth": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "first_article": {
+                "type": "string"
+              },
+              "last_article": {
+                "type": "string"
+              },
+              "point_count": {
+                "description": "Points and passages of text it holds, when it holds some",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "first_point": {
+                "type": "string"
+              },
+              "last_point": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "label",
+              "depth"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "outline_total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "article_count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "first_article": {
+          "type": "string"
+        },
+        "last_article": {
+          "type": "string"
+        },
+        "point_count": {
+          "description": "Numbered points outside articles (read_points), when the act has any",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "text_count": {
+          "description": "Passages of text outside any point and article (read_points reads them by position), when the act has any",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "preamble": {
+          "description": "The text before the first article or point, its start when long (read_annex with annex \"preamble\" reads all of it)",
+          "type": "string"
+        },
+        "annexes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "What read_annex takes as annex"
+              },
+              "label": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "description": "The divisions that hold it, when it belongs to one",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "chars": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Length of its text"
+              }
+            },
+            "required": [
+              "index",
+              "label",
+              "chars"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "annexes_total": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "checked_at": {
+          "description": "When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "doc_id",
+        "title",
+        "url",
+        "form",
+        "authentic_text",
+        "versions",
+        "versions_total",
+        "outline",
+        "outline_total",
+        "article_count",
+        "annexes",
+        "annexes_total"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Outline of an act",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "codes",
+    "title": "Acts held",
+    "description": "Every act this server holds: the codes and the main fiscal, accounting, e-invoicing and company acts. For each: the key to pass as `act`, its name and number, its page on the portal, the day its text was consolidated to, and how far back its earlier consolidations go. An act that is not in this list is not on this server.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "codes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "What the other tools take as act"
+              },
+              "name": {
+                "type": "string"
+              },
+              "act": {
+                "type": "string",
+                "description": "The act's number: OUG nr. 44/2008"
+              },
+              "doc_id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "The portal's document id of the act"
+              },
+              "url": {
+                "type": "string",
+                "description": "The act's page on the portal"
+              },
+              "consolidated_on": {
+                "description": "The day the newest text held was consolidated to; left out for an act the portal has never consolidated",
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "newer_on_portal": {
+                "description": "The portal lists a consolidation of this later day, which the copy does not hold",
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "consolidations": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "How many of its consolidations are held, for as_of"
+              },
+              "oldest": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "The oldest consolidation held"
+              },
+              "aliases": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "act",
+              "doc_id",
+              "url",
+              "consolidations",
+              "oldest"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checked_at": {
+          "description": "When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded",
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "count",
+        "codes",
+        "note"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Acts held",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "export_act",
+    "title": "Export a whole act",
+    "description": "A whole act, a page at a time, for keeping a copy of it (a search index, a mirror, an archive): its preamble, every article, every point and passage outside the articles, and every annex, in that order, each with its place in the act and its amendment notes. A page carries whole parts, at most 200 and 100000 characters of text and notes; a part longer than that comes in pieces at line breaks, each saying its offset and whether it continues. Pass next_cursor back, with the same act, until done is true. Every page reads the same consolidation: if a newer copy changes the act mid-export, the next page says so instead of mixing two forms. For one article or a few, read_articles is the better tool. With `as_of` it exports the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "act": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "The act: its key or name from `codes` (\"cod-fiscal\", \"Codul fiscal\"), its number as people cite it (\"OUG 44/2008\", \"Legea 31/1990\"), a portal document id (\"171282\"), or a link to its page on legislatie.just.ro. An act that is not held is refused, and the answer says where to read it."
+        },
+        "cursor": {
+          "description": "The next_cursor of the page before; leave it out for the first page.",
+          "type": "string",
+          "maxLength": 500
+        },
+        "notes": {
+          "default": true,
+          "description": "false: leave out the amendment notes.",
+          "type": "boolean"
+        },
+        "as_of": {
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "act"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "doc_id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The portal's document id of the page read"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "The page read on the portal"
+        },
+        "form": {
+          "type": "string",
+          "enum": [
+            "consolidated",
+            "basic"
+          ],
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+        },
+        "consolidated_on": {
+          "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "as_of": {
+          "description": "The day asked for, when as_of was given",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "authentic_text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "totals": {
+          "type": "object",
+          "properties": {
+            "preamble": {
+              "type": "boolean"
+            },
+            "articles": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "points": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "annexes": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "preamble",
+            "articles",
+            "points",
+            "annexes"
+          ],
+          "additionalProperties": false,
+          "description": "What the whole act holds"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "preamble",
+                  "article",
+                  "point",
+                  "text",
+                  "annex"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "number": {
+                "description": "An article's or a point's canonical number",
+                "type": "string"
+              },
+              "heading": {
+                "description": "An article's heading, empty when it has none",
+                "type": "string"
+              },
+              "name": {
+                "description": "An annex's name",
+                "type": "string"
+              },
+              "position": {
+                "description": "A point's or passage's position (read_points' #n), or an annex's number (read_annex's annex)",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The divisions that hold it, outermost first"
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Where this piece starts in the part's text: 0 for a whole part"
+              },
+              "chars": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Length of the part's whole text"
+              },
+              "text": {
+                "type": "string"
+              },
+              "notes": {
+                "description": "Amendment notes, with the part's first piece, unless notes was false",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "continues": {
+                "type": "boolean",
+                "description": "The part goes on in the next page, from the offset the next page's first item gives"
+              }
+            },
+            "required": [
+              "kind",
+              "label",
+              "path",
+              "offset",
+              "chars",
+              "text",
+              "continues"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "done": {
+          "type": "boolean",
+          "description": "This page ends the act"
+        },
+        "next_cursor": {
+          "description": "Pass it as cursor, with the same act, for the next page",
+          "type": "string"
+        },
+        "checked_at": {
+          "description": "When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "doc_id",
+        "title",
+        "url",
+        "form",
+        "authentic_text",
+        "totals",
+        "count",
+        "items",
+        "done"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Export a whole act",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "health",
+    "title": "Health",
+    "description": "Says which copy of the legislation is being served: how many acts and consolidations it holds, when it was last compared with the Portal Legislativ, when it was built, and what is wrong with it, if anything is.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "source": {
+          "type": "string"
+        },
+        "acts": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "How many acts are held"
+        },
+        "consolidations": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "How many consolidations of them are held"
+        },
+        "checked_at": {
+          "description": "When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded",
+          "type": "string"
+        },
+        "built_at": {
+          "type": "string",
+          "description": "When the copy being served was built, ISO 8601"
+        },
+        "revision": {
+          "type": "string",
+          "description": "The dataset's revision it was built from"
+        },
+        "note": {
+          "description": "What is wrong with the copy, when something is",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "source",
+        "acts",
+        "consolidations",
+        "built_at",
+        "revision"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Health",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "read_annex",
+    "title": "Read an annex",
+    "description": "One annex of an act as plain text, its tables as Markdown tables, or its preamble, the text before the first article. `annex` is its number in act_outline's list (\"3\"), its label (\"Anexa nr. 1\", with `division` when several titles have one: \"Titlul VIII\"), or \"preamble\". A call carries at most 60000 characters, ending at a line; a longer annex says truncated and the offset to ask for next. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "act": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "The act: its key or name from `codes` (\"cod-fiscal\", \"Codul fiscal\"), its number as people cite it (\"OUG 44/2008\", \"Legea 31/1990\"), a portal document id (\"171282\"), or a link to its page on legislatie.just.ro. An act that is not held is refused, and the answer says where to read it."
+        },
+        "annex": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "The annex: its number from act_outline (\"3\"), its label (\"Anexa nr. 1\"), or \"preamble\"."
+        },
+        "division": {
+          "description": "A division, by the labels act_outline gives, outer to inner joined by \">\": \"Titlul II\", \"Titlul II > Capitolul II > Secţiunea a 5-a\". Case, diacritics, \"nr.\" and roman or arabic numbers are ignored (\"titlul 2\").",
+          "type": "string",
+          "maxLength": 300
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start in the annex's text: 0, or the next_offset of the page before.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "notes": {
+          "default": true,
+          "description": "false: leave out the amendment notes inside the annex.",
+          "type": "boolean"
+        },
+        "as_of": {
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "act",
+        "annex"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "doc_id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The portal's document id of the page read"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "The page read on the portal"
+        },
+        "form": {
+          "type": "string",
+          "enum": [
+            "consolidated",
+            "basic"
+          ],
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+        },
+        "consolidated_on": {
+          "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "as_of": {
+          "description": "The day asked for, when as_of was given",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "authentic_text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "annex": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "Its number in act_outline's list; 0 for the preamble"
+            },
+            "label": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The divisions that hold it, outermost first"
+            },
+            "chars": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "Length of its whole text"
+            }
+          },
+          "required": [
+            "index",
+            "label",
+            "path",
+            "chars"
+          ],
+          "additionalProperties": false
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Where this page starts in the annex's text"
+        },
+        "text": {
+          "type": "string"
+        },
+        "notes": {
+          "description": "Amendment notes inside the annex, with its first page, unless notes was false",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "The annex goes on after this page"
+        },
+        "next_offset": {
+          "description": "The offset of the next page, when truncated",
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "checked_at": {
+          "description": "When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "doc_id",
+        "title",
+        "url",
+        "form",
+        "authentic_text",
+        "annex",
+        "offset",
+        "text",
+        "truncated"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read an annex",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "read_articles",
+    "title": "Read articles",
+    "description": "The text of articles of an act, as plain text, each with its heading, the divisions it sits in and the notes on its amendments. `articles` is a list of numbers and ranges: \"38-39, 582, 6^1\" (an inserted article is written 6^1, a lettered one 270^2a; a range runs by position in the act). With `neighbours`, the article before and after each one asked for come too, marked requested: false. A call carries at most 25 articles and 60000 characters of article text and notes; when that stops it, the answer says truncated and what to ask for next. Numbers the act does not have are listed in missing. `notes` false leaves out the amendment notes. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "act": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "The act: its key or name from `codes` (\"cod-fiscal\", \"Codul fiscal\"), its number as people cite it (\"OUG 44/2008\", \"Legea 31/1990\"), a portal document id (\"171282\"), or a link to its page on legislatie.just.ro. An act that is not held is refused, and the answer says where to read it."
+        },
+        "articles": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Article numbers and ranges: \"38-39, 582, 6^1\". Find the numbers with act_outline or search_in_act."
+        },
+        "neighbours": {
+          "default": false,
+          "description": "Also return the article before and after each one asked for.",
+          "type": "boolean"
+        },
+        "notes": {
+          "default": true,
+          "description": "false: leave out the notes on how each article was amended.",
+          "type": "boolean"
+        },
+        "as_of": {
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "act",
+        "articles"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "doc_id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The portal's document id of the page read"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "The page read on the portal"
+        },
+        "form": {
+          "type": "string",
+          "enum": [
+            "consolidated",
+            "basic"
+          ],
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+        },
+        "consolidated_on": {
+          "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "as_of": {
+          "description": "The day asked for, when as_of was given",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "authentic_text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "articles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "string",
+                "description": "Canonical number: 6, 6^1"
+              },
+              "label": {
+                "type": "string"
+              },
+              "heading": {
+                "type": "string",
+                "description": "Empty when the article has none"
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The divisions that hold it, outermost first"
+              },
+              "text": {
+                "type": "string"
+              },
+              "notes": {
+                "description": "Amendment notes, unless notes was false",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "requested": {
+                "type": "boolean",
+                "description": "false for a neighbour"
+              },
+              "cut": {
+                "type": "boolean",
+                "description": "The text stops at the character limit"
+              }
+            },
+            "required": [
+              "number",
+              "label",
+              "heading",
+              "path",
+              "text",
+              "requested",
+              "cut"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Requested numbers the act does not have"
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "A limit stopped the answer before every article asked for"
+        },
+        "next_articles": {
+          "description": "What to ask for next, when truncated",
+          "type": "string"
+        },
+        "checked_at": {
+          "description": "When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "doc_id",
+        "title",
+        "url",
+        "form",
+        "authentic_text",
+        "count",
+        "articles",
+        "missing",
+        "truncated"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read articles",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "read_points",
+    "title": "Read points",
+    "description": "The numbered points of an act that is not written in articles, or not only (the Normele metodologice of the Codul fiscal, the accounting regulations of OMFP 1802/2014), and the passages of text between them, as plain text with their divisions and amendment notes. People cite a point by its number and the division that numbers it (\"pct. 13 din titlul II al Normelor\"): give `division` (\"Titlul II\") and `points` (\"13-18, 5^1\"), or `division` alone for every point in it, or `article` for the points whose opening words apply that article (\"25\": the norms on art. 25 of the Code). A point number found in several divisions must be narrowed with `division`. A range runs by position in the act; \"#12\" is the point or passage at position 12, as each answer gives it. A call carries at most 50 points and 60000 characters of their text and notes; when that stops it, the answer says truncated and what to ask for next. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "act": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "The act: its key or name from `codes` (\"cod-fiscal\", \"Codul fiscal\"), its number as people cite it (\"OUG 44/2008\", \"Legea 31/1990\"), a portal document id (\"171282\"), or a link to its page on legislatie.just.ro. An act that is not held is refused, and the answer says where to read it."
+        },
+        "division": {
+          "description": "A division, by the labels act_outline gives, outer to inner joined by \">\": \"Titlul II\", \"Titlul II > Capitolul II > Secţiunea a 5-a\". Case, diacritics, \"nr.\" and roman or arabic numbers are ignored (\"titlul 2\").",
+          "type": "string",
+          "maxLength": 300
+        },
+        "points": {
+          "description": "Point numbers, ranges and positions: \"13-18, 5^1, #40\". Leave it out to read every point of the division.",
+          "type": "string",
+          "maxLength": 500
+        },
+        "article": {
+          "description": "Keep only the points whose opening words name this article (\"25\", \"6^1\"): \"În aplicarea prevederilor art. 25 alin. (1) din Codul fiscal\".",
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "default": true,
+          "description": "false: leave out the notes on how each point was amended.",
+          "type": "boolean"
+        },
+        "as_of": {
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "act"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "doc_id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The portal's document id of the page read"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "The page read on the portal"
+        },
+        "form": {
+          "type": "string",
+          "enum": [
+            "consolidated",
+            "basic"
+          ],
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+        },
+        "consolidated_on": {
+          "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "as_of": {
+          "description": "The day asked for, when as_of was given",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "authentic_text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "position": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Its position among the act's points and passages, from 1: read_points takes it as #12"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "point",
+                  "text"
+                ],
+                "description": "point: a numbered point; text: paragraphs outside any point"
+              },
+              "number": {
+                "description": "Canonical number: 13, 5^1, 1.1",
+                "type": "string"
+              },
+              "label": {
+                "description": "As the act writes it: 13.",
+                "type": "string"
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The divisions that hold it, outermost first"
+              },
+              "applies_to": {
+                "description": "The provision its opening words name: art. 25 alin. (1) din Codul fiscal",
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "notes": {
+                "description": "Amendment notes, unless notes was false",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cut": {
+                "type": "boolean",
+                "description": "The text stops at the character limit"
+              }
+            },
+            "required": [
+              "position",
+              "kind",
+              "path",
+              "text",
+              "cut"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Requested points the act (or the division) does not have"
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "A limit stopped the answer before every point asked for"
+        },
+        "next_points": {
+          "description": "What to ask for next, when truncated, as positions",
+          "type": "string"
+        },
+        "checked_at": {
+          "description": "When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "doc_id",
+        "title",
+        "url",
+        "form",
+        "authentic_text",
+        "count",
+        "points",
+        "missing",
+        "truncated"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Read points",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "search_acts",
+    "title": "Search the acts held",
+    "description": "Finds an act among the ones this server holds, by words of its title, its number, its year or its type; give at least one. It searches titles, not texts (search_in_act searches the text of one act), and only the acts held, not the whole Portal Legislativ: finding nothing means the act is not on this server, not that it does not exist.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "description": "Words of the act's title or name: \"codul fiscal\", \"e-factura\", \"partida simpla\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "number": {
+          "description": "The act's number, alone or with its year: \"227\", \"227/2015\".",
+          "type": "string",
+          "maxLength": 20
+        },
+        "year": {
+          "description": "The year the act is dated.",
+          "type": "integer",
+          "minimum": 1800,
+          "maximum": 2100
+        },
+        "type": {
+          "description": "Keep only acts of this type: \"lege\", \"ordonanta de urgenta\", \"ordin\", \"cod\"; case and diacritics are ignored.",
+          "type": "string",
+          "maxLength": 60
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "held": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "How many acts the copy holds, all of them searched"
+        },
+        "acts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "What the other tools take as act"
+              },
+              "name": {
+                "type": "string"
+              },
+              "act": {
+                "type": "string",
+                "description": "The act's number: OUG nr. 44/2008"
+              },
+              "doc_id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "The portal's document id of the act"
+              },
+              "url": {
+                "type": "string",
+                "description": "The act's page on the portal"
+              },
+              "consolidated_on": {
+                "description": "The day the newest text held was consolidated to; left out for an act the portal has never consolidated",
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "newer_on_portal": {
+                "description": "The portal lists a consolidation of this later day, which the copy does not hold",
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "title": {
+                "description": "The title as the portal heads the act",
+                "type": "string"
+              },
+              "number": {
+                "type": "string"
+              },
+              "year": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "act",
+              "doc_id",
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "count",
+        "held",
+        "acts",
+        "note"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Search the acts held",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  },
+  {
+    "name": "search_in_act",
+    "title": "Search inside an act",
+    "description": "Finds the places in one act that hold every word of a query, best first, each with an excerpt around the best match: articles, and also the numbered points and passages of an act written in points (the Normele metodologice of the Codul fiscal) and the text of its annexes. Diacritics and case are ignored (ş and ș, ţ and ț alike), and the endings of Romanian are forgiven (\"cota\" finds \"cotele\"). Rare words weigh more than common ones, words that stand close together and words in a heading count for more, and a very long article does not win by volume. If nothing holds every word (a query of three or more), it returns the places that hold most of them and says `partial`. An annex is searched about 3,000 characters at a time, so every word must stand in one such stretch, and each annex shows once, at its best stretch. Each hit says its kind and what to read it with: an article with read_articles, a point or passage with read_points (`#position`), an annex with read_annex (its number and offset). With `as_of` it searches the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "act": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "The act: its key or name from `codes` (\"cod-fiscal\", \"Codul fiscal\"), its number as people cite it (\"OUG 44/2008\", \"Legea 31/1990\"), a portal document id (\"171282\"), or a link to its page on legislatie.just.ro. An act that is not held is refused, and the answer says where to read it."
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The words to look for, e.g. \"cota de TVA\". Every word must appear in the article, point or annex passage found."
+        },
+        "limit": {
+          "default": 10,
+          "description": "How many hits to return, at most 25.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25
+        },
+        "as_of": {
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "act",
+        "query"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "doc_id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "The portal's document id of the page read"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "The page read on the portal"
+        },
+        "form": {
+          "type": "string",
+          "enum": [
+            "consolidated",
+            "basic"
+          ],
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+        },
+        "consolidated_on": {
+          "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "as_of": {
+          "description": "The day asked for, when as_of was given",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "authentic_text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "partial": {
+          "type": "boolean",
+          "description": "true when no part holds every word and the hits are the ones that hold most of them"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "article",
+                  "point",
+                  "text",
+                  "annex"
+                ],
+                "description": "article: read_articles takes its number; point and text: read_points takes #position; annex: read_annex takes annex and offset"
+              },
+              "number": {
+                "description": "The article's or the point's canonical number",
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "heading": {
+                "description": "An article's heading, empty when it has none",
+                "type": "string"
+              },
+              "position": {
+                "description": "A point's or passage's position, which read_points takes as #12",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "annex": {
+                "description": "The annex's number in act_outline's list, which read_annex takes",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "offset": {
+                "description": "Where in the annex's text the matching window starts, which read_annex takes",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "name": {
+                "description": "The annex's name, when it has one",
+                "type": "string"
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The divisions that hold it, outermost first"
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "label",
+              "path",
+              "excerpt",
+              "score"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checked_at": {
+          "description": "When this copy of the act was last compared with the portal, ISO 8601; left out, and the note says so, when that was not recorded",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "doc_id",
+        "title",
+        "url",
+        "form",
+        "authentic_text",
+        "query",
+        "partial",
+        "count",
+        "hits"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Search inside an act",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {
+      "foreverworks.com/access": "read"
+    }
+  }
+]

@@ -111,6 +111,11 @@ export const LIVE_PAUSE_MS = 1_500;
 /** Servers whose Worker serves a part of their toolsets (TRADEMARKS_TOOLSETS and the like): each tool it lists must still be Node's. */
 const TOOLSET_WORKERS: ReadonlySet<string> = new Set(["trademarks"]);
 
+/** The tool list of a Worker that is not the Node server's (legislatie: it holds a copy of some acts, and Node reads any). */
+export const WORKER_SNAPSHOT = "tools.worker.snapshot.json";
+/** The snapshot a server's Worker is held to: its own when it keeps one, else the Node server's. */
+export const snapshotOf = (server: string, root: string = ROOT): string => (existsSync(join(root, "servers", server, "test", WORKER_SNAPSHOT)) ? WORKER_SNAPSHOT : "tools.snapshot.json");
+
 /** The live calls of each server's own tools, in order. */
 export const LIVE_STEPS: Readonly<Record<string, readonly LiveStep[]>> = {
   bnr: [{ tool: "rate", sdk: true, arguments: () => ({ currency: "EUR" }), check: () => undefined }],
@@ -149,6 +154,57 @@ export const LIVE_STEPS: Readonly<Record<string, readonly LiveStep[]>> = {
       pauseMs: 0,
       },
     ],
+  legislatie: [
+    // Answered from the seeded pack (servers/legislatie/scripts/worker-seed.ts): the test fixtures' acts, the Codul fiscal with three consolidations.
+    {
+      tool: "codes",
+      sdk: true,
+      arguments: () => ({}),
+      check: (result) => {
+        const { codes = [] } = result.data as { codes?: readonly { key?: string; consolidated_on?: string }[] };
+        return codes.some((c) => c.key === "cod-fiscal" && c.consolidated_on === "2026-10-25") ? undefined : `the seeded Codul fiscal is not listed: ${JSON.stringify(result.data).slice(0, 300)}`;
+      },
+      pauseMs: 0,
+    },
+    {
+      tool: "read_articles",
+      sdk: true,
+      arguments: () => ({ act: "Legea 227/2015", articles: "2" }),
+      check: (result) => {
+        const { articles = [], checked_at: checked } = result.data as { articles?: readonly { number?: string; text?: string }[]; checked_at?: string };
+        return articles[0]?.number === "2" && (articles[0].text ?? "").length > 100 && checked !== undefined ? undefined : `article 2 was not read: ${JSON.stringify(result.data).slice(0, 300)}`;
+      },
+      pauseMs: 0,
+    },
+    {
+      // The consolidation in force that day is one the portal lists and the seed lacks: the held one before it answers, and the note names what is missing.
+      tool: "read_articles",
+      sdk: true,
+      arguments: () => ({ act: "cod-fiscal", articles: "2", as_of: "2026-08-10" }),
+      check: (result) => {
+        const { articles = [], note = "", consolidated_on: on } = result.data as { articles?: readonly { text?: string }[]; note?: string; consolidated_on?: string };
+        return on === "2026-01-01" && articles[0]?.text === "(1) Textul articolului 2 de la 1 ianuarie 2026." && note.includes("Text missing") && note.includes("2026-08-08") ? undefined : `the earlier text, or what it lacks, is not said: ${JSON.stringify(result.data).slice(0, 500)}`;
+      },
+      pauseMs: 0,
+    },
+    {
+      tool: "search_in_act",
+      sdk: true,
+      arguments: () => ({ act: "cod-fiscal", query: "principiile fiscalitatii" }),
+      check: (result) => (((result.data as { hits?: readonly { number?: string }[] }).hits ?? [])[0]?.number === "3" ? undefined : `article 3 is not the first hit: ${JSON.stringify(result.data).slice(0, 300)}`),
+      pauseMs: 0,
+    },
+    {
+      tool: "export_act",
+      sdk: true,
+      arguments: () => ({ act: "norme-cod-fiscal" }),
+      check: (result) => {
+        const { items = [], totals } = result.data as { items?: readonly unknown[]; totals?: { points?: number; annexes?: number } };
+        return items.length > 10 && totals?.points === 13 && totals.annexes === 1 ? undefined : `the norms were not exported: ${JSON.stringify(result.data).slice(0, 300)}`;
+      },
+      pauseMs: 0,
+    },
+  ],
   "bucharest-transit": [
     // Answered from the seeded index (the invented city of the server's test fixture, calendar 2026-11-01 to 2027-01-31); Monday 2026-12-07 is inside it, whatever day it is now.
     {
@@ -552,8 +608,10 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
   check(list.status === 200 && tools.length > 0, `tools/list: ${list.status}, ${tools.join(", ")}`);
   // A server that keeps a snapshot of its tool list (test/tools.snapshot.json) must list on Workers each tool as Node
   // lists it, in any order, without the schemas' `$schema` (the wire has it, the SDK's parse of the Node snapshot drops
-  // it); and all of them, unless its Worker serves a part of its toolsets (TOOLSET_WORKERS).
-  const snapshotPath = join(ROOT, "servers", server, "test", "tools.snapshot.json");
+  // it); and all of them, unless its Worker serves a part of its toolsets (TOOLSET_WORKERS). A server whose Worker
+  // answers from other data than Node, and says so in its tools, keeps a second snapshot, of the Worker's list.
+  const snapshotFile = snapshotOf(server);
+  const snapshotPath = join(ROOT, "servers", server, "test", snapshotFile);
   if (existsSync(snapshotPath)) {
     const canonical = (value: unknown): unknown =>
       Array.isArray(value) ? value.map(canonical) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([k]) => k !== "$schema").sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)])) : value;
@@ -562,8 +620,8 @@ const smoke = async (server: string, port: number): Promise<{ readonly lines: re
     const differing = listed.filter((t) => byName([t]) !== byName(node.filter((n) => n.name === t.name)));
     const missing = TOOLSET_WORKERS.has(server) ? [] : node.filter((n) => !listed.some((t) => t.name === n.name)).map((n) => n.name);
     const same = differing.length === 0 && missing.length === 0;
-    const what = TOOLSET_WORKERS.has(server) ? `each of its ${listed.length} tools is the Node server's` : "tools/list is the Node server's";
-    check(same, `${what} (test/tools.snapshot.json)${same ? "" : `: ${differing.length > 0 ? `differs in ${differing.map((t) => t.name).join(", ")}; worker: ${byName(differing.slice(0, 1)).slice(0, 900)}` : ""}${missing.length > 0 ? ` missing ${missing.join(", ")}` : ""}`}`);
+    const what = TOOLSET_WORKERS.has(server) ? `each of its ${listed.length} tools is the Node server's` : snapshotFile === WORKER_SNAPSHOT ? "tools/list is the Worker's own" : "tools/list is the Node server's";
+    check(same, `${what} (test/${snapshotFile})${same ? "" : `: ${differing.length > 0 ? `differs in ${differing.map((t) => t.name).join(", ")}; worker: ${byName(differing.slice(0, 1)).slice(0, 900)}` : ""}${missing.length > 0 ? ` missing ${missing.join(", ")}` : ""}`}`);
   }
 
   const steps = LIVE_STEPS[server] ?? [];

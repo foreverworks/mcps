@@ -94,6 +94,7 @@ systemd, grants live in a `StateDirectory=` only the service's user reads
 | `trademarks`, `typesafe` | EUIPO OAuth client credentials and an optional USPTO TSDR API key; a TypeSafe API key | by hand | automatic / none |
 | `bnr`, `ecb`, `devices` | none (public data; the operator's own SSH access to the hosts) | | |
 | `romania-trains` | none (public open data and a public map) | | |
+| `legislatie` | none (the public Portal Legislativ; hosted, a public dataset) | | |
 
 The model never sees an upstream token (consent tools return expiry dates and
 granted scopes), and the client's own credential never goes upstream.

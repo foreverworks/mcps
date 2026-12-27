@@ -1,5 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "outDir": "dist", "rootDir": "src" },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "//": "The Worker entry imports the package.json and the icon, from outside src; scripts/workers.ts bundles it, and the typecheck covers it.",
+  "exclude": ["src/worker.ts"]
 }

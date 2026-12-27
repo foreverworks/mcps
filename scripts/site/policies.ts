@@ -25,6 +25,7 @@ const UPSTREAM: Readonly<Record<string, string>> = {
   "anaf-efactura": "ANAF, Romania's tax authority (webservicesp.anaf.ro), gets the company identifiers (CIFs) you look up and the invoice XML you send to check or turn into a PDF",
   "romania-trains": "Infofer's timetables are fetched whole from data.gov.ro, with nothing about your question, and Infofer's live map (mersultrenurilor.infofer.ro) is asked for every train running now, at most once a minute and only when you ask for live trains, with nothing about your question",
   "bucharest-transit": "the transport authority's GTFS feed (gtfs.tpbi.ro) is fetched whole for the timetable, and the service alerts are fetched whole too: nothing from your question goes to it",
+  legislatie: "the acts are a copy, fetched whole every night from the public dataset foreverworks/surse-oficiale-ro on Hugging Face: nothing from your question goes to it, or to the Portal Legislativ",
   "romania-companies": "data.gov.ro's register and statement files are fetched whole, with nothing about your question, and ANAF (webservicesp.anaf.ro) gets the fiscal codes (CUIs) you look up",
 };
 
