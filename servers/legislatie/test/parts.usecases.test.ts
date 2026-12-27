@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { type Documents, makeDocuments } from "../src/app/documents.js";
+import { type Documents, makeDocuments, portalDocuments } from "../src/app/documents.js";
 import { actOutline } from "../src/app/usecases/outline.js";
 import { MAX_ANNEX_CHARS, readAnnex } from "../src/app/usecases/readAnnex.js";
 import { readArticles } from "../src/app/usecases/readArticles.js";
@@ -24,7 +24,7 @@ const failure = async (run: Promise<unknown>) => {
 };
 
 const documents = (): Documents => makeDocuments(depsOf(fakePortal()));
-const staticDocuments = (doc: LegalDocument): Documents => ({ read: async () => ({ doc, fetchedAt: FETCHED }) });
+const staticDocuments = (doc: LegalDocument): Documents => portalDocuments(async () => ({ doc, fetchedAt: FETCHED }));
 
 const points = (act: string, extra: { division?: string | undefined; points?: string | undefined; article?: string; notes?: boolean } = {}) => ({
   act,

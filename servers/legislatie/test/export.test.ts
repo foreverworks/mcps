@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { type Documents, makeDocuments } from "../src/app/documents.js";
+import { type Documents, makeDocuments, portalDocuments } from "../src/app/documents.js";
 import { exportAct, MAX_EXPORT_CHARS } from "../src/app/usecases/exportAct.js";
 import { asAppError } from "../src/domain/errors.js";
 import { type ExportItem, exportPage, type ExportPosition, START } from "../src/domain/export.js";
@@ -143,7 +143,7 @@ describe("exportPage", () => {
 
 describe("export_act", () => {
   const documents = (): Documents => makeDocuments(depsOf(fakePortal()));
-  const bigDocuments: Documents = { read: async () => ({ doc: big, fetchedAt: FETCHED }) };
+  const bigDocuments: Documents = portalDocuments(async () => ({ doc: big, fetchedAt: FETCHED }));
 
   it("pages a whole act by cursor, every page on the same consolidation, and says when it is done", async () => {
     const items: ExportItem[] = [];
@@ -197,7 +197,7 @@ describe("export_act", () => {
 
   it("refuses to go on when the portal now serves another consolidation", async () => {
     let served: LegalDocument = big;
-    const changing: Documents = { read: async () => ({ doc: served, fetchedAt: FETCHED }) };
+    const changing: Documents = portalDocuments(async () => ({ doc: served, fetchedAt: FETCHED }));
     const first = await exportAct(changing, request(String(FISCAL)));
     served = { ...big, form: { kind: "consolidated", consolidatedOn: "2099-01-01" } };
     const refused = await failure(exportAct(changing, request(String(FISCAL), first.next_cursor)));

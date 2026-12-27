@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Documents } from "../src/app/documents.js";
-import { makeDocuments } from "../src/app/documents.js";
+import { makeDocuments, portalDocuments } from "../src/app/documents.js";
 import { codes } from "../src/app/usecases/codes.js";
 import { readAct } from "../src/app/usecases/common.js";
 import { health } from "../src/app/usecases/health.js";
@@ -55,7 +55,7 @@ const decree = parsedFixture("decret-109879", DECREE);
 
 /** An act of any size built from the real types: the Codul fiscal's heading and versions around the given articles and outline. */
 const builtAct = (parts: Partial<LegalDocument>): LegalDocument => ({ ...fiscal, ...parts });
-const staticDocuments = (doc: LegalDocument): Documents => ({ read: async () => ({ doc, fetchedAt: FETCHED }) });
+const staticDocuments = (doc: LegalDocument): Documents => portalDocuments(async () => ({ doc, fetchedAt: FETCHED }));
 
 const articleOfSize = (ordinal: number, text: string): Article => ({ number: String(ordinal + 1), label: `Articolul ${ordinal + 1}`, heading: "", text, notes: [], path: [], ordinal });
 const division = (kind: Division["kind"], label: string, depth: number): Division => ({ kind, label, name: "", depth, firstArticle: undefined, lastArticle: undefined });

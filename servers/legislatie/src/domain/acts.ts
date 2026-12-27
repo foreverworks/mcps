@@ -83,26 +83,32 @@ const ACCEPTED = (): string =>
 
 const bad = (input: string, why: string): never => fail(inputError(`"${input}" ${why}; give ${ACCEPTED()}`));
 
-const byUrl = (input: string): number => {
+/** What a link to the portal names: a document id, or what is wrong with it. Undefined for a text that is no link and no number. */
+export const portalIdOf = (input: string): { readonly docId: number } | { readonly wrong: string } | undefined => {
+  const text = input.trim();
+  if (/^\d+$/.test(text)) {
+    const docId = docIdOf(text);
+    return docId === undefined ? { wrong: "is not a document id" } : { docId };
+  }
+  if (!/^https?:\/\//i.test(text) && !/^(?:www\.)?legislatie\.just\.ro\//i.test(text)) return undefined;
   let url: URL;
   try {
-    url = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`);
+    url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
   } catch {
-    return bad(input, "is not an address");
+    return { wrong: "is not an address" };
   }
-  if (!PORTAL_HOST.test(url.hostname)) return bad(input, "is not an address on legislatie.just.ro");
+  if (!PORTAL_HOST.test(url.hostname)) return { wrong: "is not an address on legislatie.just.ro" };
   const id = PORTAL_PATH.exec(url.pathname)?.[1];
   const docId = id === undefined ? undefined : docIdOf(id);
-  return docId ?? bad(input, "is not the address of a document (/Public/DetaliiDocument/<id> or /Public/DetaliiDocumentAfis/<id>)");
+  return docId === undefined ? { wrong: "is not the address of a document (/Public/DetaliiDocument/<id> or /Public/DetaliiDocumentAfis/<id>)" } : { docId };
 };
 
 /** A code's key or alias, a document id ("171282") or a portal URL, as a document id; fails with an input error otherwise. */
 export const resolveAct = (input: string): number => {
-  const text = input.trim();
-  if (text === "") return bad(input, "is empty");
-  if (/^https?:\/\//i.test(text) || /^(?:www\.)?legislatie\.just\.ro\//i.test(text)) return byUrl(text);
-  if (/^\d+$/.test(text)) return docIdOf(text) ?? bad(input, "is not a document id");
-  const name = foldName(text);
+  if (input.trim() === "") return bad(input, "is empty");
+  const portal = portalIdOf(input);
+  if (portal !== undefined) return "docId" in portal ? portal.docId : bad(input.trim(), portal.wrong);
+  const name = foldName(input);
   const code = CODES.find((c) => foldName(c.key) === name || foldName(c.name) === name || c.aliases.some((a) => foldName(a) === name));
   return code?.docId ?? bad(input, "names no code this server knows");
 };

@@ -1,7 +1,7 @@
 import { compact, isIsoDate } from "@foreverworks/mcp-kit";
 
 import { fail, inputError, notFound } from "../../domain/errors.js";
-import { pageUrl, resolveAct } from "../../domain/acts.js";
+import { pageUrl } from "../../domain/acts.js";
 import type { LegalDocument, Version } from "../../domain/types.js";
 import { versionOn } from "../../domain/versions.js";
 import type { Documents, Read } from "../documents.js";
@@ -18,8 +18,12 @@ export type Resolved = {
   /** Every consolidation of the act, newest first, from its base page. */
   readonly versions: readonly Version[];
   readonly asOf: string | undefined;
-  /** What the reader should know about this form: a date later than the newest consolidation. */
+  /** What the reader should know about this form: a date later than the newest consolidation, and what the source says of it. */
   readonly note: string | undefined;
+  /** What the reader of its outline should know besides. */
+  readonly outlineNote: string | undefined;
+  /** Read.edition. */
+  readonly edition: string | undefined;
 };
 
 export type ActRequest = { readonly act: string; readonly asOf: string | undefined; readonly fresh: boolean | undefined };
@@ -33,28 +37,22 @@ const readOptions = (fresh: boolean | undefined): { readonly fresh: boolean } =>
  * the base page lists.
  */
 export const readAct = async (documents: Documents, request: ActRequest): Promise<Resolved> => {
-  const docId = resolveAct(request.act);
-  const base = await documents.read(docId, readOptions(request.fresh));
-  const versions = base.doc.versions;
-  if (request.asOf === undefined) return resolved(base, versions, undefined, undefined);
+  const docId = await documents.resolve(request.act);
+  if (request.asOf === undefined) {
+    const read = await documents.read(docId, readOptions(request.fresh));
+    return resolved(read, read.doc.versions, undefined, undefined);
+  }
+  const listing = await documents.listing(docId, readOptions(request.fresh));
   if (!isIsoDate(request.asOf)) return fail(inputError(`as_of is a calendar date, YYYY-MM-DD, not "${request.asOf}"`));
+  const { versions } = listing.act;
   const chosen = versionOn(versions, request.asOf);
   if (chosen === undefined) {
     const earliest = [...versions].sort((a, b) => (a.consolidatedOn < b.consolidatedOn ? -1 : a.consolidatedOn > b.consolidatedOn ? 1 : 0))[0];
-    return fail(
-      notFound(
-        earliest === undefined
-          ? `The portal lists no consolidation of "${base.doc.title}", so there is no form of it as of ${request.asOf}. Read it without as_of (the page of document ${docId}, ${pageUrl(docId)}, is the form the portal serves now).`
-          : `${request.asOf} is earlier than every consolidation the portal lists for "${base.doc.title}": the earliest is ${earliest.consolidatedOn}, document ${earliest.docId} (${pageUrl(earliest.docId)}), the oldest form the portal serves. Use as_of ${earliest.consolidatedOn} or later; the portal has nothing older to read.`,
-      ),
-    );
+    return fail(notFound(earliest === undefined ? documents.words.neverConsolidated(listing.act, request.asOf) : documents.words.beforeEarliest(listing.act, request.asOf, earliest)));
   }
-  const read = chosen.docId === base.doc.docId ? base : await documents.read(chosen.docId, readOptions(request.fresh));
+  const read = await documents.at(listing, chosen, readOptions(request.fresh));
   const newest = versions.map((v) => v.consolidatedOn).sort().at(-1);
-  const note =
-    newest !== undefined && request.asOf > newest
-      ? `The portal's newest consolidation is dated ${newest}; amendments published since may not be in it yet.`
-      : undefined;
+  const note = newest !== undefined && request.asOf > newest ? documents.words.afterNewest(newest) : undefined;
   return resolved(read, versions, request.asOf, note);
 };
 
@@ -63,7 +61,9 @@ const resolved = (read: Read, versions: readonly Version[], asOf: string | undef
   fetchedAt: read.fetchedAt,
   versions,
   asOf,
-  note,
+  note: [note, read.note].filter((s) => s !== undefined).join(" ") || undefined,
+  outlineNote: read.outlineNote,
+  edition: read.edition,
 });
 
 /** What every answer about an act's text carries; `extra` notes are joined to its own. */

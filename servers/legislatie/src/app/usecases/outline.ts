@@ -31,7 +31,7 @@ export const actOutline = async (documents: Documents, request: ActRequest) => {
   const preambleCut = doc.preamble.length > PREAMBLE_SHOWN;
   const sortedVersions = [...r.versions].sort((a, b) => (a.consolidatedOn < b.consolidatedOn ? 1 : a.consolidatedOn > b.consolidatedOn ? -1 : 0));
   return compact({
-    ...actFields(r, cutNote, versionsNote, annexesNote, writtenNote, preambleCut ? `The preamble is ${doc.preamble.length} characters: read_annex with annex "preamble" reads all of it.` : undefined),
+    ...actFields(r, r.outlineNote, cutNote, versionsNote, annexesNote, writtenNote, preambleCut ? `The preamble is ${doc.preamble.length} characters: read_annex with annex "preamble" reads all of it.` : undefined),
     versions: sortedVersions.slice(0, MAX_VERSIONS).map((v) => ({ doc_id: v.docId, consolidated_on: v.consolidatedOn })),
     versions_total: r.versions.length,
     outline: outline.items.map((d) => {
