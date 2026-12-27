@@ -11,7 +11,7 @@ import { readPoints } from "../src/app/usecases/readPoints.js";
 import { asAppError } from "../src/domain/errors.js";
 import { disagreements, heldDocument, outlineFrom } from "../src/domain/held.js";
 import type { LegalDocument } from "../src/domain/types.js";
-import { BUSY, gateOf } from "../src/infra/heldDocuments.js";
+import { BUSY, type GateClock, type GateLimits, gateOf } from "../src/infra/heldDocuments.js";
 import { ACTS, decree, fiscalFirst, fiscalNow, fiscalThen, heldWorld, normalised, norms, normsThen, NOW, rowsOf } from "./heldFixture.js";
 
 const failure = async (run: Promise<unknown>) => {
@@ -238,7 +238,7 @@ describe("a text whose form is not recorded", () => {
 
   it("is not chosen by its day as the oldest of an act's texts, while the portal's list is not recorded", async () => {
     const { documents } = heldWorld(withNewest("cod-fiscal", (row) => ({ ...row, versions: null })));
-    expect(await failure(readAct(documents, ask("cod-fiscal", "2026-01-05")))).toMatchObject({ kind: "not_found", message: expect.stringMatching(/the earliest is 2026-10-18.*filed under 2026-01-01/) });
+    expect(await failure(readAct(documents, ask("cod-fiscal", "2026-01-05")))).toMatchObject({ kind: "not_found", message: expect.stringMatching(/earlier than every text of .* this copy records as a consolidation: the earliest is 2026-10-18.*The copy also holds a text filed under 2026-01-01, of unrecorded form/) });
     expect((await readAct(documents, ask("cod-fiscal", "2026-10-20"))).doc.form).toEqual({ kind: "consolidated", consolidatedOn: "2026-10-18" });
     // The read back still finds that text by its own day.
     expect((await documents.at({ act: { docId: 171282, title: "", versions: [] } }, { docId: 305001, consolidatedOn: "2026-01-01" })).doc.form).toEqual({ kind: "unrecorded", dated: "2026-01-01" });
@@ -292,31 +292,133 @@ describe("a part asked for and not found", () => {
 });
 
 describe("texts put together at once", () => {
-  it("are put together one at a time, the rest waiting in turn, and refused as busy past the queue", async () => {
-    const gate = gateOf(1, 2);
-    let running = 0;
-    let most = 0;
-    const order: number[] = [];
-    const releases: (() => void)[] = [];
-    const task = (n: number) => () =>
-      new Promise<number>((resolve) => {
-        running += 1;
-        most = Math.max(most, running);
-        order.push(n);
-        releases.push(() => {
-          running -= 1;
-          resolve(n);
+  /** A clock moved by hand: calls that sleep wake, and running tasks beat, only when it is moved. */
+  const handClock = () => {
+    let at = 0;
+    const sleeping: (() => void)[] = [];
+    const beats = new Set<() => void>();
+    const clock: GateClock = {
+      now: () => at,
+      sleep: () => new Promise<void>((resolve) => sleeping.push(resolve)),
+      beat: (_every, run) => {
+        beats.add(run);
+        return () => beats.delete(run);
+      },
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    /** Moves the clock on; `beat: false` is a task whose call has ended, so its timers no longer run. */
+    const advance = async (ms: number, { beat = true } = {}) => {
+      at += ms;
+      if (beat) for (const run of beats) run();
+      for (const wake of sleeping.splice(0)) wake();
+      await settle();
+    };
+    return { clock, sleeping, advance, settle };
+  };
+  const LIMITS: GateLimits = { width: 1, depth: 2, waitMs: 10_000, pollMs: 10, leaseMs: 30_000, beatMs: 10, silentMs: 100 };
+  /** A task that runs until it is let go, and the record of how many ran at once. */
+  const tasks = () => {
+    const state = { running: 0, most: 0, order: [] as string[], release: new Map<string, () => void>() };
+    const task = (name: string) => () =>
+      new Promise<string>((resolve) => {
+        state.running += 1;
+        state.most = Math.max(state.most, state.running);
+        state.order.push(name);
+        state.release.set(name, () => {
+          state.running -= 1;
+          resolve(name);
         });
       });
-    const started = [1, 2, 3].map((n) => gate(task(n)));
-    expect(await failure(gate(task(4)))).toEqual({ kind: "api", status: 503, message: BUSY });
-    for (let done = 0; done < 3; done += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      releases.shift()?.();
+    return { state, task };
+  };
+  const none = () => undefined;
+
+  it("are put together one at a time, in the order asked, and refused as busy past the queue", async () => {
+    const { clock, advance } = handClock();
+    const gate = gateOf(LIMITS, clock);
+    const { state, task } = tasks();
+    const started = ["1", "2", "3"].map((name) => gate(name, none, task(name)));
+    expect(await failure(gate("4", none, task("4")))).toEqual({ kind: "api", status: 503, message: BUSY });
+    for (const name of ["1", "2", "3"]) {
+      await advance(10);
+      state.release.get(name)?.();
+      await advance(10);
     }
-    expect(await Promise.all(started)).toEqual([1, 2, 3]);
-    expect([most, order]).toEqual([1, [1, 2, 3]]);
-    expect(await gate(async () => 5)).toBe(5);
+    expect(await Promise.all(started)).toEqual(["1", "2", "3"]);
+    expect([state.most, state.order]).toEqual([1, ["1", "2", "3"]]);
+    expect(await gate("5", none, async () => "5")).toBe("5");
+  });
+
+  it("let a call for a text already asked for wait without a place of its own, and give it the text put together", async () => {
+    const { clock, advance } = handClock();
+    const gate = gateOf({ ...LIMITS, depth: 1 }, clock);
+    const { state, task } = tasks();
+    const kept = new Map<string, string>();
+    const keeping = (name: string) => async () => {
+      const done = await task(name)();
+      kept.set(name, `${done} put together`);
+      return kept.get(name) ?? done;
+    };
+    const first = gate("a", () => kept.get("a"), keeping("a"));
+    const again = gate("a", () => kept.get("a"), keeping("a"));
+    const other = gate("b", () => kept.get("b"), keeping("b"));
+    const otherAgain = gate("b", () => kept.get("b"), keeping("b"));
+    expect(await failure(gate("c", none, task("c")))).toEqual({ kind: "api", status: 503, message: BUSY });
+    await advance(10);
+    state.release.get("a")?.();
+    await advance(10);
+    await advance(10);
+    state.release.get("b")?.();
+    await advance(10);
+    expect(await Promise.all([first, again, other, otherAgain])).toEqual(["a put together", "a put together", "b put together", "b put together"]);
+    expect(state.order).toEqual(["a", "b"]);
+  });
+
+  it("free the place of a call that ended while it held it, once it is no longer heard from", async () => {
+    const { clock, advance } = handClock();
+    const gate = gateOf(LIMITS, clock);
+    const { state, task } = tasks();
+    void gate("gone", none, task("gone"));
+    const waiting = gate("next", none, async () => "next");
+    let answered = false;
+    void waiting.then(() => (answered = true));
+    for (let ms = 0; ms < LIMITS.silentMs; ms += 10) await advance(10, { beat: false });
+    expect(answered).toBe(false);
+    await advance(10, { beat: false });
+    await advance(10, { beat: false });
+    expect(await waiting).toBe("next");
+    expect(state.order).toEqual(["gone"]);
+  });
+
+  it("keep the place of a call still putting its text together, until its lease ends", async () => {
+    const { clock, advance } = handClock();
+    const gate = gateOf({ ...LIMITS, leaseMs: 300, waitMs: 1_000 }, clock);
+    const { task } = tasks();
+    void gate("slow", none, task("slow"));
+    const waiting = gate("next", none, async () => "next");
+    let answered = false;
+    void waiting.then(() => (answered = true));
+    for (let ms = 0; ms < 300; ms += 10) await advance(10);
+    expect(answered).toBe(false);
+    await advance(10);
+    await advance(10);
+    expect(await waiting).toBe("next");
+  });
+
+  it("pass over a waiting call that ended, and refuse as busy one that waited too long", async () => {
+    const { clock, sleeping, advance } = handClock();
+    const gate = gateOf({ ...LIMITS, waitMs: 200 }, clock);
+    const { state, task } = tasks();
+    void gate("held", none, task("held"));
+    void gate("gone", none, async () => "gone");
+    sleeping.splice(0); // the call waiting first ended: it never looks again
+    const late = gate("late", none, async () => "late");
+    await advance(10);
+    state.release.get("held")?.();
+    for (let ms = 0; ms <= LIMITS.silentMs; ms += 10) await advance(10);
+    expect(await late).toBe("late");
+    void gate("stuck", none, task("stuck"));
+    expect(await Promise.all([failure(gate("tired", none, async () => "tired")), (async () => { for (let ms = 0; ms <= 200; ms += 10) await advance(10); })()])).toEqual([{ kind: "api", status: 503, message: BUSY }, undefined]);
   });
 
   it("share one read when they are the same text", async () => {

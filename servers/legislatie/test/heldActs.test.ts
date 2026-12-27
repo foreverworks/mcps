@@ -62,11 +62,25 @@ describe("resolveHeld", () => {
 
   it("asks when the words after a citation name no document held under it, never taking the act in their place", () => {
     expect(failureOf(() => resolveHeld(acts, "Legea 227/2015 normele metodologice"))).toMatchObject({ kind: "input", message: expect.stringMatching(/"normele metodologice".*cod-fiscal.*norme-cod-fiscal/) });
+    expect(failureOf(() => resolveHeld(acts, "Legea 227/2015 normele de aplicare, cu modificările ulterioare"))).toMatchObject({ kind: "input", message: expect.stringMatching(/cod-fiscal.*norme-cod-fiscal/) });
     const annex = failureOf(() => resolveHeld(acts, "OMFP 1802/2014, anexa"));
     expect(annex).toMatchObject({ kind: "input", message: expect.stringMatching(/omfp-1802-2014 .*omfp-1802-2014-reglementari/) });
     expect(annex.message).not.toContain("opanaf-7015-2024-anexe");
     // Words that point into the act, or that its own names hold, are the act.
     for (const words of ["Legea 227/2015 privind Codul fiscal", "Legea 227/2015, art. 291", "Legea 227/2015 republicată"]) expect(resolveHeld(acts, words), words).toBe(171282);
+    // What a citation says of the act's text, with or without diacritics and commas, and words that only describe it, are the act too.
+    for (const words of [
+      "Legea nr. 227/2015, cu modificările și completările ulterioare",
+      "Legea 227/2015 cu modificarile ulterioare",
+      "Legea 227/2015, actualizată",
+      "Legea 227/2015 codul fiscal actualizat",
+      "Legea 227/2015, republicata, cu completarile ulterioare",
+      "Legea 227/2015 privind Codul fiscal, in vigoare",
+      "Legea 227/2015 a impozitelor",
+    ]) {
+      expect(resolveHeld(acts, words), words).toBe(171282);
+    }
+    expect(resolveHeld(acts, "HG 1/2016 normele metodologice de aplicare a Legii nr. 227/2015")).toBe(resolveHeld(acts, "norme-cod-fiscal"));
     expect(resolveHeld(acts, "OMFP 1802/2014 reglementari")).toBe(314289);
   });
 

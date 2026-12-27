@@ -111,30 +111,45 @@ const hasAll = (text: string, words: readonly string[]): boolean => {
   return words.length > 0 && words.every((word) => there.some((other) => other.startsWith(word) || stem(other) === stem(word)));
 };
 
-/** What follows a citation when it points into the act itself (its article, paragraph, letter, point) or says it was republished. */
-const WITHIN = /^(?:art(?:icol(?:ul)?)?|alin(?:eat(?:ul)?)?|lit(?:era)?|pct|punct(?:ul)?|par(?:agraf(?:ul)?)?|republicat[aă]?)\b/;
+/** What follows a citation when it points into the act itself: its article, paragraph, letter, point. */
+const WITHIN = /^(?:art(?:icol(?:ul)?)?|alin(?:eat(?:ul)?)?|lit(?:era)?|pct|punct(?:ul)?|par(?:agraf(?:ul)?)?)\b/;
+
+/**
+ * What a citation says of the act's text, not of which document it is: "cu modificările și completările ulterioare",
+ * "republicată", "actualizată". Matched on folded words, so with or without diacritics and commas.
+ */
+const OF_ITS_TEXT = /\b(?:(?:cu|si) (?:modificarile|completarile)(?: si (?:modificarile|completarile))?(?: sale)? ulterioare|(?:forma )?(?:republicat|actualizat|consolidat|modificat|completat)[aei]?(?: si (?:completat|modificat)[aei]?)?|in vigoare)\b/g;
+
+/** Words that name a document published beside an act, not the act: its norms, rules, instructions, annexes, forms. */
+const COMPANION = /^(?:norm|metodolog|instructiun|regulament|reglementar|anex|formular)/;
 
 /** The names a held act answers to besides its number. */
 const namesOf = (act: HeldAct): string => [act.key.replace(/-/g, " "), act.name, act.title ?? "", ...aliasesOf(act)].join(" ");
 
 /**
  * The held act a citation names, when it names exactly one: the document its last words name, else the act itself.
- * Last words that name no document held under that number are a question back, with the documents they may mean: the
- * act itself is never taken in their place ("Legea 227/2015 normele metodologice" are not the Codul fiscal).
+ * Last words that name a document published beside the act (its norms, rules, annexes: COMPANION), or that another
+ * document held fits better, are a question back with the documents they may mean: the act itself is never taken in
+ * their place ("Legea 227/2015 normele metodologice" are not the Codul fiscal). Other words describe the act ("Legea
+ * 31/1990 a societăților comerciale"), and what is said of its text ("cu modificările ulterioare") is no word of its name.
  */
 const cited = (acts: readonly HeldAct[], input: string, reference: Reference): HeldAct | undefined => {
   const withReference = acts.map((act) => ({ act, own: referenceOf(act.act) ?? NOWHERE }));
   const same = withReference.filter(({ own }) => sameReference(reference, own));
   const named = same.filter(({ own }) => own.rest !== "" && own.rest === reference.rest);
   const parent = same.filter(({ own }) => own.rest === "");
-  const words = tellingWords(reference.rest);
-  // Last words that point into the act, or that its own names hold ("Legea 227/2015 privind Codul fiscal"), name the act itself.
-  const itself = reference.rest === "" || WITHIN.test(reference.rest) || parent.some(({ act }) => hasAll(namesOf(act), words));
-  if (named.length === 0 && !itself && same.length > 0) {
+  const rest = reference.rest.replace(OF_ITS_TEXT, " ").replace(/\s+/g, " ").trim();
+  // The words no name of the act itself holds ("Legea 227/2015 privind Codul fiscal" leaves none).
+  const left = WITHIN.test(rest) ? [] : tellingWords(rest).filter((word) => !parent.some(({ act }) => hasAll(namesOf(act), [word])));
+  if (named.length === 0 && left.length > 0 && same.length > 0) {
     // Besides those, a document of another number whose names hold those words and speak of the act cited: the norms of a code.
     const about = (act: HeldAct): boolean => (act.title ?? "").includes(`${reference.number}/${reference.year}`) || parent.some(({ act: cited_ }) => hasAll(namesOf(act), tellingWords(cited_.name)));
-    const maybe = [...new Set([...same.map(({ act }) => act), ...acts.filter((act) => hasAll(namesOf(act), words) && about(act))])];
-    return fail(inputError(`"${input}" names ${reference.series === undefined ? "an act" : "the act"} numbered ${reference.number}/${reference.year} and then "${reference.rest}", which is none of the documents held under that number. It may be: ${listed(maybe)}. Pass the key of the one you mean`));
+    const besides = acts.filter((act) => !same.some((one) => one.act === act) && hasAll(namesOf(act), left) && about(act));
+    const companion = left.some((word) => COMPANION.test(word));
+    if (besides.length > 0 || companion || same.length > 1 || parent.length === 0) {
+      const maybe = [...same.map(({ act }) => act), ...besides];
+      return fail(inputError(`"${input}" names ${reference.series === undefined ? "an act" : "the act"} numbered ${reference.number}/${reference.year} and then "${reference.rest}", which is none of the documents held under that number. It may be: ${listed(maybe)}. Pass the key of the one you mean`));
+    }
   }
   const chosen = named.length === 1 ? named : parent;
   if (chosen.length === 1) return chosen[0]?.act;

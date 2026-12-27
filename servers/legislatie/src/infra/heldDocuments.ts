@@ -9,8 +9,8 @@ import { datedTexts, type HeldAct, heldForm, type HeldVersion, placeOf, relatedT
 import type { Form, LegalDocument, Version } from "../domain/types.js";
 import { ACTS_PART, type HistoryPart, historyPart, type NowPart, nowPart, OPEN_END, type OrdersPart, ordersPart, type Own, type OwnPart, ownPart, PACK_FORMAT, readPart, type Register, spanOf } from "./pack.js";
 
-/** A pack as it is held: its register, the documents put together from it last, and the ones being put together. */
-export type Holdings = { readonly pack: DataPack; readonly register: Register; readonly kept: Map<string, Kept>; readonly loading: Map<string, Promise<Kept>> };
+/** A pack as it is held: its register and the documents put together from it last. */
+export type Holdings = { readonly pack: DataPack; readonly register: Register; readonly kept: Map<string, Kept> };
 /** A document put together, what was recorded of it besides its units (null: nothing), the same of the act's newest text, and what it weighs. */
 type Kept = { readonly doc: LegalDocument; readonly own: Own | null; readonly newestOwn: Own | null; readonly bytes: number };
 
@@ -18,7 +18,7 @@ type Kept = { readonly doc: LegalDocument; readonly own: Own | null; readonly ne
 export const openHoldings = async (pack: DataPack): Promise<Holdings> => {
   const register = await readPart<Register>(pack, ACTS_PART);
   if (register.format !== PACK_FORMAT) throw new Error(`the register is in format ${String(register.format)}, not ${PACK_FORMAT}`);
-  return { pack, register, kept: new Map(), loading: new Map() };
+  return { pack, register, kept: new Map() };
 };
 
 /**
@@ -30,15 +30,25 @@ export const openHoldings = async (pack: DataPack): Promise<Holdings> => {
 export const KEPT_BYTES = 4_000_000;
 
 /**
- * How many documents are put together at once, and how many more may wait their turn. Putting the Codul fiscal of an
- * earlier day together reads its history parts and builds a document of some 6 MB, which its first search grows to 32
- * MB: sixteen of them at once took an isolate past 128 MB (2026-12-27). So one is put together at a time, in the order
- * asked, and a call past the queue is refused at once, as busy, instead of taking the isolate down with the others.
- * Calls for a text already being put together wait for that one, and take no place of their own.
+ * How many documents are put together at once, and how many more texts may wait their turn. Putting the Codul fiscal of
+ * an earlier day together reads its history parts and builds a document of some 6 MB, which its first search grows to
+ * 32 MB: sixteen of them at once took an isolate past 128 MB (2026-12-27). So one is put together at a time, in the
+ * order asked; a call for a text already being put together, or already waiting, waits for that one and takes no place
+ * of its own; a call past the queue, or one that waited too long, is refused as busy, which a client retries.
  */
-export const ASSEMBLING_AT_ONCE = 1;
-export const WAITING_AT_MOST = 32;
-export const BUSY = `the server is putting other texts together, with ${WAITING_AT_MOST} calls waiting: retry in a few seconds`;
+export const GATE: GateLimits = {
+  width: 1,
+  depth: 32,
+  // Well within the 30 s a call may take, so that the client hears busy rather than nothing.
+  waitMs: 20_000,
+  pollMs: 25,
+  // The oldest Codul fiscal is put together and searched in under half a second on workerd (2026-12-27): a lease this
+  // long ends only for a holder whose call has ended, and the beat of such a holder stops sooner than that.
+  leaseMs: 30_000,
+  beatMs: 1_000,
+  silentMs: 5_000,
+};
+export const BUSY = "the server is putting other texts together and cannot take this one now: retry in a few seconds";
 
 /** A copy checked longer ago than this says so in every answer: the check runs every night. */
 export const STALE_AFTER_MS = 3 * 86_400_000;
@@ -75,7 +85,7 @@ const undatedOf = (act: HeldAct): string | undefined => {
       const page = pageUrl(newest ? act.docId : version.docId);
       return heldForm(act, version) === "basic"
         ? `It holds the act's text as first published (or republished), filed under ${version.date}: read it without as_of (document ${act.docId}, ${page}).`
-        : `It holds a text filed under ${version.date} with no record of whether it ${UNDATED}, so that text is not given for a day: read it ${newest ? "without as_of, or " : ""}on the portal, ${page}.`;
+        : `The copy also holds a text filed under ${version.date}, of unrecorded form: whether it ${UNDATED} is not recorded, so that text is not given for a day: read it ${newest ? "without as_of, or " : ""}on the portal, ${page}.`;
     });
   return joined([act.listed?.length === 0 ? "The portal lists no consolidation of it." : undefined, ...said]);
 };
@@ -125,7 +135,7 @@ const PACK_WORDS: SourceWords = {
   afterNewest: (newest) => `The newest consolidation held is dated ${newest}; amendments published since may not be in it yet.`,
   neverConsolidated: ({ title }, date) => `There is no form of "${title}" as of ${date} in this copy: it holds no consolidation of it to choose by that day.`,
   beforeEarliest: ({ title }, date, { consolidatedOn, docId }) =>
-    `${date} is earlier than every consolidation of "${title}": the earliest is ${consolidatedOn}, document ${docId} (${pageUrl(docId)}). Use as_of ${consolidatedOn} or later.`,
+    `${date} is earlier than every text of "${title}" this copy records as a consolidation: the earliest is ${consolidatedOn}, document ${docId} (${pageUrl(docId)}). Use as_of ${consolidatedOn} or later.`,
 };
 
 /** The history parts of an act, in order. */
@@ -200,23 +210,98 @@ const assemble = async ({ pack }: Holdings, act: HeldAct, version: HeldVersion, 
   };
 };
 
+/** How the gate shares out putting documents together; see GATE. */
+export type GateLimits = {
+  /** Tasks run at once. */
+  readonly width: number;
+  /** Keys that may wait for a place. */
+  readonly depth: number;
+  /** The longest a call waits before it is refused as busy. */
+  readonly waitMs: number;
+  /** How often a waiting call looks again. */
+  readonly pollMs: number;
+  /** The longest a place is held, whatever its beat. */
+  readonly leaseMs: number;
+  /** How often a running task says it is alive. */
+  readonly beatMs: number;
+  /** A place, or a waiting call, not heard from for longer than this is taken to belong to a call that has ended. */
+  readonly silentMs: number;
+};
+
+/** The time a gate keeps: a clock, a pause, and a beat while a task runs. Each pause and beat is a timer of the call that asks for it. */
+export type GateClock = { readonly now: () => number; readonly sleep: (ms: number) => Promise<void>; readonly beat: (everyMs: number, run: () => void) => () => void };
+
+export const realClock: GateClock = {
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  beat: (everyMs, run) => {
+    const timer = setInterval(run, everyMs);
+    return () => clearInterval(timer);
+  },
+};
+
 /**
- * Runs at most `width` tasks at once and lets at most `depth` more wait, in the order they came; one past that fails at
- * once as busy (api 503, which a client retries). A slot freed goes to the first waiting.
+ * Runs at most `width` tasks at once, one per key, and lets calls for at most `depth` more keys wait, in the order they
+ * came; a call for a key past that, or one that waited `waitMs`, fails as busy (api 503, which a client retries).
+ *
+ * A Worker serves many requests in one isolate, and a promise made by one request can never settle in another once the
+ * first has ended (its timers and I/O end with it). So no call here awaits anything another call made: calls share
+ * plain values only. A task holds its place as a lease that records when it began and when it last beat; a lease not
+ * heard from in `silentMs`, or older than `leaseMs`, belongs to a call that has ended, and its place is free again. A
+ * waiting call looks again on its own timer until `ready` has the value (another call put it together), or its turn
+ * has come and a place is free: then it runs the task itself.
  */
-export const gateOf = (width: number, depth: number) => {
-  let running = 0;
-  const waiting: (() => void)[] = [];
-  return async <T>(task: () => Promise<T>): Promise<T> => {
-    if (running < width) running += 1;
-    else if (waiting.length >= depth) return fail({ kind: "api", status: 503, message: BUSY });
-    else await new Promise<void>((resolve) => waiting.push(resolve));
+export const gateOf = (limits: GateLimits, clock: GateClock = realClock) => {
+  type Lease = { readonly key: string; readonly since: number; beat: number };
+  type Waiter = { readonly key: string; seen: number };
+  const leases = new Set<Lease>();
+  const waiting: Waiter[] = [];
+  const busy = (): never => fail({ kind: "api", status: 503, message: BUSY });
+
+  const sweep = (at: number): void => {
+    for (const lease of leases) if (at - lease.since > limits.leaseMs || at - lease.beat > limits.silentMs) leases.delete(lease);
+    for (let i = waiting.length - 1; i >= 0; i -= 1) if (at - (waiting[i]?.seen ?? at) > limits.silentMs) waiting.splice(i, 1);
+  };
+  const held = (key: string): boolean => [...leases].some((lease) => lease.key === key);
+
+  return async <T>(key: string, ready: () => T | undefined, task: () => Promise<T>): Promise<T> => {
+    const began = clock.now();
+    let me: Waiter | undefined;
     try {
-      return await task();
+      for (;;) {
+        const found = ready();
+        if (found !== undefined) return found;
+        const at = clock.now();
+        if (me !== undefined) me.seen = at;
+        sweep(at);
+        const mine = held(key);
+        const next = waiting.find((waiter) => !held(waiter.key));
+        if (!mine && leases.size < limits.width && (next === undefined || next === me)) {
+          if (me !== undefined) waiting.splice(waiting.indexOf(me), 1);
+          me = undefined;
+          const lease: Lease = { key, since: at, beat: at };
+          leases.add(lease);
+          const stop = clock.beat(limits.beatMs, () => {
+            lease.beat = clock.now();
+          });
+          try {
+            return await task();
+          } finally {
+            stop();
+            leases.delete(lease);
+          }
+        }
+        if (me === undefined) {
+          const keys = new Set(waiting.map((waiter) => waiter.key));
+          if (!mine && !keys.has(key) && [...keys].filter((other) => !held(other)).length >= limits.depth) busy();
+          me = { key, seen: at };
+          waiting.push(me);
+        }
+        if (at - began >= limits.waitMs) busy();
+        await clock.sleep(limits.pollMs);
+      }
     } finally {
-      const next = waiting.shift();
-      if (next === undefined) running -= 1;
-      else next();
+      if (me !== undefined && waiting.includes(me)) waiting.splice(waiting.indexOf(me), 1);
     }
   };
 };
@@ -227,7 +312,7 @@ export const gateOf = (width: number, depth: number) => {
  * dropped first. What the copy may lack is said in the note every answer carries.
  */
 export const makeHeldDocuments = ({ follower, now }: HeldDeps): Documents => {
-  const assembling = gateOf(ASSEMBLING_AT_ONCE, WAITING_AT_MOST);
+  const assembling = gateOf(GATE);
 
   /**
    * Runs a read of the pack. A pack replaced while an isolate slept is found out by the read itself (PackReplacedError):
@@ -249,14 +334,10 @@ export const makeHeldDocuments = ({ follower, now }: HeldDeps): Documents => {
   };
 
   const kept = async (holdings: Holdings, act: HeldAct, version: HeldVersion, docId: number): Promise<Kept> => {
-    const { kept: cache, loading } = holdings;
+    const { kept: cache } = holdings;
     const name = `${act.key} ${version.date} ${docId}`;
-    const load = (): Promise<Kept> => {
-      const started = assembling(() => assemble(holdings, act, version, docId)).finally(() => loading.delete(name));
-      loading.set(name, started);
-      return started;
-    };
-    const entry = cache.get(name) ?? (await (loading.get(name) ?? load()));
+    // Another call may be putting the same text together: what this one shares with it is the finished document, kept.
+    const entry = await assembling(name, () => cache.get(name), () => assemble(holdings, act, version, docId));
     cache.delete(name);
     cache.set(name, entry);
     let total = [...cache.values()].reduce((sum, { bytes }) => sum + bytes, 0);
