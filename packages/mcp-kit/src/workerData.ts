@@ -242,6 +242,11 @@ export type Follower<T> = {
   readonly peek: () => Followed<T> | undefined;
 };
 
+/** How long a request with no data waits for another request's first load before it loads the data itself, and how often it looks. */
+export const COLD_WAIT_MS = 10_000;
+const COLD_POLL_MS = 25;
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 const hasWaitUntil = (ctx: unknown): ctx is WorkerContext => typeof (ctx as Partial<WorkerContext> | undefined)?.waitUntil === "function";
 
 const sameData = (a: DataPointer, b: DataPointer): boolean => a.key === b.key && a.sha256 === b.sha256 && a.binding === b.binding;
@@ -255,7 +260,8 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  * data out of date answers from what is held, and the read and the load run in
  * its context's `waitUntil` (a Worker's I/O belongs to the request that
  * started it, so it is never left to no request; with no context it waits for
- * them instead). While one runs, others answer from what is held too. A load
+ * them instead). While one runs, others answer from what is held too, and with
+ * nothing held they wait for it on timers of their own, never on its promise. A load
  * that fails, or a pointer that cannot be read or is a format this code does
  * not know, leaves what is held in place and says why in `stale`; the next
  * attempt is a ttl later. With nothing ever loaded, the error is the answer,
@@ -317,7 +323,17 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
           if (state.held !== undefined && state.ctx !== undefined) state.ctx.waitUntil(run.catch(() => undefined));
           else await run;
         } else if (state.held === undefined) {
-          await state.inflight;
+          // Another request is loading the first data. A Worker's promise never settles in another request once the one
+          // that made it has ended, so this request does not await it: it looks again on its own timer, and loads the
+          // data itself when that load ended without any, or brought none within COLD_WAIT_MS.
+          for (let waited = 0; state.held === undefined && state.inflight !== undefined && waited < COLD_WAIT_MS; waited += COLD_POLL_MS) await pause(COLD_POLL_MS);
+          if (state.held === undefined) {
+            const own = refresh(bucket).finally(() => {
+              if (state.inflight === own) state.inflight = undefined;
+            });
+            state.inflight = own;
+            await own;
+          }
         }
       }
       return answer();

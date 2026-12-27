@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { bucketOf, d1Of, DATA_BINDING, followPointer, gunzipInto, parsePointer, type DataBucket, type DataPointer } from "../src/worker.js";
-import { MAX_DATA_BYTES } from "../src/workerData.js";
+import { COLD_WAIT_MS, MAX_DATA_BYTES } from "../src/workerData.js";
 
 const SHA = "a".repeat(64);
 const pointerText = (over: Record<string, unknown> = {}): string =>
@@ -206,6 +206,36 @@ describe("followPointer", () => {
     release();
     expect((await loading).value).toBe("demo/green.bin");
     expect(started).toBe(2);
+  });
+
+  it("with nothing held, waits for another request's first load on its own timer, and loads itself when that one never ends", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      f.publish("blue", "2026-12-01T03:00:00Z");
+      let started = 0;
+      let release: () => void = () => undefined;
+      const { follower } = make(f, async (_bucket, pointer) => {
+        started += 1;
+        // The first load belongs to a request that ended: it never settles. The one it is shared with is let go by hand.
+        if (started === 1) await new Promise(() => undefined);
+        if (started === 2) await new Promise<void>((resolve) => (release = resolve));
+        return `${pointer.key ?? ""} #${started}`;
+      });
+      void follower.current();
+      const second = follower.current();
+      await vi.advanceTimersByTimeAsync(COLD_WAIT_MS - 100);
+      expect(started).toBe(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(started).toBe(2);
+      const third = follower.current();
+      await vi.advanceTimersByTimeAsync(100);
+      release();
+      await vi.advanceTimersByTimeAsync(100);
+      expect([(await second).value, (await third).value, started]).toEqual(["demo/blue.bin #2", "demo/blue.bin #2", 2]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("answers from the held data at once when the request has a context, and loads in its waitUntil", async () => {
