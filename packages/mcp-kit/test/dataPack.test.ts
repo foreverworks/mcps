@@ -99,6 +99,43 @@ describe("openDataPack", () => {
     await expect((await follower.current()).value.read("one")).rejects.toBeInstanceOf(PackReplacedError);
   });
 
+  it("finds out a shorter object put in the catalog's place when the bucket refuses the range or ends it early, as R2 does", async () => {
+    const first = written({ one: "first", two: "a second part long enough to stand past the end of the object that replaces it" });
+    const next = written({ one: "x" }, "2026-12-02T03:00:00Z");
+    const objects = new Map([["demo/blue.pack.gz", first.stored]]);
+    const { bucket } = bucketWith(objects);
+    // R2 refuses a range that starts at or past the end, and gives what there is of one that ends past it.
+    const r2: DataBucket = {
+      get: async (key, options) => {
+        const size = objects.get(key)?.length ?? 0;
+        if (options?.range !== undefined && options.range.offset >= size) throw new Error("get: The requested range is not satisfiable (10039)");
+        return bucket.get(key, options);
+      },
+    };
+    const pack = await openDataPack(r2, parsePointer(first.pointer));
+    objects.set("demo/blue.pack.gz", next.stored);
+    await expect(pack.read("two")).rejects.toBeInstanceOf(PackReplacedError);
+    await expect(pack.read("one")).rejects.toBeInstanceOf(PackReplacedError);
+  });
+
+  it("passes on a failed read of an object that was not replaced, and takes another size for another object", async () => {
+    const { stored, pointer } = written({ one: "first", two: "second" });
+    const objects = new Map([["demo/blue.pack.gz", stored]]);
+    const { bucket } = bucketWith(objects);
+    let failing = false;
+    const flaky: DataBucket = { get: async (key, options) => (failing && options?.range?.offset !== 0 ? Promise.reject(new Error("network down")) : bucket.get(key, options)) };
+    const pack = await openDataPack(flaky, parsePointer(pointer));
+    failing = true;
+    await expect(pack.read("two")).rejects.toThrow("network down");
+    failing = false;
+    expect(said(await pack.read("two"))).toBe("second");
+    // An object of another size is another object, whatever its etag says.
+    let size: number | undefined;
+    const cut = await openDataPack({ get: async (key, options) => { const object = await bucket.get(key, options); return object === null ? null : { ...object, etag: "same", size: size ?? object.size }; } }, parsePointer(pointer));
+    size = 10;
+    await expect(cut.read("two")).rejects.toThrow(PackReplacedError);
+  });
+
   it("fails on a damaged part instead of answering it", async () => {
     const { stored, pointer } = written({ one: "first part, long enough to have a middle", two: "second" });
     const objects = new Map([["demo/blue.pack.gz", stored]]);
