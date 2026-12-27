@@ -116,7 +116,7 @@
       "displayName": "Romanian legislation",
       "source": "./plugins/legislatie",
       "description": "Read Romanian laws and codes as in force today or on any earlier date, article by article.",
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "name": "foreverworks-mobbin",

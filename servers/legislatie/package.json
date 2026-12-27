@@ -1,6 +1,6 @@
 {
   "name": "@foreverworks/mcp-legislatie",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for Romanian legislation in force: the consolidated text of the codes and any act on the Ministry of Justice's Portal Legislativ, article by article, with its consolidation date and every earlier version",
   "mcpName": "com.foreverworks/legislatie",
   "mcp": {
