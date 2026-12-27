@@ -4,7 +4,8 @@
  * by the server's own code in a scheduled job, and uploaded; the Worker only
  * reads it, through bindings its worker.json declares:
  *
- * - `MCP_DATA`, an R2 bucket, for data kept as gzip objects;
+ * - `MCP_DATA`, an R2 bucket, for data kept as gzip objects, read whole
+ *   (gunzipInto) or a part at a time (dataPack.ts);
  * - D1 databases, for data a server queries (two of them, a blue and a green).
  *
  * Blue/green: the job writes the idle slot (`<server>/blue.<ext>` or
@@ -25,8 +26,11 @@ export const DATA_BINDING = "MCP_DATA";
 /** An object as R2 gives it back: its bytes as a stream, and what the bucket knows about it. */
 export type DataObject = { readonly body: ReadableStream<Uint8Array>; readonly size: number; readonly etag: string };
 
-/** The part of an R2 bucket a Worker reads with. */
-export type DataBucket = { readonly get: (key: string) => Promise<DataObject | null> };
+/** What part of an object to read: R2's own shape. */
+export type DataRange = { readonly offset: number; readonly length: number };
+
+/** The part of an R2 bucket a Worker reads with. With a `range`, the body is those bytes only; `size` and `etag` stay the whole object's. */
+export type DataBucket = { readonly get: (key: string, options?: { readonly range?: DataRange }) => Promise<DataObject | null> };
 
 /** A prepared D1 statement, as far as a server reads with it. */
 export type D1StatementLike = {
@@ -227,6 +231,13 @@ export type Follower<T> = {
    * a context, the request waits for them); with nothing held it waits.
    */
   readonly current: () => Promise<Followed<T>>;
+  /**
+   * The data after reading the pointer again now, whatever the ttl, and waiting
+   * for the load: for a caller that found the object it holds a pointer to
+   * replaced (dataPack.ts). As with `current`, a pointer or data that cannot be
+   * read leaves what is held in place, with `stale` saying why.
+   */
+  readonly renew: () => Promise<Followed<T>>;
   /** What is held now, without reading anything. */
   readonly peek: () => Followed<T> | undefined;
 };
@@ -275,7 +286,18 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
     }
   };
 
+  const answer = (): Followed<T> => {
+    const held = state.held;
+    if (held === undefined) throw new Error(`${server}: there is no data to answer with`);
+    return held;
+  };
+
   return {
+    renew: async () => {
+      if (state.bucket === undefined) throw new Error(`${server}: the data bucket was never bound`);
+      await refresh(state.bucket);
+      return answer();
+    },
     bind: (bucket, ctx) => {
       state.bucket = bucket;
       state.ctx = hasWaitUntil(ctx) ? ctx : undefined;
@@ -298,9 +320,7 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
           await state.inflight;
         }
       }
-      const held = state.held;
-      if (held === undefined) throw new Error(`${server}: there is no data to answer with`);
-      return held;
+      return answer();
     },
   };
 };

@@ -30,6 +30,7 @@ import type { WorkerContext } from "./workerData.js";
 export { identityOf, versionOf, type PackageIdentity } from "./identity.js";
 export { PACER_BINDING, PACER_CLASS, UpstreamPacer } from "./sharedPacer.js";
 export type { ServeOptions } from "./serve/runtime.js";
+export { openDataPack, PackReplacedError, type DataPack, type PackCatalog, type PackEntry } from "./dataPack.js";
 export {
   bucketOf,
   d1Of,
@@ -44,6 +45,7 @@ export {
   type DataBucket,
   type DataObject,
   type DataPointer,
+  type DataRange,
   type Followed,
   type WorkerContext,
   type Follower,

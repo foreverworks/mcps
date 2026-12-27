@@ -491,11 +491,29 @@ data and the new for a moment, about twice the heap**, against the isolate's
 128 MB: check the heap after loading the real data, and size the dataset for
 two copies.
 
+**A pack, for data that does not fit whole.** When an answer needs a small part
+of the data, the object can be a pack (`dataPack.ts` in the kit): each part is a
+gzip member of its own, one after the other, and the last one is the catalog,
+which says where each part stands. The pointer's `source.catalog` says where the
+catalog stands. `openDataPack(bucket, pointer)`, called in `load`, reads the
+catalog alone, and `pack.read(name)` one part, each with a range read
+(`bucket.get(key, { range: { offset, length } })`). So a reload costs two small
+reads, and the heap holds the parts in use, not the data. The whole is still one
+valid gzip file, and is uploaded and checked like any other object.
+
+A slot is written again two builds later, and an isolate that slept that long
+still has the old catalog. Every read compares the object's etag with the one
+the catalog came from, and throws `PackReplacedError` when they differ: the
+server calls `follower.renew()`, which reads the pointer again now and waits for
+the new pack, and reads once more from it.
+
 **The builder.** `writeDataObject({ dir, server, format, ext, bytes, source })`,
 from the main entry of `@foreverworks/mcp-kit`, gzips the data (level 9, the
 same bytes for the same Node and zlib) into `<dir>/<server>.<ext>.gz` and writes
 `<dir>/pointer.json` without its `key`, which the job adds when it uploads the
-object to the idle slot. A server's builder is a command the job runs
+object to the idle slot. `writeDataPack({ ..., parts: [{ name, bytes, about }] })`
+does the same for a pack; `about` is copied into the catalog, for what a reader
+wants to know of a part before it reads it. A server's builder is a command the job runs
 (`npx tsx servers/<server>/scripts/build-data.ts --out <dir>`) that exits
 non-zero on any failure.
 

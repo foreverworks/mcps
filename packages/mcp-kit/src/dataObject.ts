@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
+import type { PackCatalog, PackEntry } from "./dataPack.js";
 import { isFormat } from "./workerData.js";
 
 /**
@@ -48,22 +49,68 @@ export const gzipDeterministic = (bytes: Uint8Array): Uint8Array => {
   return out;
 };
 
-/**
- * Gzips the data (level 9, the same bytes for the same Node and zlib) into `<dir>/<server>.<ext>.gz` and
- * writes `<dir>/pointer.json` beside it: format, built_at, bytes (the
- * uncompressed length), sha256 (of the gzip file) and source, no key.
- */
-export const writeDataObject = ({ dir, server, format, ext, bytes, source, builtAt = new Date() }: DataObjectInput): WrittenData => {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(server)) throw new Error(`writeDataObject: "${server}" is not a server name`);
-  if (!isFormat(format) || !format.startsWith(`${server}/`)) throw new Error(`writeDataObject: format "${format}" is not ${server}/<n>`);
-  if (!/^[a-z0-9]+$/.test(ext)) throw new Error(`writeDataObject: "${ext}" is not a file extension`);
-  if (Number.isNaN(builtAt.getTime())) throw new Error("writeDataObject: builtAt is not a date");
-  const gzip = gzipDeterministic(bytes);
-  const sha256 = createHash("sha256").update(gzip).digest("hex");
+/** What both writers check before they write anything. */
+const checkInput = (writer: string, { server, format, ext, builtAt }: { readonly server: string; readonly format: string; readonly ext: string; readonly builtAt: Date }): void => {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(server)) throw new Error(`${writer}: "${server}" is not a server name`);
+  if (!isFormat(format) || !format.startsWith(`${server}/`)) throw new Error(`${writer}: format "${format}" is not ${server}/<n>`);
+  if (!/^[a-z0-9]+$/.test(ext)) throw new Error(`${writer}: "${ext}" is not a file extension`);
+  if (Number.isNaN(builtAt.getTime())) throw new Error(`${writer}: builtAt is not a date`);
+};
+
+type Stored = Pick<DataObjectInput, "dir" | "server" | "format" | "ext" | "source"> & { readonly builtAt: Date; readonly stored: Uint8Array; readonly bytes: number };
+
+/** The stored object and `pointer.json` beside it: format, built_at, bytes (the uncompressed length), sha256 (of the stored file) and source, no key. */
+const writeStored = ({ dir, server, format, ext, source, builtAt, stored, bytes }: Stored): WrittenData => {
+  const sha256 = createHash("sha256").update(stored).digest("hex");
   mkdirSync(dir, { recursive: true });
   const objectPath = join(dir, `${server}.${ext}.gz`);
   const pointerPath = join(dir, "pointer.json");
-  writeFileSync(objectPath, gzip);
-  writeFileSync(pointerPath, `${JSON.stringify({ format, built_at: builtAt.toISOString(), bytes: bytes.length, sha256, source }, null, 2)}\n`);
-  return { objectPath, pointerPath, sha256, bytes: bytes.length, storedBytes: gzip.length };
+  writeFileSync(objectPath, stored);
+  writeFileSync(pointerPath, `${JSON.stringify({ format, built_at: builtAt.toISOString(), bytes, sha256, source }, null, 2)}\n`);
+  return { objectPath, pointerPath, sha256, bytes, storedBytes: stored.length };
+};
+
+/**
+ * Gzips the data (level 9, the same bytes for the same Node and zlib) into `<dir>/<server>.<ext>.gz` and
+ * writes `<dir>/pointer.json` beside it.
+ */
+export const writeDataObject = ({ dir, server, format, ext, bytes, source, builtAt = new Date() }: DataObjectInput): WrittenData => {
+  checkInput("writeDataObject", { server, format, ext, builtAt });
+  return writeStored({ dir, server, format, ext, source, builtAt, stored: gzipDeterministic(bytes), bytes: bytes.length });
+};
+
+/** One part of a pack: its name, its uncompressed bytes, and what a reader wants to know of it before it reads it. */
+export type PackPart = { readonly name: string; readonly bytes: Uint8Array; readonly about?: unknown };
+
+export type DataPackInput = Omit<DataObjectInput, "bytes"> & { readonly parts: readonly PackPart[] };
+
+/**
+ * Writes a data pack (dataPack.ts): each part gzipped by itself, one after the
+ * other, then the catalog that says where each stands, in `<dir>/<server>.<ext>.gz`.
+ * The whole is a valid gzip file. `pointer.json` is as writeDataObject writes it,
+ * its `bytes` the length of everything decompressed, with the catalog's own place
+ * added to `source` as `catalog`.
+ */
+export const writeDataPack = ({ dir, server, format, ext, parts, source, builtAt = new Date() }: DataPackInput): WrittenData => {
+  checkInput("writeDataPack", { server, format, ext, builtAt });
+  if (parts.length === 0) throw new Error("writeDataPack: a pack has at least one part");
+  if ("catalog" in source) throw new Error("writeDataPack: source.catalog is the pack's own");
+  const members: Uint8Array[] = [];
+  let offset = 0;
+  let bytes = 0;
+  const add = (raw: Uint8Array): { readonly offset: number; readonly length: number; readonly bytes: number } => {
+    const member = gzipDeterministic(raw);
+    const entry = { offset, length: member.length, bytes: raw.length };
+    members.push(member);
+    offset += member.length;
+    bytes += raw.length;
+    return entry;
+  };
+  const entries = new Map<string, PackEntry>();
+  for (const part of parts) {
+    if (part.name === "" || entries.has(part.name)) throw new Error(`writeDataPack: part "${part.name}" has no name of its own`);
+    entries.set(part.name, { ...add(part.bytes), ...(part.about === undefined ? {} : { about: part.about }) });
+  }
+  const catalog = add(new TextEncoder().encode(JSON.stringify({ parts: Object.fromEntries(entries) } satisfies PackCatalog)));
+  return writeStored({ dir, server, format, ext, source: { ...source, catalog }, builtAt, stored: Buffer.concat(members), bytes });
 };
