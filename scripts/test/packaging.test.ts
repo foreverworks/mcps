@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { bundleManifest, cursorLink, installBlock, keywordsOf, readManifest, readWorkspaces, serverJson, taglineProblems, vscodeLink, type Manifest } from "../packaging.js";
+import { bundleManifest, cursorLink, installBlock, keywordsOf, readManifest, readWorkspaces, releaseScope, serverJson, taglineProblems, vscodeLink, type Manifest } from "../packaging.js";
 
 const MCP = { title: "Example", audience: "general", maturity: "beta", tagline: "Read and file the records of an example service." };
 
@@ -164,6 +164,31 @@ describe("what ships", () => {
       "servers/notes": true,
       "servers/orders": false,
       "servers/rates": true,
+    });
+  });
+
+  describe("in a release scoped to some servers", () => {
+    const shipping = () =>
+      workspacesOf(
+        { rates: { audience: "romania", deps: ["mcp-kit"] }, notes: { audience: "general", deps: ["mcp-kit", "store"] }, orders: { audience: "extras", deps: ["mcp-kit", "receipts"] } },
+        { "mcp-kit": [], store: ["mcp-kit"], receipts: ["mcp-kit"] },
+      ).workspaces.filter((w) => w.ships);
+
+    it("is every workspace that ships when it names none", () => {
+      expect(releaseScope(shipping(), " ").scoped.map((w) => w.dir)).toEqual(shipping().map((w) => w.dir));
+    });
+
+    it("is the servers named and every package they need, and nothing else", () => {
+      const { scoped, problems } = releaseScope(shipping(), "notes");
+      expect(problems).toEqual([]);
+      expect(scoped.map((w) => w.dir)).toEqual(["packages/mcp-kit", "packages/store", "servers/notes"]);
+      expect(releaseScope(shipping(), "rates, notes").scoped.map((w) => w.dir)).toEqual(["packages/mcp-kit", "packages/store", "servers/notes", "servers/rates"]);
+    });
+
+    it("refuses a name that is no server it could publish", () => {
+      for (const name of ["orders", "mcp-kit", "ratse"]) {
+        expect(releaseScope(shipping(), `rates,${name}`).problems).toEqual([expect.stringContaining(`RELEASE_ONLY names ${name}, which is not a server`)]);
+      }
     });
   });
 

@@ -446,6 +446,31 @@ export const readWorkspaces = (root: string): { readonly workspaces: readonly Wo
   return { workspaces: read.map((w) => ({ ...w, ships: ships.has(w.name) })), problems };
 };
 
+/**
+ * What a release scoped to some servers publishes: those servers and the
+ * packages they depend on, of the workspaces that would ship (`shipping`).
+ * `only` is a list of server folder names separated by commas, as
+ * RELEASE_ONLY holds it (docs/releasing.md, "Releasing some servers only");
+ * empty means every workspace that ships. A name that is not a server, or
+ * one that does not ship, is a problem: a release scoped to nothing must not
+ * pass for one scoped to it.
+ */
+export const releaseScope = (shipping: readonly Workspace[], only: string): { readonly scoped: readonly Workspace[]; readonly problems: readonly string[] } => {
+  const names = only
+    .split(",")
+    .map((n) => n.trim())
+    .filter((n) => n !== "");
+  if (names.length === 0) return { scoped: shipping, problems: [] };
+  const byServer = new Map(shipping.filter((w) => w.audience !== undefined).map((w) => [w.dir.slice("servers/".length), w]));
+  const problems = names.filter((n) => !byServer.has(n)).map((n) => `RELEASE_ONLY names ${n}, which is not a server this release could publish (one that ships and is not private)`);
+  const wanted = new Set(names.flatMap((n) => byServer.get(n)?.name ?? []));
+  for (let before = -1; wanted.size !== before; ) {
+    before = wanted.size;
+    for (const w of shipping) if (wanted.has(w.name)) w.internal.forEach((dep) => wanted.add(dep));
+  }
+  return { scoped: shipping.filter((w) => wanted.has(w.name)), problems };
+};
+
 /** One environment variable in a registry entry. */
 type RegistryVariable = {
   readonly name: string;

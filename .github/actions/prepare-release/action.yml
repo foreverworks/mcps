@@ -5,9 +5,30 @@ description: >
   validation of every entry, every public server's desktop bundle, and the plan.
   The repository must be checked out with its tags first.
 
+inputs:
+  only:
+    description: >
+      The servers a scoped release publishes, separated by commas (RELEASE_ONLY,
+      docs/releasing.md); a tag `release-<date>-only-<server>[+<server>...]`
+      names them instead. Empty: every server that ships.
+    required: false
+    default: ""
+
 runs:
   using: composite
   steps:
+    # Every later step, here and in the job, reads RELEASE_ONLY from the
+    # environment; only names a step could not mistake for anything else get in.
+    - name: Scope the release
+      shell: bash
+      env:
+        ONLY: ${{ inputs.only }}
+      run: |
+        only="$ONLY"
+        case "$GITHUB_REF" in refs/tags/release-*-only-*) only="${GITHUB_REF_NAME##*-only-}"; only="${only//+/,}" ;; esac
+        if ! [[ "$only" =~ ^[a-z0-9,-]*$ ]]; then echo "not a list of server names: $only"; exit 1; fi
+        echo "RELEASE_ONLY=$only" >> "$GITHUB_ENV"
+        echo "scope: ${only:-every server that ships}"
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 26

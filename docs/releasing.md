@@ -60,7 +60,7 @@ what ([What the workflow does](#what-the-workflow-does)).
    ```bash
    tag="release-$(date -u +%F)"
    git rev-parse -q --verify "refs/tags/$tag" >/dev/null && tag="$tag.2"
-   git tag "$tag" && git push origin "$tag"
+   git tag -a "$tag" -m "$tag" && git push origin "$tag"
    ```
 
    A third release on the same day takes `.3`.
@@ -70,6 +70,39 @@ what ([What the workflow does](#what-the-workflow-does)).
 7. **If a step failed,** fix the cause and run it again: `scripts/release.ts`
    skips every version npm or the registry already has, so nothing is sent
    twice.
+
+### Releasing some servers only
+
+When other servers have versions that must wait (a change not yet tried
+against the real service, say), scope the release to the servers that go
+now. `RELEASE_ONLY=<server>[,<server>...]`, with each server's folder name,
+limits every mode of `scripts/release.ts` (plan, rehearse, publish, trust) to
+those servers and the toolkit packages they depend on; the rest are listed
+as left for a later release. A name that is not a server the release could
+publish stops it.
+
+- **Plan:** `RELEASE_ONLY=legislatie npx tsx scripts/release.ts plan`.
+- **Rehearse:** `gh workflow run release.yml -R foreverworks/mcps -f rehearse=true -f only=legislatie`.
+- **Release:** name the servers in the tag, after `-only-`, joined by `+`:
+
+  ```bash
+  tag="release-$(date -u +%F)"
+  git rev-parse -q --verify "refs/tags/$tag" >/dev/null && tag="$tag.2"
+  tag="$tag-only-legislatie"
+  git tag -a "$tag" -m "$tag" && git push origin "$tag"
+  ```
+
+  The `release` environment's `release-*` pattern takes such a tag as it is.
+
+Its GitHub release carries the new bundles of the servers it published and
+every other server's bundle from the release before it, so each README's
+link to the newest release still finds a bundle of a version npm has. A
+server that was never released has no bundle there until its own release.
+
+When versioning for a scoped release, `npm run release:version` turns every
+pending changeset into a version: move the changesets of the servers that
+wait out of `.changeset/` first, and put them back after committing the
+version.
 
 ## The first release
 

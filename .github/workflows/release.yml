@@ -2,7 +2,9 @@ name: release
 
 # Publishes to npm with provenance, then to the official MCP Registry:
 # scripts/release.ts says what, docs/releasing.md says when and how. Started by
-# hand, or by pushing a tag `release-<date>` on main once the versions are bumped.
+# hand, or by pushing a tag `release-<date>` on main once the versions are bumped;
+# a tag `release-<date>-only-<server>` (or the input `only`) publishes that
+# server alone.
 # Started by hand with `rehearse`, it runs everything up to the publish and
 # sends nothing. Both jobs run in the `release` environment, the only place the
 # release's secrets are kept: it deploys from main and `release-*` tags only,
@@ -14,6 +16,10 @@ on:
         description: Rehearse the release, publishing nothing
         type: boolean
         default: false
+      only:
+        description: Only these servers, separated by commas (empty for every one that ships)
+        type: string
+        default: ""
   push:
     tags: ["release-*"]
 
@@ -39,6 +45,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/prepare-release
+        with:
+          only: ${{ inputs.only }}
       - run: npx tsx scripts/release.ts rehearse
         env:
           MCP_REGISTRY_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
@@ -69,6 +77,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/prepare-release
+        with:
+          only: ${{ inputs.only }}
       - run: npx tsx scripts/release.ts publish
         # npm takes no token: each package trusts this workflow and this
         # environment, and npm publishes with the job's OIDC token. A package's
@@ -79,7 +89,9 @@ jobs:
           # workflow for it.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       # A tag's GitHub release carries every public server's bundle, so each
-      # README's link to the newest release finds one.
+      # README's link to the newest release finds one. A scoped release
+      # carries its own servers' new bundles and the others' from the release
+      # before it, never a bundle of a version npm does not have.
       - name: Attach the bundles to the release
         if: startsWith(github.ref, 'refs/tags/release-')
         env:
@@ -88,5 +100,14 @@ jobs:
           shopt -s nullglob
           bundles=(bundles/*.mcpb)
           if [ ${#bundles[@]} -eq 0 ]; then echo "no public server, no bundle"; exit 0; fi
+          if [ -n "${RELEASE_ONLY:-}" ]; then
+            fresh="$RUNNER_TEMP/scoped-bundles"
+            mkdir -p "$fresh"
+            for server in ${RELEASE_ONLY//,/ }; do mv "bundles/mcp-$server.mcpb" "$fresh/"; done
+            rm -f bundles/*.mcpb
+            gh release download -R "$GITHUB_REPOSITORY" --pattern '*.mcpb' --dir bundles
+            mv "$fresh"/*.mcpb bundles/
+            bundles=(bundles/*.mcpb)
+          fi
           gh release create "$GITHUB_REF_NAME" "${bundles[@]}" --title "$GITHUB_REF_NAME" \
             --notes "What changed is in each package's CHANGELOG.md. Each .mcpb is a server's desktop bundle: open it in Claude Desktop."

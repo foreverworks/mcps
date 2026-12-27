@@ -15,6 +15,9 @@
  *   npx tsx scripts/release.ts trust     make each published package trust the release
  *                                        workflow (a maintainer, signed in to npm)
  *
+ * RELEASE_ONLY=<server>[,<server>...] scopes every mode to those servers and the
+ * packages they need, and leaves the rest for a later release.
+ *
  * It can be run again after a failure: a version npm or the registry already
  * has is skipped, never sent twice.
  *
@@ -28,7 +31,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { NAMESPACE, readWorkspaces, type Workspace } from "./packaging.js";
+import { NAMESPACE, readWorkspaces, releaseScope, type Workspace } from "./packaging.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const REGISTRY = "https://registry.modelcontextprotocol.io";
@@ -196,7 +199,19 @@ const main = async (): Promise<void> => {
     console.error(blocked.join("\n"));
     process.exit(1);
   }
-  const shipping = all.filter((w) => w.ships && !w.private);
+  const only = process.env["RELEASE_ONLY"] ?? "";
+  const { scoped: shipping, problems: unscoped } = releaseScope(
+    all.filter((w) => w.ships && !w.private),
+    only,
+  );
+  if (unscoped.length > 0) {
+    console.error(unscoped.join("\n"));
+    process.exit(1);
+  }
+  if (only.trim() !== "") {
+    console.log(`scoped by RELEASE_ONLY to ${shipping.map((w) => w.name).join(", ")}`);
+    for (const w of all.filter((w) => w.ships && !w.private && !shipping.includes(w))) console.log(`${w.name}: outside this release's scope, left for a later one`);
+  }
   if (mode === "trust") {
     await trust(shipping, process.argv.includes("--dry-run"));
     return;
