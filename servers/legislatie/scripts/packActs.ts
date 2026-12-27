@@ -47,8 +47,10 @@ export const unitOf = (row: ArticleRow): HeldUnit => {
   }
   if (row.kind === "point") {
     if (!title.endsWith(`punctul ${row.article}`)) refuse(`${what}: "${title}" is not the title of point ${row.article}`);
-    // The dataset keeps a point's number, not its label, which is the number and a dot on every page read so far.
-    return { kind: "point", number: row.article, label: `${row.article}.`, text, notes, path };
+    // The dataset keeps a point's number, not its label: the label is that number as recorded, with nothing added to it.
+    // Most pages write it with a dot ("19."), some without ("19^1", "102^1" and "120" in the Normele metodologice of the
+    // Codul fiscal): a dot added to all would be wrong for those, so none is.
+    return { kind: "point", number: row.article, label: row.article, text, notes, path };
   }
   if (row.kind === "annex") {
     const split = splitTitle(title, (left) => left === row.article) ?? refuse(`${what}: "${title}" is not the title of the annex ${row.article}`);
@@ -104,7 +106,7 @@ const formOf = (row: ConsolidationRow): Own["form"] | undefined =>
   row.form === null ? undefined : row.form === "consolidated" || row.form === "basic" ? row.form : refuse(`${row.code} on ${row.consolidation}: "${row.form}" is not a form`);
 
 /** What a consolidation has besides its units; null unless all of it was recorded. */
-const ownOf = (row: ConsolidationRow): Own | null => {
+export const ownOf = (row: ConsolidationRow): Own | null => {
   const what = `${row.code} on ${row.consolidation}`;
   const divisions = parsed(row, "divisions");
   const passages = parsed(row, "passages");

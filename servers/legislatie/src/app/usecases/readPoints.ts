@@ -1,9 +1,8 @@
 import { compact } from "@foreverworks/mcp-kit";
 
-import { fail, notFound } from "../../domain/errors.js";
 import { holdings, parseDivisionPath, parsePointSpec, type PointQuery, selectPoints, wantedArticle } from "../../domain/parts.js";
 import type { Documents } from "../documents.js";
-import { actFields, type ActRequest, readAct } from "./common.js";
+import { actFields, type ActRequest, notFoundIn, readAct } from "./common.js";
 
 /** What one call can carry: as read_articles, more parts since points are short. */
 export const MAX_POINTS = 50;
@@ -26,10 +25,12 @@ export const readPoints = async (documents: Documents, args: ReadPointsArgs) => 
   const r = await readAct(documents, args);
   const { doc } = r;
   if (doc.points.length === 0) {
-    return fail(
-      notFound(
-        `"${doc.title}" has no points or text outside its articles${doc.articles.length > 0 ? `: it is written in ${doc.articles.length} articles, which read_articles reads` : ""}${doc.annexes.length > 0 ? `, and ${doc.annexes.length} annexes (read_annex)` : ""}`,
-      ),
+    const written = `${doc.articles.length > 0 ? `: it is written in ${doc.articles.length} articles, which read_articles reads` : ""}${doc.annexes.length > 0 ? `, and ${doc.annexes.length} annexes (read_annex)` : ""}`;
+    return notFoundIn(
+      r,
+      r.unrecorded.includes("passages")
+        ? `"${doc.title}" has no numbered points in this copy, and any text it has outside its articles, points and annexes is not recorded in it${written}`
+        : `"${doc.title}" has no points or text outside its articles${written}`,
     );
   }
   const selection = selectPoints(doc, query, { maxPoints: MAX_POINTS, maxChars: MAX_POINT_CHARS, notes: args.notes });
@@ -38,10 +39,9 @@ export const readPoints = async (documents: Documents, args: ReadPointsArgs) => 
       args.division === undefined || args.division.trim() === "" ? undefined : `in ${args.division.trim()}`,
       query.article === undefined ? undefined : `applying art. ${query.article}`,
     ].filter((part): part is string => part !== undefined);
-    return fail(
-      notFound(
-        `"${doc.title}" has no ${selection.missing.length > 0 ? `point ${selection.missing.join(", ")}` : "points"}${where.length > 0 ? ` ${where.join(" ")}` : ""}. ${holdings(doc)} act_outline lists the divisions and the points each holds.`,
-      ),
+    return notFoundIn(
+      r,
+      `"${doc.title}" has no ${selection.missing.length > 0 ? `point ${selection.missing.join(", ")}` : "points"}${where.length > 0 ? ` ${where.join(" ")}` : ""}. ${holdings(doc)} act_outline lists the divisions and the points each holds.`,
     );
   }
   const cut = selection.picked.some((p) => p.cut);

@@ -14,15 +14,24 @@ export type Read = {
   readonly outlineNote?: string | undefined;
   /** Changes when the source corrects this form's text without a new consolidation, for a source that can tell. */
   readonly edition?: string | undefined;
+  /** What the source did not record of this form, so that an empty preamble or no text between points says nothing of the act. */
+  readonly unrecorded?: readonly Unrecorded[] | undefined;
 };
+
+/** A part of an act a source may not record: the preamble, and the passages that are no article, point or annex. */
+export type Unrecorded = "preamble" | "passages";
 
 /** How long an id the portal does not have is remembered as missing, milliseconds: finding out costs the portal's whole retry round, some 11 seconds. */
 export const NOT_FOUND_KEPT_MS = 10 * 60_000;
 /** How many missing ids are remembered at once. */
 const MISSING_KEPT = 100;
 
-/** What choosing a consolidation takes: the act's id and title, and every consolidation of it. `read` when finding them out read the act's page whole. */
-export type Listing = { readonly act: Pick<LegalDocument, "docId" | "title" | "versions">; readonly read?: Read };
+/**
+ * What choosing a consolidation takes: the act's id and title, and every consolidation of it. `read` when finding them
+ * out read the act's page whole. `undated`: what the source says of the texts it holds that are not among the versions,
+ * because it cannot tell they were in force from their day; it is said with every refusal by date.
+ */
+export type Listing = { readonly act: Pick<LegalDocument, "docId" | "title" | "versions">; readonly read?: Read; readonly undated?: string | undefined };
 
 type ReadOptions = { readonly fresh?: boolean };
 

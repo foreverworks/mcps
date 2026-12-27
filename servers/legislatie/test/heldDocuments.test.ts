@@ -2,11 +2,16 @@
 import { describe, expect, it } from "vitest";
 
 import type { Rows } from "../scripts/dataset.js";
-import { readAct } from "../src/app/usecases/common.js";
+import { actFields, readAct } from "../src/app/usecases/common.js";
 import { exportAct } from "../src/app/usecases/exportAct.js";
+import { heldCodes } from "../src/app/usecases/heldActs.js";
+import { readAnnex } from "../src/app/usecases/readAnnex.js";
+import { readArticles } from "../src/app/usecases/readArticles.js";
+import { readPoints } from "../src/app/usecases/readPoints.js";
 import { asAppError } from "../src/domain/errors.js";
 import { disagreements, heldDocument, outlineFrom } from "../src/domain/held.js";
 import type { LegalDocument } from "../src/domain/types.js";
+import { BUSY, gateOf } from "../src/infra/heldDocuments.js";
 import { ACTS, decree, fiscalFirst, fiscalNow, fiscalThen, heldWorld, normalised, norms, normsThen, NOW, rowsOf } from "./heldFixture.js";
 
 const failure = async (run: Promise<unknown>) => {
@@ -205,5 +210,128 @@ describe("putting an act together", () => {
   it("notices divisions that are not the act's", () => {
     const doc = normalised(fiscalNow);
     expect(disagreements({ ...doc, outline: [] }).length).toBeGreaterThan(0);
+  });
+});
+
+describe("a text whose form is not recorded", () => {
+  // omf-1365-2021 is held once, with nothing but its units: it may be a consolidation of 2022-07-15 or the order as
+  // published, which the copy files under the order's own date. The Constituția is such a text: filed under
+  // 1991-11-21, it is the one republished in 2003.
+  it("is never said to be a consolidation: the answer gives the day it is filed under, and says why", async () => {
+    const { documents } = heldWorld();
+    const r = await readAct(documents, ask("omf-1365-2021"));
+    expect(r.doc.form).toEqual({ kind: "unrecorded", dated: "2022-07-15" });
+    expect(actFields(r)).toMatchObject({ form: "unrecorded", dated_on: "2022-07-15" });
+    expect(actFields(r)).not.toHaveProperty("consolidated_on");
+    expect(r.note).toContain("does not record whether it is a consolidation of that day or the act as first published");
+  });
+
+  it("is not given for a day, before it or after it, and the refusal names what is held", async () => {
+    const { documents } = heldWorld();
+    for (const day of ["2000-01-01", "2023-06-01"]) {
+      expect(await failure(readAct(documents, ask("omf-1365-2021", day))), day).toMatchObject({
+        kind: "not_found",
+        message: expect.stringMatching(new RegExp(`no form of .* as of ${day} in this copy.*filed under 2022-07-15.*DetaliiDocument/248301`)),
+      });
+    }
+  });
+
+  it("is not chosen by its day as the oldest of an act's texts, while the portal's list is not recorded", async () => {
+    const { documents } = heldWorld(withNewest("cod-fiscal", (row) => ({ ...row, versions: null })));
+    expect(await failure(readAct(documents, ask("cod-fiscal", "2026-01-05")))).toMatchObject({ kind: "not_found", message: expect.stringMatching(/the earliest is 2026-10-18.*filed under 2026-01-01/) });
+    expect((await readAct(documents, ask("cod-fiscal", "2026-10-20"))).doc.form).toEqual({ kind: "consolidated", consolidatedOn: "2026-10-18" });
+    // The read back still finds that text by its own day.
+    expect((await documents.at({ act: { docId: 171282, title: "", versions: [] } }, { docId: 305001, consolidatedOn: "2026-01-01" })).doc.form).toEqual({ kind: "unrecorded", dated: "2026-01-01" });
+  });
+
+  it("as the text as published, is refused for any day, with or without the portal's list", async () => {
+    for (const rows of [rowsOf(ACTS), withNewest("decret-1212-2009", (row) => ({ ...row, versions: null }))]) {
+      const { documents } = heldWorld(rows);
+      expect((await readAct(documents, ask("109879"))).doc.form).toEqual({ kind: "basic" });
+      expect(await failure(readAct(documents, ask("109879", "2020-01-01")))).toMatchObject({ kind: "not_found", message: expect.stringMatching(/no form of .* as of 2020-01-01.*text as first published \(or republished\), filed under 2009-07-17/) });
+    }
+  });
+
+  it("is listed by codes with its day, not as a consolidation", async () => {
+    const { copy } = heldWorld();
+    const { codes, note } = await heldCodes(copy);
+    expect(codes.find((code) => code.key === "omf-1365-2021")).toMatchObject({ dated_on: "2022-07-15", consolidations: 0 });
+    expect(codes.find((code) => code.key === "omf-1365-2021")).not.toHaveProperty("consolidated_on");
+    expect(codes.find((code) => code.key === "omf-1365-2021")).not.toHaveProperty("oldest");
+    expect(codes.find((code) => code.key === "cod-fiscal")).toMatchObject({ consolidated_on: "2026-10-25", oldest: "2026-01-01" });
+    expect(codes.find((code) => code.key === "cod-fiscal")).not.toHaveProperty("dated_on");
+    expect(note).toContain("dated_on in place of consolidated_on");
+  });
+});
+
+describe("a part asked for and not found", () => {
+  const base = { neighbours: false, notes: false, fresh: undefined };
+
+  it("carries what the answer would have said of the text read, a missing consolidation included", async () => {
+    const { documents } = heldWorld(fiscalListing([{ document_id: 309178, consolidated_on: "2026-04-16" }, ...FISCAL_LIST]));
+    const missing = await failure(readArticles(documents, { act: "cod-fiscal", articles: "8^1", asOf: "2026-05-01", ...base }));
+    expect(missing).toMatchObject({ kind: "not_found", message: expect.stringMatching(/has no article 8\^1: its articles run from .*\. Text missing: the portal also lists the consolidation of 2026-04-16/) });
+  });
+
+  it("says that a preamble not recorded is not recorded, never that the act has none", async () => {
+    const { documents } = heldWorld();
+    const preamble = await failure(readAnnex(documents, { act: "oug-44-2008", annex: "preamble", division: undefined, offset: 0, notes: false, asOf: undefined, fresh: undefined }));
+    expect(preamble?.message).toMatch(/its preamble, if it has one\) is not recorded in this copy\. .*would be missing here/);
+    expect(preamble?.message).not.toContain("has no text before");
+    const none = await failure(readAnnex(documents, { act: "oug-44-2008", annex: "1", division: undefined, offset: 0, notes: false, asOf: undefined, fresh: undefined }));
+    expect(none?.message).toMatch(/has no annexes\. .*would be missing here/);
+  });
+
+  it("says that passages not recorded are not recorded, when an act has no points", async () => {
+    const { documents } = heldWorld();
+    const points = await failure(readPoints(documents, { act: "oug-44-2008", division: undefined, points: "1", article: undefined, notes: false, asOf: undefined, fresh: undefined }));
+    expect(points?.message).toMatch(/has no numbered points in this copy, and any text it has outside its articles, points and annexes is not recorded in it.*would be missing here/);
+    const article = await failure(readArticles(documents, { act: "oug-44-2008", articles: "9", asOf: undefined, ...base }));
+    expect(article?.message).toMatch(/has no article 9: its articles run from 1 to 2\. .*would be missing here/);
+  });
+});
+
+describe("texts put together at once", () => {
+  it("are put together one at a time, the rest waiting in turn, and refused as busy past the queue", async () => {
+    const gate = gateOf(1, 2);
+    let running = 0;
+    let most = 0;
+    const order: number[] = [];
+    const releases: (() => void)[] = [];
+    const task = (n: number) => () =>
+      new Promise<number>((resolve) => {
+        running += 1;
+        most = Math.max(most, running);
+        order.push(n);
+        releases.push(() => {
+          running -= 1;
+          resolve(n);
+        });
+      });
+    const started = [1, 2, 3].map((n) => gate(task(n)));
+    expect(await failure(gate(task(4)))).toEqual({ kind: "api", status: 503, message: BUSY });
+    for (let done = 0; done < 3; done += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      releases.shift()?.();
+    }
+    expect(await Promise.all(started)).toEqual([1, 2, 3]);
+    expect([most, order]).toEqual([1, [1, 2, 3]]);
+    expect(await gate(async () => 5)).toBe(5);
+  });
+
+  it("share one read when they are the same text", async () => {
+    const alone = heldWorld();
+    await readAct(alone.documents, ask("cod-fiscal", "2026-10-20"));
+    const together = heldWorld();
+    const both = await Promise.all([readAct(together.documents, ask("cod-fiscal", "2026-10-20")), readAct(together.documents, ask("cod-fiscal", "2026-10-21"))]);
+    expect(both[0].doc).toBe(both[1].doc);
+    expect(together.bucket.reads.length).toBe(alone.bucket.reads.length);
+  });
+
+  it("all get their answer when many are asked at once", async () => {
+    const { documents } = heldWorld();
+    const days = ["2026-01-02", "2026-10-19", "2026-10-26", "2026-01-03", "2026-10-20"];
+    const read = await Promise.all(days.map((day) => readAct(documents, ask("cod-fiscal", day))));
+    expect(read.map((r) => r.doc.docId)).toEqual([305001, 314311, 171282, 305001, 314311]);
   });
 });

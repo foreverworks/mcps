@@ -16,8 +16,9 @@ const ACT = {
   doc_id: z.number().int().describe("The portal's document id of the page read"),
   title: z.string(),
   url: z.string().describe("The page read on the portal"),
-  form: z.enum(["consolidated", "basic"]).describe("consolidated: the act with its amendments worked in; basic: the text as first published"),
+  form: z.enum(["consolidated", "basic", "unrecorded"]).describe("consolidated: the act with its amendments worked in; basic: the text as first published; unrecorded: a copy's text whose form it did not record"),
   consolidated_on: isoDate.optional().describe("The day the consolidation was made up to, when the form is consolidated"),
+  dated_on: isoDate.optional().describe("The day a copy files the text under, when its form is unrecorded: a consolidation's day, or the act's own date"),
   as_of: isoDate.optional().describe("The day asked for, when as_of was given"),
   fetched_at: z.string().describe("When the portal's page was fetched, ISO 8601"),
   authentic_text: z.string(),
@@ -221,14 +222,15 @@ const HELD_ACT = {
   act: z.string().describe("The act's number: OUG nr. 44/2008"),
   doc_id: z.number().int().describe("The portal's document id of the act"),
   url: z.string().describe("The act's page on the portal"),
-  consolidated_on: isoDate.optional().describe("The day the newest text held was consolidated to; left out for an act the portal has never consolidated"),
+  consolidated_on: isoDate.optional().describe("The day the newest text held was consolidated to; left out for an act the portal has never consolidated, and when the copy does not record that the text is a consolidation"),
+  dated_on: isoDate.optional().describe("The day the copy files its newest text under, when it does not record whether that text is a consolidation of that day or the act as first published"),
   newer_on_portal: isoDate.optional().describe("The portal lists a consolidation of this later day, which the copy does not hold"),
 };
 
 export const HELD_CODES_OUTPUT = z.strictObject({
   ok: z.literal(true),
   count: z.number().int(),
-  codes: z.array(z.strictObject({ ...HELD_ACT, consolidations: z.number().int().describe("How many of its consolidations are held, for as_of"), oldest: isoDate.describe("The oldest consolidation held"), aliases: z.array(z.string()).optional() })),
+  codes: z.array(z.strictObject({ ...HELD_ACT, consolidations: z.number().int().describe("How many of its consolidations are held, for as_of"), oldest: isoDate.optional().describe("The oldest consolidation held; left out when none is"), aliases: z.array(z.string()).optional() })),
   checked_at: CHECKED_AT,
   note: z.string(),
 });

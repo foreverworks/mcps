@@ -6,7 +6,7 @@ import { ByteWriter, parquetWrite } from "hyparquet-writer";
 import { describe, expect, it } from "vitest";
 
 import { type ArticleRow, type DatasetFile, readRows, type Rows } from "../scripts/dataset.js";
-import { fewerThan, packActs } from "../scripts/packActs.js";
+import { fewerThan, packActs, unitOf } from "../scripts/packActs.js";
 import { readBack } from "../scripts/readBack.js";
 import { ACTS, packed, rowsOf } from "./heldFixture.js";
 
@@ -59,6 +59,36 @@ describe("readBack", () => {
     const { pointer, stored } = packed(rows);
     const other = articles((row) => (isSecond(row) ? [{ ...row, text: `${row.text} altceva` }] : [row]));
     await expect(readBack(pointer, stored, other)).rejects.toThrow(/art-2\.md is read back as another text/);
+  });
+
+  // The rows of the consolidations that recorded what they have besides their units, changed one field at a time.
+  const recorded = (change: (row: Rows["consolidations"][number]) => Partial<Rows["consolidations"][number]>): Rows => ({
+    ...rows,
+    consolidations: rows.consolidations.map((row) => (row.passages === null ? row : { ...row, ...change(row) })),
+  });
+  const passages = (row: Rows["consolidations"][number], text: string) => JSON.stringify((JSON.parse(row.passages ?? "[]") as object[]).map((passage) => ({ ...passage, text })));
+  it.each<readonly [string, Rows, RegExp]>([
+    ["another title", recorded(() => ({ title: "ALT TITLU" })), /another title than/],
+    ["another form", recorded((row) => ({ form: row.form === "basic" ? "consolidated" : "basic" })), /another form than/],
+    ["another preamble", recorded(() => ({ preamble: "ALT TEXT" })), /another preamble than/],
+    ["no divisions", recorded(() => ({ divisions: "[]" })), /another set of divisions than/],
+    ["another text between the points", recorded((row) => ({ passages: passages(row, "ALT TEXT") })), /another passage at points position \d+ than/],
+    ["all of these at once", recorded((row) => ({ preamble: "ALT TEXT", divisions: "[]", passages: passages(row, "ALT TEXT") })), /2026-10-25: the pack gives back another preamble than the dataset has/],
+  ])("refuses a pack that gives back %s than the rows have", async (_, other, message) => {
+    const { pointer, stored } = packed(rows);
+    await expect(readBack(pointer, stored, other)).rejects.toThrow(message);
+  });
+});
+
+describe("unitOf", () => {
+  it("gives a point the label its number was recorded with, adding nothing", () => {
+    // Three points of the Normele metodologice the portal labels without a dot (page 174823), and one it labels "19.".
+    for (const number of ["19^1", "102^1", "120", "19"]) {
+      const title = `Titlul V, Capitolul III, punctul ${number}`;
+      const text = `${title}\n\nAbrogat.`;
+      const row: ArticleRow = { code: "norme-cod-fiscal", kind: "point", article: number, path: ["Titlul V", "Capitolul III"], valid_from: "2018-05-25", valid_to: null, title, text, notes: [], sha256: createHash("sha256").update(text, "utf8").digest("hex"), file: "f.md" };
+      expect(unitOf(row)).toMatchObject({ kind: "point", number, label: number, text: "Abrogat." });
+    }
   });
 });
 

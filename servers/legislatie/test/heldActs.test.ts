@@ -14,6 +14,8 @@ const acts: readonly HeldAct[] = [
   act("omfp-1802-2014", "Ordinul privind reglementările contabile", "OMFP nr. 1802/2014", 164320),
   act("opanaf-1783-2021", "Ordinul privind SAF-T", "OPANAF nr. 1783/2021", 248326),
   act("opanaf-7015-2024-anexe", "Anexele formularului 212", "OPANAF nr. 7015/2024, anexe", 300080),
+  act("norme-cod-fiscal", "Normele metodologice de aplicare a Codului fiscal", "HG nr. 1/2016", 174823),
+  act("omfp-1802-2014-reglementari", "Reglementările contabile privind situațiile financiare", "OMFP nr. 1802/2014, reglementări", 314289),
 ];
 
 describe("referenceOf", () => {
@@ -58,6 +60,16 @@ describe("resolveHeld", () => {
     expect(failureOf(() => resolveHeld(acts, "OPANAF 7015/2024"))).toMatchObject({ kind: "input", message: expect.stringContaining("opanaf-7015-2024-anexe") });
   });
 
+  it("asks when the words after a citation name no document held under it, never taking the act in their place", () => {
+    expect(failureOf(() => resolveHeld(acts, "Legea 227/2015 normele metodologice"))).toMatchObject({ kind: "input", message: expect.stringMatching(/"normele metodologice".*cod-fiscal.*norme-cod-fiscal/) });
+    const annex = failureOf(() => resolveHeld(acts, "OMFP 1802/2014, anexa"));
+    expect(annex).toMatchObject({ kind: "input", message: expect.stringMatching(/omfp-1802-2014 .*omfp-1802-2014-reglementari/) });
+    expect(annex.message).not.toContain("opanaf-7015-2024-anexe");
+    // Words that point into the act, or that its own names hold, are the act.
+    for (const words of ["Legea 227/2015 privind Codul fiscal", "Legea 227/2015, art. 291", "Legea 227/2015 republicată"]) expect(resolveHeld(acts, words), words).toBe(171282);
+    expect(resolveHeld(acts, "OMFP 1802/2014 reglementari")).toBe(314289);
+  });
+
   it("asks instead of guessing when the issuer is not said", () => {
     for (const words of ["44/2008", "Ordinul 1783/2021", "Decizia 1802/2014"]) {
       expect(failureOf(() => resolveHeld(acts, words)), words).toMatchObject({ kind: "input", message: expect.stringMatching(/oug-44-2008|opanaf-1783-2021|omfp-1802-2014/) });
@@ -66,7 +78,7 @@ describe("resolveHeld", () => {
 
   it("says what is held when the act is not, never another act", () => {
     for (const words of ["Legea 44/2008", "Legea 1/2000", "codul rutier", "fiscal"]) {
-      expect(failureOf(() => resolveHeld(acts, words)), words).toMatchObject({ kind: "not_found", message: expect.stringMatching(/a copy of 8 acts.*codes.*search_acts/) });
+      expect(failureOf(() => resolveHeld(acts, words)), words).toMatchObject({ kind: "not_found", message: expect.stringMatching(/a copy of 10 acts.*codes.*search_acts/) });
     }
     expect(failureOf(() => resolveHeld(acts, " "))).toMatchObject({ kind: "input" });
     expect(failureOf(() => resolveHeld(acts, "https://example.org/Public/DetaliiDocument/1"))).toMatchObject({ kind: "input" });

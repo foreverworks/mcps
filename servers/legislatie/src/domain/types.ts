@@ -38,7 +38,13 @@ export type Form =
   /** A consolidation: the act with every amendment up to `consolidatedOn` worked in. */
   | { readonly kind: "consolidated"; readonly consolidatedOn: string }
   /** The text as first published (or republished), with no amendment worked in. */
-  | { readonly kind: "basic" };
+  | { readonly kind: "basic" }
+  /**
+   * A text a copy of the portal holds without a record of which of the two it is: `dated` is the day the copy files it
+   * under, which is a consolidation's day for a consolidation and the act's own date for a text as first published, so
+   * it says nothing of when that text was in force.
+   */
+  | { readonly kind: "unrecorded"; readonly dated: string };
 
 /** The divisions an act is organised in, outermost first. */
 export const DIVISION_KINDS = ["part", "book", "title", "chapter", "section", "subsection", "annex"] as const;

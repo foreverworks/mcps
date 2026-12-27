@@ -172,7 +172,10 @@ Every answer about an act's text carries `doc_id`, `title`, `url` (the page
 read), `form` (`consolidated` or `basic`), `consolidated_on`, `fetched_at`, and
 a reminder that only Monitorul Oficial's text is authentic. On the hosted server
 `checked_at`, when its copy was last compared with the portal, stands in place of
-`fetched_at`.
+`fetched_at`, and a text whose form the copy did not record has `form`
+`unrecorded` and `dated_on`, the day the copy files it under, in place of
+`consolidated_on`: that day may be the act's own date, so `as_of` never gives
+such a text, and the answer says so.
 
 ## Troubleshooting
 

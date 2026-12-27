@@ -1,10 +1,10 @@
 import { compact, isIsoDate } from "@foreverworks/mcp-kit";
 
-import { fail, inputError, notFound } from "../../domain/errors.js";
+import { asAppError, fail, inputError, notFound } from "../../domain/errors.js";
 import { pageUrl } from "../../domain/acts.js";
 import type { LegalDocument, Version } from "../../domain/types.js";
 import { versionOn } from "../../domain/versions.js";
-import type { Documents, Read } from "../documents.js";
+import type { Documents, Read, Unrecorded } from "../documents.js";
 
 /** Said with every answer about an act's text. */
 export const AUTHENTIC_TEXT =
@@ -24,6 +24,8 @@ export type Resolved = {
   readonly outlineNote: string | undefined;
   /** Read.edition. */
   readonly edition: string | undefined;
+  /** Read.unrecorded: what the source did not record of this form. */
+  readonly unrecorded: readonly Unrecorded[];
 };
 
 export type ActRequest = { readonly act: string; readonly asOf: string | undefined; readonly fresh: boolean | undefined };
@@ -48,7 +50,8 @@ export const readAct = async (documents: Documents, request: ActRequest): Promis
   const chosen = versionOn(versions, request.asOf);
   if (chosen === undefined) {
     const earliest = [...versions].sort((a, b) => (a.consolidatedOn < b.consolidatedOn ? -1 : a.consolidatedOn > b.consolidatedOn ? 1 : 0))[0];
-    return fail(notFound(earliest === undefined ? documents.words.neverConsolidated(listing.act, request.asOf) : documents.words.beforeEarliest(listing.act, request.asOf, earliest)));
+    const refusal = earliest === undefined ? documents.words.neverConsolidated(listing.act, request.asOf) : documents.words.beforeEarliest(listing.act, request.asOf, earliest);
+    return fail(notFound(listing.undated === undefined ? refusal : `${refusal} ${listing.undated}`));
   }
   const read = await documents.at(listing, chosen, readOptions(request.fresh));
   const newest = versions.map((v) => v.consolidatedOn).sort().at(-1);
@@ -64,7 +67,28 @@ const resolved = (read: Read, versions: readonly Version[], asOf: string | undef
   note: [note, read.note].filter((s) => s !== undefined).join(" ") || undefined,
   outlineNote: read.outlineNote,
   edition: read.edition,
+  unrecorded: read.unrecorded ?? [],
 });
+
+/** A sentence, ended. */
+const ended = (text: string): string => (/[.!?:]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+
+/**
+ * A not_found about the form read: it says what the answer would have said of that form (r.note), since "there is no
+ * such article" means one thing in a whole text and another in one that lacks some.
+ */
+export const notFoundIn = (r: Resolved, message: string): never => fail(notFound(r.note === undefined ? message : `${ended(message)} ${r.note}`));
+
+/** `run`, with a not_found it fails with carrying what the answer would have said of the form read. */
+export const noted = <T>(r: Resolved, run: () => T): T => {
+  try {
+    return run();
+  } catch (thrown: unknown) {
+    const error = asAppError(thrown);
+    if (error?.kind === "not_found") return notFoundIn(r, error.message);
+    throw thrown;
+  }
+};
 
 /** What every answer about an act's text carries; `extra` notes are joined to its own. */
 export const actFields = (r: Resolved, ...extra: readonly (string | undefined)[]) =>
@@ -75,6 +99,7 @@ export const actFields = (r: Resolved, ...extra: readonly (string | undefined)[]
     url: pageUrl(r.doc.docId),
     form: r.doc.form.kind,
     consolidated_on: r.doc.form.kind === "consolidated" ? r.doc.form.consolidatedOn : undefined,
+    dated_on: r.doc.form.kind === "unrecorded" ? r.doc.form.dated : undefined,
     as_of: r.asOf,
     fetched_at: new Date(r.fetchedAt).toISOString(),
     authentic_text: AUTHENTIC_TEXT,

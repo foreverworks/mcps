@@ -2,7 +2,7 @@
   {
     "name": "act_outline",
     "title": "Outline of an act",
-    "description": "The shape of an act, before reading it: its divisions (books, titles, chapters, sections) each with the first and last article it holds, or the points (an act written in numbered points, such as the Normele metodologice of the Codul fiscal), how many articles and points it has, the start of its preamble, its annexes with their numbers and sizes, and the consolidations the portal has of it. Use it to find what to read with read_articles, read_points and read_annex. The outline is cut when it is long (200 divisions, the shallower ones first), and 30 consolidations and 50 annexes are listed. With `as_of` it is the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "The shape of an act, before reading it: its divisions (books, titles, chapters, sections) each with the first and last article it holds, or the points (an act written in numbered points, such as the Normele metodologice of the Codul fiscal), how many articles and points it has, the start of its preamble, its annexes with their numbers and sizes, and the consolidations the portal has of it. Use it to find what to read with read_articles, read_points and read_annex. The outline is cut when it is long (200 divisions, the shallower ones first), and 30 consolidations and 50 annexes are listed. With `as_of` it is the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to (or the day the copy files it under, when its form is not recorded), when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -13,7 +13,7 @@
           "description": "The act: its key or name from `codes` (\"cod-fiscal\", \"Codul fiscal\"), its number as people cite it (\"OUG 44/2008\", \"Legea 31/1990\"), a portal document id (\"171282\"), or a link to its page on legislatie.just.ro. An act that is not held is refused, and the answer says where to read it."
         },
         "as_of": {
-          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing. A text the copy holds without a record of its form (form unrecorded) is never given for a day.",
           "type": "string"
         }
       },
@@ -47,12 +47,18 @@
           "type": "string",
           "enum": [
             "consolidated",
-            "basic"
+            "basic",
+            "unrecorded"
           ],
-          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published; unrecorded: a copy's text whose form it did not record"
         },
         "consolidated_on": {
           "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dated_on": {
+          "description": "The day a copy files the text under, when its form is unrecorded: a consolidation's day, or the act's own date",
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
         },
@@ -300,7 +306,12 @@
                 "description": "The act's page on the portal"
               },
               "consolidated_on": {
-                "description": "The day the newest text held was consolidated to; left out for an act the portal has never consolidated",
+                "description": "The day the newest text held was consolidated to; left out for an act the portal has never consolidated, and when the copy does not record that the text is a consolidation",
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "dated_on": {
+                "description": "The day the copy files its newest text under, when it does not record whether that text is a consolidation of that day or the act as first published",
                 "type": "string",
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
               },
@@ -316,9 +327,9 @@
                 "description": "How many of its consolidations are held, for as_of"
               },
               "oldest": {
+                "description": "The oldest consolidation held; left out when none is",
                 "type": "string",
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-                "description": "The oldest consolidation held"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
               },
               "aliases": {
                 "type": "array",
@@ -333,8 +344,7 @@
               "act",
               "doc_id",
               "url",
-              "consolidations",
-              "oldest"
+              "consolidations"
             ],
             "additionalProperties": false
           }
@@ -370,7 +380,7 @@
   {
     "name": "export_act",
     "title": "Export a whole act",
-    "description": "A whole act, a page at a time, for keeping a copy of it (a search index, a mirror, an archive): its preamble, every article, every point and passage outside the articles, and every annex, in that order, each with its place in the act and its amendment notes. A page carries whole parts, at most 200 and 100000 characters of text and notes; a part longer than that comes in pieces at line breaks, each saying its offset and whether it continues. Pass next_cursor back, with the same act, until done is true. Every page reads the same consolidation: if a newer copy changes the act mid-export, the next page says so instead of mixing two forms. For one article or a few, read_articles is the better tool. With `as_of` it exports the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "A whole act, a page at a time, for keeping a copy of it (a search index, a mirror, an archive): its preamble, every article, every point and passage outside the articles, and every annex, in that order, each with its place in the act and its amendment notes. A page carries whole parts, at most 200 and 100000 characters of text and notes; a part longer than that comes in pieces at line breaks, each saying its offset and whether it continues. Pass next_cursor back, with the same act, until done is true. Every page reads the same consolidation: if a newer copy changes the act mid-export, the next page says so instead of mixing two forms. For one article or a few, read_articles is the better tool. With `as_of` it exports the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to (or the day the copy files it under, when its form is not recorded), when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -391,7 +401,7 @@
           "type": "boolean"
         },
         "as_of": {
-          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing. A text the copy holds without a record of its form (form unrecorded) is never given for a day.",
           "type": "string"
         }
       },
@@ -425,12 +435,18 @@
           "type": "string",
           "enum": [
             "consolidated",
-            "basic"
+            "basic",
+            "unrecorded"
           ],
-          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published; unrecorded: a copy's text whose form it did not record"
         },
         "consolidated_on": {
           "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dated_on": {
+          "description": "The day a copy files the text under, when its form is unrecorded: a consolidation's day, or the act's own date",
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
         },
@@ -676,7 +692,7 @@
   {
     "name": "read_annex",
     "title": "Read an annex",
-    "description": "One annex of an act as plain text, its tables as Markdown tables, or its preamble, the text before the first article. `annex` is its number in act_outline's list (\"3\"), its label (\"Anexa nr. 1\", with `division` when several titles have one: \"Titlul VIII\"), or \"preamble\". A call carries at most 60000 characters, ending at a line; a longer annex says truncated and the offset to ask for next. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "One annex of an act as plain text, its tables as Markdown tables, or its preamble, the text before the first article. `annex` is its number in act_outline's list (\"3\"), its label (\"Anexa nr. 1\", with `division` when several titles have one: \"Titlul VIII\"), or \"preamble\". A call carries at most 60000 characters, ending at a line; a longer annex says truncated and the offset to ask for next. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to (or the day the copy files it under, when its form is not recorded), when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -710,7 +726,7 @@
           "type": "boolean"
         },
         "as_of": {
-          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing. A text the copy holds without a record of its form (form unrecorded) is never given for a day.",
           "type": "string"
         }
       },
@@ -745,12 +761,18 @@
           "type": "string",
           "enum": [
             "consolidated",
-            "basic"
+            "basic",
+            "unrecorded"
           ],
-          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published; unrecorded: a copy's text whose form it did not record"
         },
         "consolidated_on": {
           "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dated_on": {
+          "description": "The day a copy files the text under, when its form is unrecorded: a consolidation's day, or the act's own date",
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
         },
@@ -862,7 +884,7 @@
   {
     "name": "read_articles",
     "title": "Read articles",
-    "description": "The text of articles of an act, as plain text, each with its heading, the divisions it sits in and the notes on its amendments. `articles` is a list of numbers and ranges: \"38-39, 582, 6^1\" (an inserted article is written 6^1, a lettered one 270^2a; a range runs by position in the act). With `neighbours`, the article before and after each one asked for come too, marked requested: false. A call carries at most 25 articles and 60000 characters of article text and notes; when that stops it, the answer says truncated and what to ask for next. Numbers the act does not have are listed in missing. `notes` false leaves out the amendment notes. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "The text of articles of an act, as plain text, each with its heading, the divisions it sits in and the notes on its amendments. `articles` is a list of numbers and ranges: \"38-39, 582, 6^1\" (an inserted article is written 6^1, a lettered one 270^2a; a range runs by position in the act). With `neighbours`, the article before and after each one asked for come too, marked requested: false. A call carries at most 25 articles and 60000 characters of article text and notes; when that stops it, the answer says truncated and what to ask for next. Numbers the act does not have are listed in missing. `notes` false leaves out the amendment notes. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to (or the day the copy files it under, when its form is not recorded), when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -889,7 +911,7 @@
           "type": "boolean"
         },
         "as_of": {
-          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing. A text the copy holds without a record of its form (form unrecorded) is never given for a day.",
           "type": "string"
         }
       },
@@ -924,12 +946,18 @@
           "type": "string",
           "enum": [
             "consolidated",
-            "basic"
+            "basic",
+            "unrecorded"
           ],
-          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published; unrecorded: a copy's text whose form it did not record"
         },
         "consolidated_on": {
           "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dated_on": {
+          "description": "The day a copy files the text under, when its form is unrecorded: a consolidation's day, or the act's own date",
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
         },
@@ -1052,7 +1080,7 @@
   {
     "name": "read_points",
     "title": "Read points",
-    "description": "The numbered points of an act that is not written in articles, or not only (the Normele metodologice of the Codul fiscal, the accounting regulations of OMFP 1802/2014), and the passages of text between them, as plain text with their divisions and amendment notes. People cite a point by its number and the division that numbers it (\"pct. 13 din titlul II al Normelor\"): give `division` (\"Titlul II\") and `points` (\"13-18, 5^1\"), or `division` alone for every point in it, or `article` for the points whose opening words apply that article (\"25\": the norms on art. 25 of the Code). A point number found in several divisions must be narrowed with `division`. A range runs by position in the act; \"#12\" is the point or passage at position 12, as each answer gives it. A call carries at most 50 points and 60000 characters of their text and notes; when that stops it, the answer says truncated and what to ask for next. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "The numbered points of an act that is not written in articles, or not only (the Normele metodologice of the Codul fiscal, the accounting regulations of OMFP 1802/2014), and the passages of text between them, as plain text with their divisions and amendment notes. People cite a point by its number and the division that numbers it (\"pct. 13 din titlul II al Normelor\"): give `division` (\"Titlul II\") and `points` (\"13-18, 5^1\"), or `division` alone for every point in it, or `article` for the points whose opening words apply that article (\"25\": the norms on art. 25 of the Code). A point number found in several divisions must be narrowed with `division`. A range runs by position in the act; \"#12\" is the point or passage at position 12, as each answer gives it. A call carries at most 50 points and 60000 characters of their text and notes; when that stops it, the answer says truncated and what to ask for next. With `as_of` it reads the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to (or the day the copy files it under, when its form is not recorded), when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1083,7 +1111,7 @@
           "type": "boolean"
         },
         "as_of": {
-          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing. A text the copy holds without a record of its form (form unrecorded) is never given for a day.",
           "type": "string"
         }
       },
@@ -1117,12 +1145,18 @@
           "type": "string",
           "enum": [
             "consolidated",
-            "basic"
+            "basic",
+            "unrecorded"
           ],
-          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published; unrecorded: a copy's text whose form it did not record"
         },
         "consolidated_on": {
           "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dated_on": {
+          "description": "The day a copy files the text under, when its form is unrecorded: a consolidation's day, or the act's own date",
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
         },
@@ -1328,7 +1362,12 @@
                 "description": "The act's page on the portal"
               },
               "consolidated_on": {
-                "description": "The day the newest text held was consolidated to; left out for an act the portal has never consolidated",
+                "description": "The day the newest text held was consolidated to; left out for an act the portal has never consolidated, and when the copy does not record that the text is a consolidation",
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "dated_on": {
+                "description": "The day the copy files its newest text under, when it does not record whether that text is a consolidation of that day or the act as first published",
                 "type": "string",
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
               },
@@ -1388,7 +1427,7 @@
   {
     "name": "search_in_act",
     "title": "Search inside an act",
-    "description": "Finds the places in one act that hold every word of a query, best first, each with an excerpt around the best match: articles, and also the numbered points and passages of an act written in points (the Normele metodologice of the Codul fiscal) and the text of its annexes. Diacritics and case are ignored (ş and ș, ţ and ț alike), and the endings of Romanian are forgiven (\"cota\" finds \"cotele\"). Rare words weigh more than common ones, words that stand close together and words in a heading count for more, and a very long article does not win by volume. If nothing holds every word (a query of three or more), it returns the places that hold most of them and says `partial`. An annex is searched about 3,000 characters at a time, so every word must stand in one such stretch, and each annex shows once, at its best stretch. Each hit says its kind and what to read it with: an article with read_articles, a point or passage with read_points (`#position`), an annex with read_annex (its number and offset). With `as_of` it searches the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "description": "Finds the places in one act that hold every word of a query, best first, each with an excerpt around the best match: articles, and also the numbered points and passages of an act written in points (the Normele metodologice of the Codul fiscal) and the text of its annexes. Diacritics and case are ignored (ş and ș, ţ and ț alike), and the endings of Romanian are forgiven (\"cota\" finds \"cotele\"). Rare words weigh more than common ones, words that stand close together and words in a heading count for more, and a very long article does not win by volume. If nothing holds every word (a query of three or more), it returns the places that hold most of them and says `partial`. An annex is searched about 3,000 characters at a time, so every word must stand in one such stretch, and each annex shows once, at its best stretch. Each hit says its kind and what to read it with: an article with read_articles, a point or passage with read_points (`#position`), an annex with read_annex (its number and offset). With `as_of` it searches the act as it stood on that day. It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to (or the day the copy files it under, when its form is not recorded), when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1412,7 +1451,7 @@
           "maximum": 25
         },
         "as_of": {
-          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+          "description": "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing. A text the copy holds without a record of its form (form unrecorded) is never given for a day.",
           "type": "string"
         }
       },
@@ -1447,12 +1486,18 @@
           "type": "string",
           "enum": [
             "consolidated",
-            "basic"
+            "basic",
+            "unrecorded"
           ],
-          "description": "consolidated: the act with its amendments worked in; basic: the text as first published"
+          "description": "consolidated: the act with its amendments worked in; basic: the text as first published; unrecorded: a copy's text whose form it did not record"
         },
         "consolidated_on": {
           "description": "The day the consolidation was made up to, when the form is consolidated",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dated_on": {
+          "description": "The day a copy files the text under, when its form is unrecorded: a consolidation's day, or the act's own date",
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
         },

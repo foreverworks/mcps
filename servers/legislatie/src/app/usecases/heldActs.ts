@@ -2,7 +2,7 @@ import { compact } from "@foreverworks/mcp-kit";
 
 import { foldName, pageUrl, PORTAL_HOME } from "../../domain/acts.js";
 import { fail, inputError } from "../../domain/errors.js";
-import { aliasesOf, type HeldAct } from "../../domain/heldActs.js";
+import { aliasesOf, datedTexts, type HeldAct, heldForm } from "../../domain/heldActs.js";
 import { referenceOf, type Series } from "../../domain/references.js";
 import { stem } from "../../domain/search.js";
 
@@ -26,7 +26,8 @@ const checkedAt = (acts: readonly HeldAct[]): string | undefined => {
 };
 
 const lineOf = (act: HeldAct) => {
-  const newest = act.held[0]?.date;
+  const newest = act.held[0];
+  const form = newest === undefined ? undefined : heldForm(act, newest);
   const listed = act.listed?.map((version) => version.consolidatedOn).sort().at(-1);
   return {
     key: act.key,
@@ -34,10 +35,15 @@ const lineOf = (act: HeldAct) => {
     act: act.act,
     doc_id: act.docId,
     url: pageUrl(act.docId),
-    consolidated_on: act.form === "basic" ? undefined : newest,
-    newer_on_portal: listed !== undefined && newest !== undefined && listed > newest ? listed : undefined,
+    // A consolidation's day only for a text known to be one: the text as published is filed under the act's own date.
+    consolidated_on: form === "consolidated" ? newest?.date : undefined,
+    dated_on: form === undefined ? newest?.date : undefined,
+    newer_on_portal: listed !== undefined && newest !== undefined && listed > newest.date ? listed : undefined,
   };
 };
+
+const UNDATED_NOTE =
+  "An act with dated_on in place of consolidated_on: the copy does not record whether its text is a consolidation of that day or the act as first published (or republished, which is filed under the act's own date), so as_of does not choose that text.";
 
 const ELSEWHERE = `Any other act, and the acts that amended these, are on the Portal Legislativ: ${PORTAL_HOME}`;
 
@@ -49,10 +55,17 @@ export const heldCodes = async (port: HeldCopyPort) => {
     count: acts.length,
     codes: acts.map((act) => {
       const aliases = aliasesOf(act);
-      return compact({ ...lineOf(act), consolidations: act.held.length, oldest: act.held.at(-1)?.date ?? "", aliases: aliases.length === 0 ? undefined : [...aliases] });
+      const dated = datedTexts(act);
+      return compact({ ...lineOf(act), consolidations: dated.length, oldest: dated.at(-1)?.date, aliases: aliases.length === 0 ? undefined : [...aliases] });
     }),
     checked_at: checkedAt(acts),
-    note: `These are all the acts this server holds. Pass a key, a name or a number ("OUG 44/2008") as \`act\` to the other tools. ${ELSEWHERE}`,
+    note: [
+      `These are all the acts this server holds. Pass a key, a name or a number ("OUG 44/2008") as \`act\` to the other tools.`,
+      acts.some((act) => act.held[0] !== undefined && heldForm(act, act.held[0]) === undefined) ? UNDATED_NOTE : undefined,
+      ELSEWHERE,
+    ]
+      .filter((sentence) => sentence !== undefined)
+      .join(" "),
   });
 };
 

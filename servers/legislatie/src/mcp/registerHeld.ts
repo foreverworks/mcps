@@ -26,10 +26,10 @@ export const HELD_INSTRUCTIONS =
 
 const TEXTS: ReaderTexts = {
   act: 'The act: its key or name from `codes` ("cod-fiscal", "Codul fiscal"), its number as people cite it ("OUG 44/2008", "Legea 31/1990"), a portal document id ("171282"), or a link to its page on legislatie.just.ro. An act that is not held is refused, and the answer says where to read it.',
-  asOf: "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing.",
+  asOf: "A day, YYYY-MM-DD: read the consolidation that was in force on it instead of the latest one. A day before the oldest consolidation is refused, and the answer names that date. When the consolidation of that day is not held, the answer is the last one held before it, and its note names what is missing. A text the copy holds without a record of its form (form unrecorded) is never given for a day.",
   fresh: undefined,
   answers:
-    "It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to, when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
+    "It answers from a nightly copy of the portal that holds the acts `codes` lists: the codes and the main fiscal, accounting, e-invoicing and company acts. Every answer says which form it read, the date that form was consolidated to (or the day the copy files it under, when its form is not recorded), when the copy was last compared with the portal, what the copy may lack, and that only the text published in Monitorul Oficial is authentic.",
   inPoints: "the Normele metodologice of the Codul fiscal, the accounting regulations of OMFP 1802/2014",
   midExport: "if a newer copy changes the act mid-export",
 };

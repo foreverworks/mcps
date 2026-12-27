@@ -8,7 +8,8 @@ import { type DataBucket, type DataPointer, openDataPack } from "@foreverworks/m
 import { disagreements } from "../src/domain/held.js";
 import type { LegalDocument } from "../src/domain/types.js";
 import { makeHeldDocuments, openHoldings } from "../src/infra/heldDocuments.js";
-import type { ArticleRow, Rows } from "./dataset.js";
+import type { ArticleRow, ConsolidationRow, Rows } from "./dataset.js";
+import { ownOf } from "./packActs.js";
 
 /** One stored object as a bucket that has only it. */
 export const bucketOver = (key: string, bytes: Uint8Array): DataBucket => ({
@@ -27,6 +28,30 @@ const unitsIn = (doc: LegalDocument): readonly string[] => [
   ...doc.points.filter((p) => p.kind === "point").map((p) => flat("point", p.number, [...p.path, `punctul ${p.number}`].join(", "), p.text, p.path, p.notes)),
   ...doc.annexes.filter((a) => a.label !== "").map((a) => flat("annex", a.label, a.name === "" ? a.label : `${a.label} - ${a.name}`, a.text, a.path, a.notes)),
 ];
+
+/**
+ * What a consolidation's row records besides its units (title, form, preamble, divisions, passages), compared with the
+ * document read back: the first difference, or undefined when there is none or the row records none of it.
+ */
+const besidesDiffer = (row: ConsolidationRow, doc: LegalDocument): string | undefined => {
+  const own = ownOf(row);
+  if (own === null) return undefined;
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  if (doc.title !== own.title) return "title";
+  if (doc.form.kind !== own.form || (doc.form.kind === "consolidated" && doc.form.consolidatedOn !== row.consolidation)) return "form";
+  if (doc.preamble !== own.preamble) return "preamble";
+  if (!same(doc.outline, own.divisions)) return "set of divisions";
+  for (const passage of own.passages) {
+    const { position, text, notes, path } = passage;
+    const read =
+      passage.list === "points"
+        ? ((p) => p && { kind: p.kind, number: p.number, label: p.label, text: p.text, notes: p.notes, path: p.path })(doc.points[position])
+        : ((a) => a && { label: a.label, name: a.name, text: a.text, notes: a.notes, path: a.path })(doc.annexes[position]);
+    const expected = passage.list === "points" ? { kind: passage.kind === "point" ? "point" : "text", number: passage.number, label: passage.label, text, notes, path } : { label: passage.label, name: passage.name, text, notes, path };
+    if (!same(read, expected)) return `passage at ${passage.list} position ${position}`;
+  }
+  return undefined;
+};
 
 /** Reads every consolidation back and compares it; returns how many, and what the acts' divisions and parts disagree on. */
 export const readBack = async (pointer: DataPointer, stored: Uint8Array, rows: Rows): Promise<{ readonly consolidations: number; readonly warnings: readonly string[] }> => {
@@ -60,6 +85,8 @@ export const readBack = async (pointer: DataPointer, stored: Uint8Array, rows: R
       if (different !== -1) throw new Error(`${where}: ${row.units[different]} is read back as another text`);
       const parts = doc.articles.length + doc.points.length + doc.annexes.length;
       if (read.length !== expected.length || parts !== expected.length + passages) throw new Error(`${where}: ${expected.length} units and ${passages} passages are read back as ${parts} parts`);
+      const differs = besidesDiffer(row, doc);
+      if (differs !== undefined) throw new Error(`${where}: the pack gives back another ${differs} than the dataset has`);
       consolidations += 1;
     }
   }

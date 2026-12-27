@@ -50,7 +50,8 @@ export const normalised = (doc: LegalDocument): LegalDocument => ({
   preamble: body(doc.preamble),
   outline: doc.outline.map((d) => ({ ...d, label: letters(d.label), name: letters(d.name) })),
   articles: doc.articles.map((a) => ({ ...a, label: letters(a.label), heading: oneLine(a.heading), text: body(a.text), notes: notes(a.notes), path: a.path.map(letters) })),
-  points: doc.points.map((p) => ({ ...p, label: letters(p.label), text: body(p.text), notes: notes(p.notes), path: p.path.map(letters) })),
+  // The dataset keeps a numbered point's number, not its label: the copy gives the number as its label.
+  points: doc.points.map((p) => ({ ...p, label: p.kind === "point" && p.number !== "" ? p.number : letters(p.label), text: body(p.text), notes: notes(p.notes), path: p.path.map(letters) })),
   annexes: doc.annexes.map((a) => ({ ...a, label: letters(a.label).trim(), name: oneLine(a.name), text: body(a.text), notes: notes(a.notes), path: a.path.map(letters) })),
 });
 

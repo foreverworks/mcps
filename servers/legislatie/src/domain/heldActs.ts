@@ -1,6 +1,7 @@
 import { CODES, foldName, PORTAL_HOME, pageUrl, portalIdOf } from "./acts.js";
 import { fail, inputError, notFound } from "./errors.js";
 import { type Reference, referenceOf, sameNumber, sameReference } from "./references.js";
+import { stem } from "./search.js";
 import type { Form, Version } from "./types.js";
 
 /**
@@ -57,6 +58,22 @@ export type HeldPlace =
   /** A consolidation the portal lists and the copy does not hold. */
   | { readonly act: HeldAct; readonly absent: Version };
 
+/**
+ * The form of a text held, as far as the copy can tell; undefined when it cannot. A text's day is a consolidation's day
+ * only for a consolidation: the text as first published is filed under the act's own date, and a republished one too,
+ * so its day says nothing of when that text was in force. The newest text's form is recorded with it (act.form), and
+ * the portal's list, when recorded, says which days were consolidations. Without them, only an act's first text can be
+ * the one as published: every later one the copy took was a consolidation the portal listed.
+ */
+export const heldForm = (act: HeldAct, version: HeldVersion): Form["kind"] | undefined => {
+  if (version.date === act.held[0]?.date && act.form !== undefined) return act.form;
+  if (act.listed !== undefined) return act.listed.some((listed) => listed.consolidatedOn === version.date) ? "consolidated" : undefined;
+  return version.date !== act.held.at(-1)?.date ? "consolidated" : undefined;
+};
+
+/** The texts held that as_of can choose by their day: the consolidations, newest first. */
+export const datedTexts = (act: HeldAct): readonly HeldVersion[] => act.held.filter((version) => heldForm(act, version) === "consolidated");
+
 const newestOf = (act: HeldAct): HeldVersion => act.held[0] ?? fail(notFound(`the copy holds no text of ${act.name} (${act.act})`));
 
 /** The act and consolidation of a document id; fails for one that is not held, with the page that has it. */
@@ -82,12 +99,44 @@ export const relatedTo = (acts: readonly HeldAct[], act: HeldAct): readonly Held
 };
 const NOWHERE: Reference = { series: undefined, number: "", year: 0, rest: "" };
 
-/** The held act a citation names, when it names exactly one: the document its last words name, else the act itself. */
+/** Words that say nothing of which document is meant. */
+const EMPTY_WORDS: ReadonlySet<string> = new Set(["pentru", "privind", "prin", "din", "de", "a", "al", "ale", "si", "in", "la", "cu", "nr", "privire", "aprobarea", "aprobare"]);
+
+/** The words of a text that tell one document from another, folded. */
+const tellingWords = (text: string): readonly string[] => foldName(text).split(" ").filter((word) => word.length > 1 && !EMPTY_WORDS.has(word));
+
+/** Whether every telling word of `words` is in `text`, endings forgiven. */
+const hasAll = (text: string, words: readonly string[]): boolean => {
+  const there = tellingWords(text);
+  return words.length > 0 && words.every((word) => there.some((other) => other.startsWith(word) || stem(other) === stem(word)));
+};
+
+/** What follows a citation when it points into the act itself (its article, paragraph, letter, point) or says it was republished. */
+const WITHIN = /^(?:art(?:icol(?:ul)?)?|alin(?:eat(?:ul)?)?|lit(?:era)?|pct|punct(?:ul)?|par(?:agraf(?:ul)?)?|republicat[aă]?)\b/;
+
+/** The names a held act answers to besides its number. */
+const namesOf = (act: HeldAct): string => [act.key.replace(/-/g, " "), act.name, act.title ?? "", ...aliasesOf(act)].join(" ");
+
+/**
+ * The held act a citation names, when it names exactly one: the document its last words name, else the act itself.
+ * Last words that name no document held under that number are a question back, with the documents they may mean: the
+ * act itself is never taken in their place ("Legea 227/2015 normele metodologice" are not the Codul fiscal).
+ */
 const cited = (acts: readonly HeldAct[], input: string, reference: Reference): HeldAct | undefined => {
   const withReference = acts.map((act) => ({ act, own: referenceOf(act.act) ?? NOWHERE }));
   const same = withReference.filter(({ own }) => sameReference(reference, own));
   const named = same.filter(({ own }) => own.rest !== "" && own.rest === reference.rest);
-  const chosen = named.length === 1 ? named : same.filter(({ own }) => own.rest === "");
+  const parent = same.filter(({ own }) => own.rest === "");
+  const words = tellingWords(reference.rest);
+  // Last words that point into the act, or that its own names hold ("Legea 227/2015 privind Codul fiscal"), name the act itself.
+  const itself = reference.rest === "" || WITHIN.test(reference.rest) || parent.some(({ act }) => hasAll(namesOf(act), words));
+  if (named.length === 0 && !itself && same.length > 0) {
+    // Besides those, a document of another number whose names hold those words and speak of the act cited: the norms of a code.
+    const about = (act: HeldAct): boolean => (act.title ?? "").includes(`${reference.number}/${reference.year}`) || parent.some(({ act: cited_ }) => hasAll(namesOf(act), tellingWords(cited_.name)));
+    const maybe = [...new Set([...same.map(({ act }) => act), ...acts.filter((act) => hasAll(namesOf(act), words) && about(act))])];
+    return fail(inputError(`"${input}" names ${reference.series === undefined ? "an act" : "the act"} numbered ${reference.number}/${reference.year} and then "${reference.rest}", which is none of the documents held under that number. It may be: ${listed(maybe)}. Pass the key of the one you mean`));
+  }
+  const chosen = named.length === 1 ? named : parent;
   if (chosen.length === 1) return chosen[0]?.act;
   if (same.length > 0) return fail(inputError(`"${input}" fits more than one document held here: ${listed(same.map(({ act }) => act))}. Pass the key of the one you mean`));
   // An order whose issuer is not named, or a number alone: another issuer's act has the same number, so it is asked, not assumed.

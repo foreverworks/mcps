@@ -251,10 +251,15 @@ export type FoundAnnex = { readonly index: number; readonly annex: Annex };
 
 const PREAMBLE_WORDS = new Set(["preamble", "preambul", "preambulul"]);
 
-/** The annex a request names: its position from act_outline ("2"), its label ("Anexa nr. 1", inside `division` when several share it), or "preamble". */
-export const findAnnex = (doc: LegalDocument, which: string, division: readonly string[]): FoundAnnex => {
+/**
+ * The annex a request names: its position from act_outline ("2"), its label ("Anexa nr. 1", inside `division` when
+ * several share it), or "preamble". `preambleRecorded` false: the source did not record the preamble, so an empty one
+ * says nothing of whether the act has one.
+ */
+export const findAnnex = (doc: LegalDocument, which: string, division: readonly string[], { preambleRecorded = true }: { readonly preambleRecorded?: boolean } = {}): FoundAnnex => {
   const text = which.trim();
   if (PREAMBLE_WORDS.has(fold(text))) {
+    if (doc.preamble === "" && !preambleRecorded) return fail(notFound(`the text of "${doc.title}" before its first article or point (its preamble, if it has one) is not recorded in this copy`));
     if (doc.preamble === "") return fail(notFound(`"${doc.title}" has no text before its first article or point`));
     return { index: 0, annex: { label: "Preamble", name: "", text: doc.preamble, notes: [], path: [] } };
   }

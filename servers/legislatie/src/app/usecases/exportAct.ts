@@ -46,11 +46,12 @@ export const exportAct = async (documents: Documents, args: ExportActArgs) => {
   }
   const r = await readAct(documents, { ...args, asOf: cursor === undefined ? args.asOf : (cursor.a ?? undefined) });
   const { doc } = r;
-  const consolidatedOn = doc.form.kind === "consolidated" ? doc.form.consolidatedOn : null;
+  // The day the text is of: a cursor of one text is refused for another.
+  const consolidatedOn = doc.form.kind === "consolidated" ? doc.form.consolidatedOn : doc.form.kind === "unrecorded" ? doc.form.dated : null;
   if (cursor !== undefined && (cursor.d !== doc.docId || cursor.c !== consolidatedOn)) {
     return fail(
       inputError(
-        `the act changed since this export began: it read document ${cursor.d}${cursor.c === null ? "" : ` consolidated on ${cursor.c}`}, and the act now reads as document ${doc.docId}${consolidatedOn === null ? "" : ` consolidated on ${consolidatedOn}`}. Start the export again without a cursor${cursor.c === null ? "" : `, or start it with as_of ${cursor.c} to finish the earlier form`}.`,
+        `the act changed since this export began: it read document ${cursor.d}${cursor.c === null ? "" : ` of ${cursor.c}`}, and the act now reads as document ${doc.docId}${consolidatedOn === null ? "" : ` of ${consolidatedOn}`}. Start the export again without a cursor${cursor.c === null ? "" : `, or start it with as_of ${cursor.c} to finish the earlier form`}.`,
       ),
     );
   }
