@@ -242,7 +242,11 @@ export type Follower<T> = {
   readonly peek: () => Followed<T> | undefined;
 };
 
-/** How long a request with no data waits for another request's first load before it loads the data itself, and how often it looks. */
+/**
+ * How long a load may run before the next request takes it over and loads the data itself, and how often a request
+ * with no data looks again while it waits for one. A load whose request ended never ends, so the one taking over
+ * restarts every waiter's wait: one load runs at a time, besides one that will never end.
+ */
 export const COLD_WAIT_MS = 10_000;
 const COLD_POLL_MS = 25;
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -260,17 +264,36 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  * data out of date answers from what is held, and the read and the load run in
  * its context's `waitUntil` (a Worker's I/O belongs to the request that
  * started it, so it is never left to no request; with no context it waits for
- * them instead). While one runs, others answer from what is held too, and with
- * nothing held they wait for it on timers of their own, never on its promise. A load
- * that fails, or a pointer that cannot be read or is a format this code does
- * not know, leaves what is held in place and says why in `stale`; the next
- * attempt is a ttl later. With nothing ever loaded, the error is the answer,
- * and the next request tries again.
+ * them instead). While one runs, others answer from what is held too.
+ *
+ * Requests share plain values only, never a promise: in a Worker a promise
+ * never settles in another request once the one that made it has ended. The
+ * load in flight is a record of when it began; with nothing held, a request
+ * waits for it on timers of its own, and fails with the error that load
+ * recorded, if it failed. A load running longer than COLD_WAIT_MS is taken to
+ * belong to a request that ended: the next request starts another in its
+ * place, and what the old one brings later is dropped. A load that fails, or a
+ * pointer that cannot be read or is a format this code does not know, leaves
+ * what is held in place and says why in `stale`; the next attempt is a ttl
+ * later. With nothing ever loaded, the error is the answer, and the next
+ * request tries again.
  */
 export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = Date.now }: FollowOptions<T>): Follower<T> => {
-  const state: { bucket?: DataBucket; ctx: WorkerContext | undefined; held?: Followed<T>; checkedAt: number; inflight: Promise<void> | undefined } = { checkedAt: 0, inflight: undefined, ctx: undefined };
+  /** A load in flight: when it began. A record, compared by identity. */
+  type Loading = { readonly since: number };
+  const state: {
+    bucket?: DataBucket;
+    ctx: WorkerContext | undefined;
+    held?: Followed<T>;
+    checkedAt: number;
+    loading: Loading | undefined;
+    /** The last load that failed with nothing held, and its error: what the requests waiting for it answer with. */
+    failed: { readonly load: Loading; readonly error: unknown } | undefined;
+  } = { checkedAt: 0, loading: undefined, failed: undefined, ctx: undefined };
 
-  const refresh = async (bucket: DataBucket): Promise<void> => {
+  /** Reads the pointer and loads what changed, writing what it found only while it is still the load in flight. */
+  const refresh = async (bucket: DataBucket, mine: Loading): Promise<void> => {
+    const current = (): boolean => state.loading === mine;
     try {
       const object = await bucket.get(`${server}/current.json`);
       if (object === null) throw new Error(`${server}/current.json is not in the bucket: no data has been published`);
@@ -279,17 +302,35 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
       if (!formats.includes(pointer.format)) throw new Error(`the data is in format ${pointer.format}, and this server reads ${formats.join(", ")}`);
       const held = state.held;
       if (held !== undefined && sameData(held.pointer, pointer)) {
-        state.held = { value: held.value, pointer };
+        if (current()) state.held = { value: held.value, pointer };
       } else {
-        state.held = { value: await load(bucket, pointer), pointer };
+        const value = await load(bucket, pointer);
+        if (current()) state.held = { value, pointer };
       }
-      state.checkedAt = now();
+      if (current()) state.checkedAt = now();
     } catch (error: unknown) {
+      if (!current()) return;
       const held = state.held;
       if (held === undefined) throw new Error(`${server}: there is no data to answer with: ${reason(error)}`);
       state.checkedAt = now();
       state.held = { value: held.value, pointer: held.pointer, stale: `the data is from ${held.pointer.built_at}, and newer data could not be loaded: ${reason(error)}` };
     }
+  };
+
+  /** Starts a load in place of any in flight; the promise is for the request that starts it alone. */
+  const start = (bucket: DataBucket): Promise<void> => {
+    const mine: Loading = { since: now() };
+    state.loading = mine;
+    return refresh(bucket, mine).then(
+      () => {
+        if (state.loading === mine) state.loading = undefined;
+      },
+      (error: unknown) => {
+        if (state.loading === mine) state.loading = undefined;
+        state.failed = { load: mine, error };
+        throw error;
+      },
+    );
   };
 
   const answer = (): Followed<T> => {
@@ -298,10 +339,12 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
     return held;
   };
 
+  const overdue = (loading: Loading): boolean => now() - loading.since >= COLD_WAIT_MS;
+
   return {
     renew: async () => {
       if (state.bucket === undefined) throw new Error(`${server}: the data bucket was never bound`);
-      await refresh(state.bucket);
+      await start(state.bucket);
       return answer();
     },
     bind: (bucket, ctx) => {
@@ -312,31 +355,29 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
     current: async () => {
       const { bucket } = state;
       if (bucket === undefined) throw new Error(`${server}: the data bucket was never bound`);
-      const fresh = state.held !== undefined && now() - state.checkedAt < ttlMs;
-      if (!fresh) {
-        if (state.inflight === undefined) {
-          const run = refresh(bucket).finally(() => {
-            if (state.inflight === run) state.inflight = undefined;
-          });
-          state.inflight = run;
-          // Data is held: answer with it, and let the request's context keep the read and the load alive. A refresh with data held never rejects.
-          if (state.held !== undefined && state.ctx !== undefined) state.ctx.waitUntil(run.catch(() => undefined));
-          else await run;
-        } else if (state.held === undefined) {
-          // Another request is loading the first data. A Worker's promise never settles in another request once the one
-          // that made it has ended, so this request does not await it: it looks again on its own timer, and loads the
-          // data itself when that load ended without any, or brought none within COLD_WAIT_MS.
-          for (let waited = 0; state.held === undefined && state.inflight !== undefined && waited < COLD_WAIT_MS; waited += COLD_POLL_MS) await pause(COLD_POLL_MS);
-          if (state.held === undefined) {
-            const own = refresh(bucket).finally(() => {
-              if (state.inflight === own) state.inflight = undefined;
-            });
-            state.inflight = own;
-            await own;
-          }
+      if (state.held !== undefined && now() - state.checkedAt < ttlMs) return answer();
+      let loading = state.loading;
+      if (loading === undefined || overdue(loading)) {
+        const run = start(bucket);
+        // Data is held: answer with it, and let the request's context keep the read and the load alive. A refresh with data held never rejects.
+        if (state.held !== undefined && state.ctx !== undefined) state.ctx.waitUntil(run.catch(() => undefined));
+        else await run;
+        return answer();
+      }
+      if (state.held !== undefined) return answer();
+      // Nothing held, and another request is loading it: wait on this request's own timer, never on that load's promise.
+      for (;;) {
+        await pause(COLD_POLL_MS);
+        if (state.held !== undefined) return answer();
+        if (state.failed?.load === loading) throw state.failed.error;
+        const now_ = state.loading;
+        if (now_ !== undefined && now_ !== loading) {
+          loading = now_; // another request took the load over: wait for that one, from its start
+        } else if (now_ === undefined || overdue(now_)) {
+          await start(bucket);
+          return answer();
         }
       }
-      return answer();
     },
   };
 };

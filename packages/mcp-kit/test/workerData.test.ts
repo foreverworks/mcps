@@ -208,7 +208,15 @@ describe("followPointer", () => {
     expect(started).toBe(2);
   });
 
-  it("with nothing held, waits for another request's first load on its own timer, and loads itself when that one never ends", async () => {
+  /** Moves the fixture's clock and the timers on together, a step at a time. */
+  const passing = async (f: ReturnType<typeof fixture>, ms: number) => {
+    for (let gone = 0; gone < ms; gone += 25) {
+      f.clock.at += 25;
+      await vi.advanceTimersByTimeAsync(25);
+    }
+  };
+
+  it("with nothing held, waits for another request's load on its own timer, and one request takes over a load that never ends", async () => {
     vi.useFakeTimers();
     try {
       const f = fixture();
@@ -217,25 +225,79 @@ describe("followPointer", () => {
       let release: () => void = () => undefined;
       const { follower } = make(f, async (_bucket, pointer) => {
         started += 1;
-        // The first load belongs to a request that ended: it never settles. The one it is shared with is let go by hand.
+        // The first load belongs to a request that ended: it never settles. The one taking over is let go by hand.
         if (started === 1) await new Promise(() => undefined);
         if (started === 2) await new Promise<void>((resolve) => (release = resolve));
         return `${pointer.key ?? ""} #${started}`;
       });
       void follower.current();
-      const second = follower.current();
-      await vi.advanceTimersByTimeAsync(COLD_WAIT_MS - 100);
+      const waiting = Array.from({ length: 8 }, () => follower.current());
+      await passing(f, COLD_WAIT_MS - 100);
       expect(started).toBe(1);
-      await vi.advanceTimersByTimeAsync(200);
+      await passing(f, 200);
       expect(started).toBe(2);
-      const third = follower.current();
-      await vi.advanceTimersByTimeAsync(100);
+      // The one that took over restarted every wait: nobody else loads while it runs, however long it takes.
+      await passing(f, COLD_WAIT_MS - 200);
+      expect(started).toBe(2);
       release();
-      await vi.advanceTimersByTimeAsync(100);
-      expect([(await second).value, (await third).value, started]).toEqual(["demo/blue.bin #2", "demo/blue.bin #2", 2]);
+      await passing(f, 50);
+      expect([...new Set((await Promise.all(waiting)).map((answer) => answer.value))]).toEqual(["demo/blue.bin #2"]);
+      expect(started).toBe(2);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("gives the requests waiting for a load that failed its error, and lets the next request try again", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      f.publish("blue", "2026-12-01T03:00:00Z");
+      let started = 0;
+      const { follower } = make(f, async () => {
+        started += 1;
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        if (started === 1) throw new Error("the object is corrupt");
+        return "data";
+      });
+      const first = follower.current().catch((error: unknown) => String(error));
+      const waiting = Array.from({ length: 8 }, () => follower.current().catch((error: unknown) => String(error)));
+      await passing(f, 3_100);
+      expect([...new Set(await Promise.all([first, ...waiting]))]).toEqual(["Error: demo: there is no data to answer with: the object is corrupt"]);
+      expect(started).toBe(1);
+      const next = follower.current();
+      await passing(f, 3_100);
+      expect((await next).value).toBe("data");
+      expect(started).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts another refresh in place of one, with data held, that never ended", async () => {
+    const f = fixture();
+    f.publish("blue", "2026-12-01T03:00:00Z");
+    let started = 0;
+    const { follower } = make(f, async (_bucket, pointer) => {
+      started += 1;
+      if (started === 2) await new Promise(() => undefined);
+      return pointer.key ?? "";
+    });
+    follower.bind(f.bucket, { waitUntil: () => undefined });
+    expect((await follower.current()).value).toBe("demo/blue.bin");
+    f.publish("green", "2026-12-02T03:00:00Z");
+    f.clock.at += 61_000;
+    expect((await follower.current()).value).toBe("demo/blue.bin");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    f.clock.at += COLD_WAIT_MS - 1;
+    expect((await follower.current()).value).toBe("demo/blue.bin");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(started).toBe(2);
+    f.publish("red", "2026-12-03T03:00:00Z");
+    f.clock.at += 1;
+    await follower.current();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([(await follower.current()).value, started]).toEqual(["demo/red.bin", 3]);
   });
 
   it("answers from the held data at once when the request has a context, and loads in its waitUntil", async () => {
