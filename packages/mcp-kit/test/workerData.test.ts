@@ -274,6 +274,49 @@ describe("followPointer", () => {
     }
   });
 
+  it("keeps what a slow load taken over still brings, for its own request and for the steady stream of calls after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      f.publish("blue", "2026-12-01T03:00:00Z");
+      let started = 0;
+      const { follower } = make(f, async (_bucket, pointer) => {
+        started += 1;
+        const mine = started;
+        await new Promise((resolve) => setTimeout(resolve, 25_000));
+        return `${pointer.key ?? ""} #${mine}`;
+      });
+      const answers: string[] = [];
+      const first = follower.current().then((answer) => answer.value);
+      for (let call = 0; call < 35; call += 1) {
+        void follower.current().then(
+          (answer) => answers.push(answer.value),
+          () => answers.push("error"),
+        );
+        await passing(f, 2_000);
+      }
+      expect(await first).toBe("demo/blue.bin #1");
+      expect(answers.length).toBeGreaterThan(20);
+      expect(answers.filter((value) => value === "error")).toEqual([]);
+      expect(follower.peek()?.value).toMatch(/^demo\/blue\.bin #\d+$/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives every renew run at once the new data", async () => {
+    const f = fixture();
+    f.publish("blue", "2026-12-01T03:00:00Z");
+    const { follower } = make(f, async (_bucket, pointer) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return pointer.key ?? "";
+    });
+    expect((await follower.current()).value).toBe("demo/blue.bin");
+    f.publish("green", "2026-12-02T03:00:00Z");
+    const renewed = await Promise.all(Array.from({ length: 5 }, () => follower.renew()));
+    expect(renewed.map((answer) => answer.value)).toEqual(Array.from({ length: 5 }, () => "demo/green.bin"));
+  });
+
   it("starts another refresh in place of one, with data held, that never ended", async () => {
     const f = fixture();
     f.publish("blue", "2026-12-01T03:00:00Z");

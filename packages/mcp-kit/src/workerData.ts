@@ -272,15 +272,16 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  * waits for it on timers of its own, and fails with the error that load
  * recorded, if it failed. A load running longer than COLD_WAIT_MS is taken to
  * belong to a request that ended: the next request starts another in its
- * place, and what the old one brings later is dropped. A load that fails, or a
+ * place; what the old one brings later is kept unless a later load's is held. A load that fails, or a
  * pointer that cannot be read or is a format this code does not know, leaves
  * what is held in place and says why in `stale`; the next attempt is a ttl
  * later. With nothing ever loaded, the error is the answer, and the next
  * request tries again.
  */
 export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = Date.now }: FollowOptions<T>): Follower<T> => {
-  /** A load in flight: when it began. A record, compared by identity. */
-  type Loading = { readonly since: number };
+  /** A load: when it began, and its number, which a later load's is above. */
+  type Loading = { readonly since: number; readonly number: number };
+  const counted = { loads: 0, held: 0 };
   const state: {
     bucket?: DataBucket;
     ctx: WorkerContext | undefined;
@@ -291,9 +292,18 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
     failed: { readonly load: Loading; readonly error: unknown } | undefined;
   } = { checkedAt: 0, loading: undefined, failed: undefined, ctx: undefined };
 
-  /** Reads the pointer and loads what changed, writing what it found only while it is still the load in flight. */
+  /**
+   * Reads the pointer and loads what changed. What it found is kept when nothing is held or it began after the load
+   * whose data is held, so a slow load taken over still delivers; its failure counts only while it is the load in flight.
+   */
   const refresh = async (bucket: DataBucket, mine: Loading): Promise<void> => {
     const current = (): boolean => state.loading === mine;
+    const keep = (value: Followed<T>): void => {
+      if (state.held !== undefined && mine.number <= counted.held) return;
+      state.held = value;
+      counted.held = mine.number;
+      state.checkedAt = now();
+    };
     try {
       const object = await bucket.get(`${server}/current.json`);
       if (object === null) throw new Error(`${server}/current.json is not in the bucket: no data has been published`);
@@ -302,12 +312,10 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
       if (!formats.includes(pointer.format)) throw new Error(`the data is in format ${pointer.format}, and this server reads ${formats.join(", ")}`);
       const held = state.held;
       if (held !== undefined && sameData(held.pointer, pointer)) {
-        if (current()) state.held = { value: held.value, pointer };
+        keep({ value: held.value, pointer });
       } else {
-        const value = await load(bucket, pointer);
-        if (current()) state.held = { value, pointer };
+        keep({ value: await load(bucket, pointer), pointer });
       }
-      if (current()) state.checkedAt = now();
     } catch (error: unknown) {
       if (!current()) return;
       const held = state.held;
@@ -319,7 +327,8 @@ export const followPointer = <T>({ server, formats, load, ttlMs = 60_000, now = 
 
   /** Starts a load in place of any in flight; the promise is for the request that starts it alone. */
   const start = (bucket: DataBucket): Promise<void> => {
-    const mine: Loading = { since: now() };
+    counted.loads += 1;
+    const mine: Loading = { since: now(), number: counted.loads };
     state.loading = mine;
     return refresh(bucket, mine).then(
       () => {
