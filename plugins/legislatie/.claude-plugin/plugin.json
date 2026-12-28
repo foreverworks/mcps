@@ -1,7 +1,7 @@
 {
   "name": "foreverworks-legislatie",
   "displayName": "Romanian legislation",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Read Romanian laws and codes as in force today or on any earlier date, article by article.",
   "author": {
     "name": "Forever Works",
