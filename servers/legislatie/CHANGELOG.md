@@ -1,5 +1,13 @@
 # @foreverworks/mcp-legislatie
 
+## 0.2.0
+
+### Minor Changes
+
+- legislatie also runs as a Cloudflare Worker (`src/worker.ts`), hosted at https://mcp.foreverworks.com/legislatie. It answers from a nightly copy of the portal, the public dataset foreverworks/surse-oficiale-ro, which holds the codes and the main fiscal, accounting, e-invoicing and company acts with their earlier consolidations. Its tools have the same names. `codes` lists every act held, `search_acts` searches those, an act can be named by its number ("OUG 44/2008"), and each answer says when the copy was last compared with the portal (`checked_at`) and what the copy may lack. `scripts/build-data.ts` builds the copy. Nothing changes in the server that runs on Node: it reads any act from the live portal, as before.
+
+  The hosted answers never say more than the copy records. A text whose form it did not record (a consolidation, or the act as first published and filed under the act's own date) answers with `form: "unrecorded"` and `dated_on` instead of `consolidated_on`, in `codes` too, and `as_of` does not give it for any day: it refuses and says what is held. A part asked for and not found says what the answer would have said of the text read (a consolidation the copy lacks, a preamble it did not record), never that the act has none. Texts are put together one at a time, and a call past a queue of 32 texts, or one that waited 20 s, is refused as busy, to be retried, instead of exhausting the isolate. The calls of one isolate share finished texts only: a place is held as a lease that ends when its holder's call has ended, so a call abandoned by its client never blocks the others. Words after a citation that name a companion document ("Legea 227/2015 normele metodologice", "… ordinul de aplicare") are asked about, not read as the act itself; what a citation says of the text ("cu modificările și completările ulterioare", "republicată", "actualizată") is not. The build's read back compares each consolidation's title, form, preamble, divisions and passages too.
+
 ## 0.1.1
 
 ### Patch Changes
