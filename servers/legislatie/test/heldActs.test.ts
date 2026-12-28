@@ -81,6 +81,11 @@ describe("resolveHeld", () => {
       expect(resolveHeld(acts, words), words).toBe(171282);
     }
     expect(resolveHeld(acts, "HG 1/2016 normele metodologice de aplicare a Legii nr. 227/2015")).toBe(resolveHeld(acts, "norme-cod-fiscal"));
+    for (const words of ["Codul fiscal cu modificările ulterioare", "Codul fiscal actualizat"]) expect(resolveHeld(acts, words), words).toBe(171282);
+    // A document beside the act named by what it is (an order, a decision, a guide, clarifications) is asked about too.
+    for (const words of ["Legea 227/2015 ordinul de aplicare", "Legea 227/2015 hotărârea de aplicare", "Legea 227/2015 ghid", "Legea 227/2015 precizări", "OUG 44/2008 ordinul de aplicare"]) {
+      expect(failureOf(() => resolveHeld(acts, words)), words).toMatchObject({ kind: "input", message: expect.stringContaining("Pass the key of the one you mean") });
+    }
     expect(resolveHeld(acts, "OMFP 1802/2014 reglementari")).toBe(314289);
   });
 

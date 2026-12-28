@@ -121,7 +121,7 @@ const WITHIN = /^(?:art(?:icol(?:ul)?)?|alin(?:eat(?:ul)?)?|lit(?:era)?|pct|punc
 const OF_ITS_TEXT = /\b(?:(?:cu|si) (?:modificarile|completarile)(?: si (?:modificarile|completarile))?(?: sale)? ulterioare|(?:forma )?(?:republicat|actualizat|consolidat|modificat|completat)[aei]?(?: si (?:completat|modificat)[aei]?)?|in vigoare)\b/g;
 
 /** Words that name a document published beside an act, not the act: its norms, rules, instructions, annexes, forms. */
-const COMPANION = /^(?:norm|metodolog|instructiun|regulament|reglementar|anex|formular)/;
+const COMPANION = /^(?:norm|metodolog|instructiun|regulament|reglementar|anex|formular|ordin|hotar|ghid|preciz)/;
 
 /** The names a held act answers to besides its number. */
 const namesOf = (act: HeldAct): string => [act.key.replace(/-/g, " "), act.name, act.title ?? "", ...aliasesOf(act)].join(" ");
@@ -166,9 +166,11 @@ export const resolveHeld = (acts: readonly HeldAct[], input: string): number => 
   if (text === "") return fail(inputError(`the act is empty: give a key, a name, a citation ("OUG 44/2008"), a document id or a portal address; ${MORE}`));
   const portal = portalIdOf(text);
   if (portal !== undefined) return "docId" in portal ? portal.docId : fail(inputError(`"${text}" ${portal.wrong}`));
-  const name = nameKey(text);
-  const exact = acts.filter((act) => [act.key, act.name, act.act, ...(act.title === undefined ? [] : [act.title]), ...aliasesOf(act)].some((known) => nameKey(known) === name));
-  const byKey = exact.find((act) => nameKey(act.key) === name);
+  // A name is matched without what it says of the act's text ("Codul fiscal actualizat" is the Codul fiscal).
+  const plainKey = (words: string): string => nameKey(words).replace(OF_ITS_TEXT, " ").replace(/\s+/g, " ").trim();
+  const name = plainKey(text);
+  const exact = acts.filter((act) => [act.key, act.name, act.act, ...(act.title === undefined ? [] : [act.title]), ...aliasesOf(act)].some((known) => plainKey(known) === name));
+  const byKey = exact.find((act) => plainKey(act.key) === name);
   if (byKey !== undefined) return byKey.docId;
   if (exact.length === 1 && exact[0] !== undefined) return exact[0].docId;
   if (exact.length > 1) return fail(inputError(`"${text}" names more than one act held here: ${listed(exact)}. Pass the key of the one you mean`));
