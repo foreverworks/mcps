@@ -20,7 +20,7 @@
 # version of the tag, and write both here, in the one place the image is named:
 #   docker buildx imagetools inspect ghcr.io/foreverworks/node:26-trixie
 #   docker run --rm ghcr.io/foreverworks/node:26-trixie node --version
-FROM ghcr.io/foreverworks/node:26.15.1-trixie@sha256:33bb70172174989e7d6b33798f8b1985262e0a30cf5a9d68a4d6fdb9591ee4a5 AS base
+FROM ghcr.io/foreverworks/node:26.15.1-trixie@sha256:11e38a2ec100529cef487c5456b2b9699f9cbad23d1dbceeab0b0427eabd536c AS base
 
 # Only the package.json files and the lockfile, so that the install below is
 # reused until a dependency changes, whatever else in the tree does.
